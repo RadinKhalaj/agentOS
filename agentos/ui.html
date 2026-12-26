@@ -29,7 +29,8 @@ h1 { font-size: 16px; margin: 0; flex: 1 1 260px; min-width: 0; overflow: hidden
 #banner.bad p { color: var(--bad); }
 #lanes { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
 .lane { display: grid; grid-template-columns: 240px 1fr; align-items: center; gap: 10px; }
-.lane .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane .who { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.lane .who b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; }
 .lane .who span { color: var(--soft); font-size: 12px; }
 .track { position: relative; background: light-dark(#eaede6, #22272b); border-radius: 4px; }
 .bar { position: absolute; height: 18px; border: 0; border-radius: 3px; padding: 0 6px; font-size: 11px; line-height: 18px; text-align: left;
@@ -120,10 +121,10 @@ function lanes() {
   const spans = S.tasks.flatMap(t => t.spans.map((s, i) => ({ ...s, t, last: i === t.spans.length - 1 })))
   const now = S.ended || Date.now() / 1000, from = Math.min(...spans.map(s => s.start), now), width = Math.max(now - from, 60)
   $("lanes").replaceChildren(...S.team.map(m => {
-    const row = el("div", "lane"), who = el("div", "who", m.role + " "), track = el("div", "track"), ends = []
+    const row = el("div", "lane"), who = el("div", "who"), track = el("div", "track"), ends = []
     const mine = spans.filter(s => s.owner === m.id), model = mine.reduce((x, s) => !x || s.start > x.start ? s : x, null)?.agent || m.agent
     const a = S.agents[model] || {}
-    who.append(el("span", "", model + (a.state && a.state !== "ready" ? `, ${a.state}` : ""))); who.title = [m.role, a.model, a.why, m.instructions].filter(Boolean).join("\n")
+    who.append(el("b", "", m.role), el("span", "", model + (a.state && a.state !== "ready" ? `, ${a.state}` : ""))); who.title = [m.role, a.model, a.why, m.instructions].filter(Boolean).join("\n")
     for (const s of mine.sort((x, y) => x.start - y.start)) {
       const end = s.end || now; let r = ends.findIndex(e => e <= s.start); if (r < 0) r = ends.length; ends[r] = end
       const bar = el("button", "bar " + (!s.end && !S.ended ? "live" : s.last && BAD.includes(s.t.status) ? "bad" : ""), s.t.title)

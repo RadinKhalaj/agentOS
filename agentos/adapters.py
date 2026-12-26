@@ -351,6 +351,12 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float) -> tuple[int | 
     group = system.Group(proc.pid)
     err: list[str] = []
 
+    async def exited() -> int:
+        # Not proc.wait(): on Python 3.11 that also waits for our pipes, which a leftover child can hold open.
+        while proc.returncode is None:
+            await asyncio.sleep(0.05)
+        return proc.returncode
+
     async def pump(stream, sink):
         while True:
             try:
@@ -376,7 +382,7 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float) -> tuple[int | 
     tasks = [asyncio.create_task(c) for c in (pump(proc.stdout, on_line), pump(proc.stderr, keep_err), feed())]
     try:
         try:
-            code = await asyncio.wait_for(proc.wait(), timeout)
+            code = await asyncio.wait_for(exited(), timeout)
         except asyncio.TimeoutError:
             code = None
             group.ask()
@@ -386,7 +392,7 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float) -> tuple[int | 
     except asyncio.CancelledError:
         group.ask()
         try:
-            await asyncio.wait_for(asyncio.shield(proc.wait()), 3)
+            await asyncio.wait_for(exited(), 3)
         except asyncio.TimeoutError:
             pass
         raise
