@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -30,14 +31,34 @@ def run(name: str) -> bool:
     return ok
 
 
+def watch(over: threading.Event) -> None:
+    """Say so when starting a program gets slow, and which kind. Otherwise a stall of the whole machine looks like a bug of ours."""
+    from agentos.system import shell
+    kinds = {"python": [sys.executable, "-c", ""], "git": ["git", "--version"], "shell": [*shell(), "true"]}
+    while not over.wait(15):
+        took = {}
+        for kind, argv in kinds.items():
+            start = time.monotonic()
+            try:
+                subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+            took[kind] = time.monotonic() - start
+        if max(took.values()) > 5:
+            print(f"{time.strftime('%H:%M:%S')} slow to start: {', '.join(f'{k} {t:.1f} s' for k, t in took.items())}", flush=True)
+
+
 def main() -> None:
     args = sys.argv[1:]
     at_once = int(args.pop(0)) if args and args[0].isdigit() else os.cpu_count() or 2
     import test_agentos
     names = args or [n for n, c in vars(test_agentos).items() if isinstance(c, type) and issubclass(c, unittest.TestCase)
                      and unittest.defaultTestLoader.getTestCaseNames(c)]
+    over = threading.Event()
+    threading.Thread(target=watch, args=(over,), daemon=True).start()
     with ThreadPoolExecutor(at_once) as pool:
         failed = [n for n, ok in zip(names, pool.map(run, names)) if not ok]
+    over.set()
     sys.exit(f"failed: {', '.join(failed)}" if failed else 0)
 
 
