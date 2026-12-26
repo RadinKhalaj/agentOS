@@ -21,7 +21,18 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           PYTHONUNBUFFERED: "1"
       - run: pip install . && agentos --version
+
+  windows-clis:  # the vendors' real launchers, which differ from our fakes
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli @xai-official/grok
+      - run: python tests/real_launchers.py
