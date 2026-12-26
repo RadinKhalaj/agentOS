@@ -1,0 +1,19 @@
+name: probe
+on:
+  push:
+    paths: [tests/probe_bash.py]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [none, kill, anchor, late]
+        again: [1, 2]
+        include: [{mode: kill, again: 3}, {mode: anchor, again: 3}]
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: python tests/probe_bash.py ${{ matrix.mode }}
