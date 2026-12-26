@@ -70,8 +70,8 @@ agentos
 
 This opens a window in your browser. Tell the orchestrator what you want, and it comes back with a team and a plan. Press
 **Start the team** and watch: each agent's dial shows what it's doing right now, dots carry work to the orchestrator and
-back, and the line at the bottom fills in as tasks are merged. Click anyone to see their brief, tests and log. The chat goes
-only to the orchestrator, and it directs everyone else. When a job is done, describe the next one in the same window.
+back, and the line at the bottom fills in as tasks are merged. Click anyone to see their brief, tests and log. You
+chat with the orchestrator, and it directs everyone else. When a job is done, describe the next one in the same window.
 
 ### Your team, your call
 

@@ -108,7 +108,8 @@ class Base(unittest.TestCase):
             (self.fake / f"{kind}.json").write_text(json.dumps(value))
 
     def calls(self):
-        return [json.loads(x) for x in (self.fake / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+        files = sorted(self.fake.glob("call.*"), key=lambda p: int(p.suffix[1:]))
+        return [json.loads(text) for p in files if (text := p.read_text(encoding="utf-8"))]  # empty: cut off while starting
 
     def make(self, auto=True, minutes=None, **run):
         g.ensure_commit(self.root)

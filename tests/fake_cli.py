@@ -26,19 +26,23 @@ def emit(**ev):
     print(json.dumps(ev), flush=True)
 
 
-def next_reply(kind):
-    replies = json.loads((fake / f"{kind}.json").read_text(encoding="utf-8"))
+def claim(kind):
     n = 0
-    while True:  # claim the next number; creating a file is atomic everywhere
+    while True:  # creating a file is atomic everywhere; appending to a shared one is not on Windows
         try:
             os.close(os.open(fake / f"{kind}.{n}", os.O_CREAT | os.O_EXCL))
-            return replies[min(n, len(replies) - 1)]
+            return n
         except FileExistsError:
             n += 1
 
 
-with open(fake / "calls.jsonl", "a") as f:
-    f.write(json.dumps({"cli": name, "args": args, "prompt": prompt, "cwd": os.getcwd()}) + "\n")
+def next_reply(kind):
+    replies = json.loads((fake / f"{kind}.json").read_text(encoding="utf-8"))
+    return replies[min(claim(kind), len(replies) - 1)]
+
+
+(fake / f"call.{claim('call')}").write_text(
+    json.dumps({"cli": name, "args": args, "prompt": prompt, "cwd": os.getcwd()}), encoding="utf-8")
 
 if (fake / f"{name}.fail").exists():
     print((fake / f"{name}.fail").read_text(encoding="utf-8"), file=sys.stderr)
