@@ -1464,6 +1464,28 @@ class ShareTests(Base):
         self.assertIsNotNone(tunnel.poll())
         self.assertEqual((dash.share.invites, dash.share.guests), ({}, {}))
 
+    def test_a_network_that_blocks_udp(self):
+        """cloudflared then has to be told to use TCP. By itself it takes minutes to find out."""
+        script, ran, real = self.tmp / "tunnel.py", [], subprocess.Popen
+        script.write_text("import sys, time\nsay = lambda x: print(x, file=sys.stderr, flush=True)\nsay('INF |  https://some-words.trycloudflare.com  |')\n"
+                          "if 'http2' in sys.argv and 'both' not in sys.argv: say('INF Registered tunnel connection protocol=http2')\n"
+                          "elif 'http2' in sys.argv: say('ERR Unable to establish connection with Cloudflare edge'); sys.exit(1)\n"
+                          "else: say('ERR Failed to dial a quic connection error=\"failed to dial to edge with quic: timeout\"')\ntime.sleep(60)\n")
+
+        def popen(cmd, **k):
+            ran.append(real([sys.executable, str(script), *cmd[1:], *more], **k))
+            return ran[-1]
+        for more, mode in (([], "internet"), (["both"], "off")):
+            dash, start = self.dashboard([]), time.time()
+            with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), mock.patch("agentos.share.subprocess.Popen", popen):
+                got = dash.share.start("internet")
+            self.assertEqual(got["mode"], mode, got)
+            self.assertLess(time.time() - start, 20)
+            self.assertIsNotNone(ran[-2].poll())  # the first one doesn't stay behind
+            dash.share.stop()
+            self.assertIsNotNone(ran[-1].poll())
+        self.assertIn("blocks both ways", got["error"])
+
     def test_the_orchestrator_knows_who_is_speaking(self):
         self.replies(plan=[plan(task("a", "SH: sleep 2; echo 1 > a.txt"))], steer=[STEER])
         orch = self.make()

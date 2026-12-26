@@ -142,7 +142,7 @@ people write at once, the orchestrator handles the messages one after the other,
 - **On the same Wi-Fi** works right away. The first time, Windows asks whether Python may use the network: allow it for the
   kind of network you're on. Many campus and venue networks keep computers apart; then use the other one.
 - **From anywhere** goes through a free [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/),
-  which needs no account. Install it once: `winget install --id Cloudflare.cloudflared` or `brew install cloudflared`.
+  which needs no account. On a network that blocks UDP it goes over TCP instead. Install it once: `winget install --id Cloudflare.cloudflared` or `brew install cloudflared`.
 
 Teammates who have AgentOS themselves can also paste the link under **Join a teammate's session** in the desktop app. They
 don't need any agents or logins for that.
