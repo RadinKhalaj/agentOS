@@ -372,7 +372,11 @@ class Brain {
     const alive = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(new Error("no answer")), 300_000) }
     alive()
     try {
-      const r = await ask(this.account, this.path, { method: "POST", headers: { "content-type": "application/json", ...this.headers() }, body: JSON.stringify(say), signal: AbortSignal.any([this.over.signal, quiet.signal]) })
+      const r = await ask(this.account, this.path, { method: "POST", headers: { "content-type": "application/json", ...this.headers() }, body: JSON.stringify(say), signal: AbortSignal.any([this.over.signal, quiet.signal]) }).catch(async e => {
+        // OpenAI doesn't let a web page read that a key is wrong here, only that something is. For its list of models it does.
+        if (!this.stopped) await models(this.account).catch(why => { if (why.kind === "auth") throw why })
+        throw e
+      })
       if (r.status !== 200) throw failure(this.account, r.status, await r.text(), r.headers.get("retry-after"))
       return await this.read(this.events(r, until, alive))
     } finally {
