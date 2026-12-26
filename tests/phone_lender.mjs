@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url"
 const args = process.argv.slice(2), browser = process.env.AGENTOS_BROWSER
 
 async function go(work, args, say) {
-  const { settings, PROVIDERS, account, models, Host, Lender, Refused, Failed } = work
+  const { settings, PROVIDERS, KNOWN, modelOf, account, models, Host, Lender, Refused, Failed } = work
   settings.slow = 0.01
   if (args[0] === "check") {
     for (const p of PROVIDERS.filter(p => p.base)) {
@@ -17,6 +17,8 @@ async function go(work, args, say) {
       } catch (e) {
         say(`${p.id} ${e.kind || "NOT FROM A BROWSER"}: ${e.message}`)
       }
+      const id = KNOWN[p.id]?.[0].id || "some-model", job = { id: "1", agent: modelOf(p.id, id).name, prompt: "Hi", files: [], readonly: true, timeout: 30 }  // and to work, which is another request
+      await new Lender({ call: async (path, d) => { if (d.result) say(`${p.id} work ${d.result.kind}: ${d.result.error}`); return {} } }, [account(p.id, "", "sk-wrong", [id])], () => {}).work(job)
     }
     return
   }

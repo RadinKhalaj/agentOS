@@ -10,12 +10,12 @@ const ok = what => console.log("ok: " + what)
 
 const like = devices[engine === "webkit" ? "iPhone 15" : "Pixel 7"]
 if (engine === "chromium") like.deviceScaleFactor = 1  // in pictures of a denser screen it draws pages inside pages too small
-const running = await browser.launch(engine === "chromium" ? { channel: "chromium" } : {}), phone = await running.newContext(like)
+const running = await browser.launch(engine === "chromium" ? { channel: "chromium" } : {}), phone = await running.newContext({ ...like, serviceWorkers: engine === "webkit" ? "block" : "allow" })  // with one, WebKit goes past our stand-in below
 phone.setDefaultTimeout(15_000)
 const page = await phone.newPage(), KEY = "sk-secret-of-mine"
 const seen = [], wrong = []
 page.on("pageerror", e => wrong.push(String(e)))
-page.on("console", m => { if (/Content Security Policy|Uncaught/.test(m.text())) wrong.push(m.text()) })
+page.on("console", m => { if (/Content Security Policy|Uncaught/.test(m.text()) && !/^Refused to apply a stylesheet/.test(m.text())) wrong.push(m.text()) })  // Playwright's own stylesheet, for screenshots
 phone.on("request", r => seen.push([r.url(), JSON.stringify(r.headers()) + (r.postData() || "")]))
 const shot = n => page.screenshot({ path: `${shots}/${engine}-${n}.png` })
 const press = text => page.getByRole("button", { name: text }).first().click()

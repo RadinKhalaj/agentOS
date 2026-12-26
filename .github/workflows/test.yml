@@ -80,7 +80,7 @@ jobs:
         run: |
           node tests/phone_lender.mjs check | tee said.txt
           python -c "from agentos import keys; [print(n, keys.works(n, 'sk-wrong') or 'took it') for n in keys.SERVICES]" | tee also.txt
-          [ "$(grep -c ' auth: ' said.txt)" = 8 ] && [ "$(grep -c 'accept this key' also.txt)" = 8 ]
+          [ "$(grep -c ' auth: ' said.txt)" = 16 ] && [ "$(grep -c 'accept this key' also.txt)" = 8 ]
         env:
           AGENTOS_APP: http://127.0.0.1:8123/
       - name: What the real push services say to our signature
