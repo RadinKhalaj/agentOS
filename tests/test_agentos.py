@@ -1455,6 +1455,19 @@ class ConnectTests(Base):
         keys.path().write_text("broken")
         self.assertEqual(keys.saved(), {})
 
+    def test_every_command_can_be_run(self):
+        run = lambda *a: subprocess.run([sys.executable, "-m", "agentos", *a], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+        source = (Path(__file__).parent.parent / "agentos" / "cli.py").read_text(encoding="utf-8")
+        table = source[source.index("commands = {"):source.index("sys.exit(commands[")]
+        names = re.findall(r"^    ([\w-]+)", run("--help").stdout, re.M)
+        self.assertIn("keys", names)
+        self.assertEqual([n for n in names if f'"{n}":' not in table], [])
+        listed = run("keys")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn("openai      OpenAI (GPT)         no key", listed.stdout)
+        self.assertIn("There was no key for it.", run("keys", "remove", "openai").stdout)
+        self.assertIn("say which service", run("keys", "add", "nonsense").stderr)
+
     def test_a_key_only_goes_to_its_own_cli(self):
         from agentos import keys
         from agentos.adapters import run_shell
