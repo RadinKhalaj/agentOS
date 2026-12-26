@@ -1012,7 +1012,8 @@ class ShareTests(Base):
             self.assertIn("isn't on a network", self.call(dash.url, "/api/share", "wifi")["error"])
         with mock.patch("agentos.share.lan_address", return_value="localhost"):
             links = self.call(dash.url, "/api/share", "wifi")
-        team, watch = links["team"], links["watch"]
+        # By number, like real links: Windows spends seconds on "localhost", and people who are quiet that long aren't "here".
+        team, watch = (links[k].replace("localhost", "127.0.0.1") for k in ("team", "watch"))
         for name in ("Bo", "Zoë"):
             d = self.call(team, "/api/state", name=name)
             self.assertEqual((d["role"], d["live"], d["host"], "share" in d), ("team", True, "Ana", False))
