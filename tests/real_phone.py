@@ -22,7 +22,7 @@ with socket.socket() as s:
     PORT = s.getsockname()[1]
 os.environ["AGENTOS_APP"] = f"http://localhost:{PORT}/"
 sys.path.insert(0, str(HERE.parent))
-from agentos import push  # noqa: E402
+from agentos import notices, push  # noqa: E402
 from agentos.orchestrator import Store, new_state  # noqa: E402
 from agentos.server import Dashboard  # noqa: E402
 
@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         "guests": lambda: len(dash.share.guests),
         "address": lambda: until(lambda: guest().push),
         "no address": lambda: until(lambda: not guest().push),
-        "plan": lambda: (heard.clear(), state.update(status="approval"), store.save(), until(lambda: heard.pop() if heard else None))[-1],
+        "plan": lambda: (heard.clear(), state.update(status="approval"), store.save(), store.event("plan", "A plan", tell=notices.about("plan", "", state)), until(lambda: heard.pop() if heard else None))[-1],
         "remove": lambda: dash.share.remove(guest().id),
     }
     for line in p.stdout:
