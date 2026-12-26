@@ -55,6 +55,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .stat b { color: var(--ink); font-weight: 650; }
 
 /* The stage: the orchestrator conducts, the team sits around it. */
+#pretend { border: 1px dashed var(--work); color: var(--work); border-radius: 99px; padding: 0 10px; font-weight: 600; }
 #stage { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
 #hall { position: relative; min-height: 0; overflow: auto; background: radial-gradient(60% 60% at 50% 88%, var(--floor), transparent); }
 #wires { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -187,7 +188,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <header>
   <svg class="mark" viewBox="1 17 62 40" role="img" aria-label="AgentOS"><g stroke-width="2.6" stroke-linejoin="round"><path d="M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z" style="fill:var(--good);stroke:var(--good)"/><path d="M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z" style="fill:var(--check);stroke:var(--check)"/><path d="M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z" style="fill:var(--good);stroke:var(--good)"/><path d="M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z" style="fill:var(--good);stroke:var(--good)"/></g><circle cx="32" cy="49.5" r="6" style="fill:var(--work)"/></svg>
   <h1 id="goal">AgentOS</h1>
-  <span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
+  <span class="stat" id="pretend" title="The agents only pretend. Nothing here costs anything." hidden>Simulation</span><span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
   <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
   <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="mineown" hidden>Use my accounts</button><button class="btn" id="share" hidden>Share</button><button class="btn" id="dash" aria-expanded="false" hidden>Dashboard</button><button class="icon" id="bell" aria-label="Notifications" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg><span id="unread" hidden></span></button><button class="icon" id="theme"></button><button class="btn" id="stop" hidden>Stop</button>
 </header>
@@ -211,12 +212,13 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
   <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div><div id="asks" aria-live="polite"></div>
   <form id="say"><div id="clips" class="clips" aria-live="polite"></div><div class="box"><button type="button" id="clip" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.6 8.6a5.6 5.6 0 0 1-7.9-7.9l8.9-8.9a3.7 3.7 0 0 1 5.3 5.3l-8.9 8.9a1.9 1.9 0 0 1-2.7-2.7l8-8"/></svg></button><input type="file" id="pick" multiple hidden><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button class="btn go" id="send">Send</button></div>
-    <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
+    <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><select id="crews" aria-label="Start with a saved team" hidden></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
 </section>
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
   <div id="closed"><p>Your teammates open a link in any browser and see this session live. Everything keeps running on this computer.</p><div class="acts"><button class="btn go" data-share="wifi">On the same Wi-Fi</button><button class="btn go" data-share="internet">From anywhere</button></div></div>
   <div id="opened" hidden><p>Anyone with the first link can direct agents that run commands on this computer. Send it only to your team.</p>
     <label>Take part<div class="row"><input id="teamlink" readonly><button class="btn go" data-copy="teamlink">Copy</button></div></label><label>Only watch<div class="row"><input id="watchlink" readonly><button class="btn" data-copy="watchlink">Copy</button></div></label>
+    <details id="machines"><summary>Use another computer of yours</summary><p>It takes work like this one does, with the agents that are signed in there. With AgentOS installed on it, run this there and keep it open:</p><div class="row"><input id="machinecmd" readonly aria-label="Command"><button class="btn" data-copy="machinecmd">Copy</button></div></details>
     <div id="guests"></div><p id="print" class="dim"></p></div>
   <p id="sharebad" role="alert" hidden></p><div class="acts"><button class="btn" id="unshare" data-share="off">Stop sharing</button><button class="btn last" id="sharedone">Close</button></div></dialog>
 <dialog id="join" aria-labelledby="jointitle"><form method="dialog"><h2 id="jointitle">Join the session</h2><p>Your name shows next to what you say and change.</p><div class="row"><input id="myname" required maxlength="40" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="btn go">Join</button></div></form></dialog>
@@ -544,6 +546,7 @@ function draw() {
   $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, or sharing was stopped. This page keeps trying.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
   set($("goal"), S.goal ? line(goal().text, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = goal().text
   document.title = (S.status === "approval" ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS")
+  $("pretend").hidden = !(S.simulated || lobby?.simulated)
   const idle = S.status === "idle", listening = live && connected && may("chat") && (!S.ended || !!lobby)
   stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
   stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
@@ -564,6 +567,8 @@ function draw() {
   if (lobby && document.activeElement !== leads) { if (leads.length !== lobby.leaders.length) leads.replaceChildren(...lobby.leaders.map(n => new Option(label(n), n))); leads.value = lobby.lead }
   const size = $("size"); size.hidden = !lobby; if (size.length < 2) for (let n = 1; n <= 12; n++) size.add(new Option(n === 1 ? "1 agent" : n + " agents", n))
   if (lobby && document.activeElement !== size) size.value = lobby.size
+  const crews = $("crews"), saved = JSON.stringify(lobby?.templates || []); crews.hidden = !lobby || !lobby.templates?.length || !may("team") || !!S.goal && !idle
+  if (crews.dataset.for !== saved) { crews.dataset.for = saved; crews.replaceChildren(new Option("start with a team", ""), ...(lobby?.templates || []).map(t => { const o = new Option(`${t.name} (${t.size})`, t.id); o.title = t.about; return o }), new Option("no team", "-")) }
   if (lobby && idle) { S.orchestrator = lobby.lead; S.team = lobby.team }
   $("all").hidden = idle; $("add").hidden = !editable()
   feed(); mail()
@@ -605,11 +610,12 @@ function sharing() {
   const list = JSON.stringify(share.guests); if ($("guests").dataset.for !== list) { $("guests").dataset.for = list
     $("guests").replaceChildren(...share.guests.map(p => { const row = el("fieldset", "guest"), out = el("button", "btn", "Remove")
       out.onclick = async () => { if (confirm(`Remove ${p.name}? Their access ends now, and the links above change so they can't come back in with the old one.`)) share = await api("/api/people", { id: p.id, op: "remove" }); sharing() }
-      row.append(el("legend", "", p.name + (p.here ? "" : " (away)") + (p.lends.length ? `, with ${p.lends.join(", ")}` : "")))
-      for (const [k, says] of [["chat", "Talk"], ["approve", "Approve plans"], ["team", "Change the team"], ["lend", "Own accounts"]]) { const c = el("input"); c.type = "checkbox"; c.checked = p.can.includes(k)
+      row.append(el("legend", "", p.name + (p.here ? "" : " (away)") + (p.machine ? ", your computer" : "") + (p.lends.length ? `, with ${p.lends.join(", ")}` : "")))
+      if (!p.machine) for (const [k, says] of [["chat", "Talk"], ["approve", "Approve plans"], ["team", "Change the team"], ["lend", "Own accounts"]]) { const c = el("input"); c.type = "checkbox"; c.checked = p.can.includes(k)
         c.onchange = async () => { share = await api("/api/people", { id: p.id, can: p.can.filter(x => x !== k).concat(c.checked ? k : []) }); sharing() }; row.append(el("label", "", c, " " + says)) }
       row.append(out); return row })) }
   for (const k of ["team", "watch"]) if ($(k + "link").value !== share[k]) $(k + "link").value = share[k]
+  const cmd = share.machine ? `agentos join "${share.machine}"` : ""; if ($("machinecmd").value !== cmd) $("machinecmd").value = cmd
 }
 const copy = async (text, b) => { const was = b.textContent; try { await navigator.clipboard.writeText(text) } catch { const t = el("textarea"); t.value = text; b.after(t); t.select(); document.execCommand("copy"); t.remove() }
   b.textContent = "Copied"; setTimeout(() => b.textContent = was, 1500) }
@@ -637,6 +643,7 @@ $("edit").onsubmit = async e => { e.preventDefault(); const adding = look === "+
   await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : look === "lead" ? "orchestrator" : look, role: $("erole").value, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
 $("eremove").onclick = async () => { await post("team", JSON.stringify({ op: "remove", id: look })); shut() }
 $("size").onchange = e => post("size", e.target.value)
+$("crews").onchange = e => { const v = e.target.value; e.target.value = ""; if (v) post("template", v === "-" ? "" : v) }
 $("leads").onchange = e => post("lead", e.target.value)
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit() } }
 $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").value.trim(), going = [...sending]; if (!text && !going.length || $("send").disabled) return

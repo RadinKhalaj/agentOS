@@ -1,7 +1,8 @@
 /* The dashboard, the bell and the colours. Loaded before the script in ui.html, whose helpers ($, el, svg, S, events, ...) it uses once it runs. */
 "use strict"
-const TABS = { now: "Overview", tasks: "Tasks", time: "Timeline", cost: "Cost", models: "Models", terms: "Terminals", past: "Activity" }
-const board = { open: false, tab: "now", key: "", tick: 0, node: "", zoom: 1, unit: "tokens", scope: "run", past: null, asked: 0, big: "", find: "", group: "", run: null, hits: null, more: false, at: null, seen: -1, wait: 0 }
+const TABS = { now: "Overview", tasks: "Tasks", time: "Timeline", cost: "Cost", models: "Models", terms: "Terminals", past: "Activity", project: "Project", library: "Library" }
+const HOSTS = ["project", "library"]  // about this computer, so only for its owner
+const board = { open: false, tab: "now", key: "", tick: 0, node: "", zoom: 1, unit: "tokens", scope: "run", past: null, asked: 0, big: "", find: "", group: "", run: null, hits: null, more: false, at: null, seen: -1, wait: 0, got: {}, doing: "", wrong: "", others: null, note: "", every: "" }
 const PHASE = { running: "build", verifying: "check", testing: "check", reviewing: "check", deciding: "you", merging: "merge" }
 const PHASES = { build: "building", check: "tested and reviewed", you: "waiting for you", merge: "merging" }
 
@@ -73,7 +74,7 @@ function boardStart() {
   $("ring").onchange = async e => { if (e.target.checked && !canRing()) await Notification.requestPermission(); kept("local", "agentos-ring", e.target.checked && canRing() ? "1" : "0"); if (e.target.checked && !canRing()) tell("Your browser blocks notifications from this page. You can allow them in its settings for this address."); bell() }
   $("dash").onclick = () => board.open ? boardShut() : boardOpen(); $("boardclose").onclick = () => { boardShut(); $("dash").focus() }
   $("boardtabs").replaceChildren(...Object.entries(TABS).map(([k, text]) => { const b = el("button", "", text); b.setAttribute("role", "tab"); b.id = "tab-" + k; b.setAttribute("aria-controls", "boardmain"); b.onclick = () => { board.tab = k; board.key = ""; $("boardmain").scrollTop = 0; boardDraw() }; return b }))
-  $("boardtabs").onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const all = Object.keys(TABS), next = all[(all.indexOf(board.tab) + step + all.length) % all.length]; board.tab = next; board.key = ""; boardDraw(); $("tab-" + next).focus() }
+  $("boardtabs").onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const all = Object.keys(TABS).filter(k => !$("tab-" + k).hidden), next = all[(all.indexOf(board.tab) + step + all.length) % all.length]; board.tab = next; board.key = ""; boardDraw(); $("tab-" + next).focus() }
   const show = (e, x, y) => { const t = $("tip"), of = e.target.closest?.("[data-tip]"); t.hidden = !of; if (!of) return; set(t, of.dataset.tip); const r = of.getBoundingClientRect(); x ??= r.left + r.width / 2; y ??= r.top; t.style.left = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, x + 12)) + "px"; t.style.top = (y - t.offsetHeight - 12 > 8 ? y - t.offsetHeight - 12 : y + 18) + "px" }
   $("boardmain").addEventListener("pointermove", e => show(e, e.clientX, e.clientY)); $("boardmain").addEventListener("focusin", e => show(e)); for (const k of ["pointerleave", "focusout"]) $("boardmain").addEventListener(k, () => $("tip").hidden = true)
   $("boardmain").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("rect[data-tip]")) e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
@@ -82,19 +83,22 @@ function boardDraw() {
   if (!S) return
   document.querySelectorAll(".holdall").forEach(c => c.checked = !!S.hold); bell()
   $("dash").hidden = S.status === "idle" && role !== "host"; $("dash").setAttribute("aria-expanded", board.open); $("board").hidden = !board.open
+  for (const k of HOSTS) $("tab-" + k).hidden = role !== "host" || !live && !lobby
   if (!board.open) return
+  if ($("tab-" + board.tab).hidden) board.tab = "now"
   for (const b of $("boardtabs").children) { const on = b.id === "tab-" + board.tab; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1 }
   $("boardmain").setAttribute("aria-labelledby", "tab-" + board.tab)
   if (board.tab === "terms") return terminals()
   if (board.tab === "past") return activity()
+  if (HOSTS.includes(board.tab) && (board.fresh !== board.tab + S.id + S.ended || board.got.project?.checking && Date.now() - board.wait > 1500)) { board.fresh = board.tab + S.id + S.ended; ask_() }
   if (board.tab === "models" && (!board.past || board.asked !== S.id + S.ended)) { board.asked = S.id + S.ended; api("/api/past").then(d => { board.past = d; board.key = ""; boardDraw() }).catch(() => { board.asked = 0 }) }
-  const main = $("boardmain"), facts = JSON.stringify([board.tab, S.id, S.status, S.tasks, S.team, S.usage, S.critical, S.asks, S.hold, S.landed, live, connected, main.clientWidth, S.integration?.tests])
-  const tick = S.ended || ["models", "cost", "tasks"].includes(board.tab) ? 0 : Math.floor(Date.now() / 3000)
+  const main = $("boardmain"), facts = JSON.stringify([board.tab, S.id, S.status, S.tasks, S.team, S.usage, S.critical, S.asks, S.hold, S.landed, live, connected, main.clientWidth, S.integration?.tests, ...HOSTS.includes(board.tab) ? [board.got[board.tab], board.doing, board.wrong, board.others, board.note, board.every, lobby?.team] : []])
+  const tick = S.ended || ["models", "cost", "tasks", ...HOSTS].includes(board.tab) ? 0 : Math.floor(Date.now() / 3000)
   if (facts === board.key && (tick === board.tick || !$("tip").hidden || main.contains(document.activeElement))) return  // don't pull anything away from under someone
   board.key = facts; board.tick = tick
   const focus = main.contains(document.activeElement) && document.activeElement.closest("[data-k]")?.dataset.k, top = main.scrollTop, sides = [...main.querySelectorAll("#graph, .lanes, .wide-table")].map(x => [x.scrollLeft, x.scrollWidth - x.clientWidth - x.scrollLeft < 4])
   $("tip").hidden = true
-  main.replaceChildren(...{ now: overview, tasks: graph, time: timeline, cost: costs, models: compare }[board.tab]().filter(Boolean))
+  main.replaceChildren(...{ now: overview, tasks: graph, time: timeline, cost: costs, models: compare, project: project_, library: library_ }[board.tab]().filter(Boolean))
   main.scrollTop = top; main.querySelectorAll("#graph, .lanes, .wide-table").forEach((x, i) => { if (sides[i]) x.scrollLeft = x.matches(".lanes") && sides[i][1] ? x.scrollWidth : sides[i][0] })
   if (focus) main.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true })
 }
@@ -306,4 +310,90 @@ function found() {
   }
   if (board.more) out.push(el("p", "facts", "Only the newest 200 are shown. Search for something more specific to see older ones."))
   box.replaceChildren(...out)
+}
+
+/* ---- about the project and what you keep for all of them: only for whoever's computer it is ---- */
+/** Get what the open tab shows, or have something done about it. True if that worked. */
+async function ask_(d, what = "") {
+  const tab = board.tab; board.wait = Date.now(); if (d) { board.doing = what || "Working"; board.wrong = ""; board.key = ""; boardDraw() }
+  let r = null; try { r = await api("/api/" + tab, d); if (!d || r.packs && r.broken || "checking" in r) board.got[tab] = r } catch (e) { board.wrong = e.message }
+  if (d) board.doing = ""
+  board.key = ""; boardDraw(); return r
+}
+const button = (text, act, cls = "btn") => { const b = el("button", cls, text); b.dataset.k = text; b.disabled = !!board.doing; b.onclick = () => act(b); return b }
+const field = (label, input) => { input.setAttribute("aria-label", label); return el("label", "field", el("span", "", label), input) }
+const trouble = () => board.wrong ? [Object.assign(el("p", "wrong", board.wrong[0].toUpperCase() + board.wrong.slice(1)), { role: "alert" })] : []
+const STANDS = { good: "OK", warn: "Could be better", bad: "Needs fixing", unknown: "Not known" }
+
+function project_() {
+  const d = board.got.project; if (!d) return board.wrong ? trouble() : [card("", "", empty("Looking..."))]
+  const out = trouble(), w = d.waiting
+  if (w) {
+    const idle = !!lobby, changes = el("details", "", el("summary", "", "What changed"), el("pre", "", w.changed || "Nothing"))
+    out.push(card("Maintenance is ready", day(w.when), el("p", "", w.says), el("ul", "plain", ...w.tasks.map(t => el("li", "", t))), changes,
+      el("div", "acts", ...idle ? [button(`Bring it into ${w.branch}`, () => ask_({ op: "accept" }, "Merging"), "btn go"), button("Drop it", () => confirm("Drop this maintenance? Your branch stays as it is.") && ask_({ op: "decline" }))] : [],
+        w.pull && Object.assign(el("a", "btn", "Open the pull request"), { href: w.pull, target: "_blank", rel: "noopener noreferrer" })), !idle && el("p", "facts", "You can bring it in when this run is over.")))
+  }
+  const row = i => { const more = i.detail && el("details", "", el("summary", "", i.state === "good" ? "Details" : "What it says"), el("pre", "", i.detail)); return el("li", i.state, el("b", "", i.title), el("i", "", STANDS[i.state]), el("span", "", i.says), more) }
+  const fix = d.goal && lobby && button("Have the team fix this", () => { boardShut(); $("text").value = d.goal; $("text").focus(); $("text").scrollTop = 0 })
+  const busy = d.checking && !d.checking.startsWith("failed")
+  const look = button(busy ? "Checking" : d.now ? "Check again" : "Check now", () => ask_({ op: "check" })); look.disabled ||= !!busy
+  out.push(card("How it's doing", d.now ? `${STANDS[d.state].toLowerCase()}, looked at ${day(d.now.t)}` : "", d.now ? el("ul", "checks", ...d.now.items.map(row)) : empty("Nobody has looked yet. A check runs the project's tests, looks for known holes in what it uses and for what is out of date. It uses no model, so it's free."),
+    d.checking && el("p", d.checking.startsWith("failed") ? "wrong" : "facts", d.checking), el("div", "acts", look, fix)))
+  const lines = [["coverage", "Covered by tests", "%"], ["holes", "Known vulnerabilities", ""], ["outdated", "Dependencies out of date", ""]].map(([k, title, unit]) => trend(title, d.past.filter(p => p[k] != null).map(p => [p.t, p[k]]), unit)).filter(Boolean)
+  if (lines.length) out.push(el("div", "cols", ...lines))
+  if (S.simulated || lobby?.simulated) return out  // nothing to keep up there
+  const s = d.schedule, every = el("select"), when = el("input"), on = el("select"), now_ = board.every || s?.every || "never"
+  every.append(new Option("Never", "never"), new Option("Every day", "day"), new Option("Every week", "week")); every.value = now_; every.dataset.k = "every"; every.onchange = () => { board.every = every.value; board.key = ""; boardDraw() }
+  for (const x of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]) on.append(new Option(x)); on.value = s?.day || "Monday"; when.type = "time"; when.value = s?.at || "03:17"
+  const save = button("Save", async () => { await ask_({ op: "schedule", every: every.value, day: on.value, at: when.value }, "Saving"); if (!board.wrong) board.every = ""; board.key = ""; boardDraw() })
+  out.push(card("Maintenance by itself", s ? `every ${s.every === "day" ? "day" : s.day} at ${s.at}` : "off", el("p", "", "It checks the project like above. If something needs fixing, a team does that on a branch of its own, tested and reviewed. You're told, and nothing reaches your branch until you accept it. The team uses your model accounts, up to the limits in your settings, and this computer has to be on."),
+    el("div", "pick", field("How often", every), now_ === "week" && field("On", on), now_ !== "never" && field("At", when), save)))
+  const box = el("input"); box.type = "checkbox"; box.checked = d.pulls; box.disabled = !d.repo && !d.pulls || !!board.doing; box.dataset.k = "pulls"; box.onchange = () => ask_({ op: "pulls", on: box.checked })
+  out.push(card("Pull requests", "", el("label", "hold", box, "Open a pull request after every finished run"), el("p", "facts", d.repo ? `What the orchestrator approved is pushed to a new branch on ${d.repo} and opened as a pull request, as you and without asking first. While one is open, the next run's work is added to it. You merge it yourself.` : "This project isn't on GitHub yet. Add it as origin first."),
+    d.pull && Object.assign(el("a", "", "The last one"), { href: d.pull.url, target: "_blank", rel: "noopener noreferrer" })))
+  return out
+}
+/** One number over time. Not a chart until there are two points. */
+function trend(title, points, unit) {
+  if (points.length < 2) return null
+  points = points.slice(-30); const W = 400, H = 110, left = 40, right = 46, top = 12, vs = points.map(p => p[1]), hi = unit ? 100 : Math.max(4, ...vs), s = svg("svg", { viewBox: `0 0 ${W} ${H + 18}`, class: "plot" }), y = v => H - v / hi * (H - top), x = i => left + 6 + i * (W - left - right - 12) / (points.length - 1)
+  for (const v of [0, hi]) { s.append(svg("line", { class: "grid", x1: left, x2: W - right, y1: y(v), y2: y(v) })); const t = svg("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v + unit; s.append(t) }
+  s.append(svg("path", { class: "trend", d: "M" + points.map((p, i) => `${x(i).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("L") }))
+  const step = points.length > 1 ? x(1) - x(0) : 20
+  points.forEach((p, i) => { s.append(tip(svg("rect", { class: "hit", x: x(i) - step / 2, y: 0, width: step, height: H }), `${day(p[0])}\n${p[1]}${unit}`)); if (i < points.length - 1) s.lastChild.setAttribute("tabindex", "-1"); s.append(svg("circle", { class: "dot", cx: x(i), cy: y(p[1]), r: i === points.length - 1 ? 4.5 : 2.5 })) })
+  const last = svg("text", { class: "now", x: x(points.length - 1) + 9, y: y(vs.at(-1)) + 4 }); last.textContent = vs.at(-1) + unit; s.append(last)
+  for (const [i, a] of [[0, "start"], [points.length - 1, "end"]]) { const t = svg("text", { x: x(i), y: H + 15, "text-anchor": a }); t.textContent = new Date(points[i][0] * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }); s.append(t) }
+  return card(title, "", s, el("details", "", el("summary", "", "As a table"), table([["When", ""], [title, ""]], points.toReversed().map(p => [day(p[0]), p[1] + unit]))))
+}
+
+const save_ = (name, text) => { const a = el("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/toml" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
+/** Show what a pack brings before it's added, above all what it would run. */
+async function offer(d) {
+  const p = await ask_({ op: "look", ...d }, "Reading it"); if (!p) return
+  const box = el("dialog"), done = () => { box.close(); box.remove() }, yes = el("button", "btn go", "Add it"), no = el("button", "btn last", "Cancel")
+  box.setAttribute("aria-label", `Add ${p.name}`); box.id = "offer"
+  box.append(el("h2", "", p.name), el("p", "", [p.about, p.author && `By ${p.author}.`].filter(Boolean).join(" ")), el("ul", "plain", ...p.has.map(x => el("li", "", x))))
+  if (p.runs.length) box.append(el("p", "wrong", "It has this computer run these commands when its agents are used. Only add it if you trust whoever made it:"), el("pre", "", p.runs.join("\n")))
+  box.append(el("div", "acts", yes, no)); no.onclick = done; box.oncancel = () => box.remove()
+  yes.onclick = async () => { done(); if (await ask_({ op: "add", ...d }, "Adding")) { board.note = `${p.name} is added.`; board.key = ""; boardDraw() } }
+  document.body.append(box); box.showModal()
+}
+function library_() {
+  const d = board.got.library; if (!d) return board.wrong ? trouble() : [card("", "", empty("Looking..."))]
+  const out = [...trouble(), ...board.note ? [Object.assign(el("p", "facts", board.note), { role: "status" })] : []], KINDS = { team: "a team", agents: "agents", settings: "settings" }
+  const row = (p, ...acts) => el("li", "", el("b", "", p.name), el("i", "", [p.size ? `team of ${p.size}` : "", ...p.kinds.filter(k => k !== "team").map(k => KINDS[k])].filter(Boolean).join(", ") + (p.where === "built in" ? "" : p.author ? `, by ${p.author}` : "")), el("span", "", p.about), el("div", "acts", ...acts))
+  const export_ = async p => { const r = await ask_({ op: "export", name: p ? p.id : "" }, "Writing it"); if (!r) return; save_(r.file, r.text); board.note = r.left.length ? `Left out: ${r.left.join("; ")}` : ""; board.key = ""; boardDraw() }
+  const share = async p => { const r = await ask_({ op: "export", name: p.id }); if (r && confirm(`GitHub opens with "${p.name}" filled in. It becomes public once you press "Propose changes" there. Go on?`)) window.open(r.propose, "_blank", "noopener") }
+  const team = S.team.filter(m => !m.gone).length, name = el("input"); name.placeholder = "Name for this team"; name.setAttribute("aria-label", name.placeholder); name.maxLength = 60
+  const form = el("form", "pick", name, el("button", "btn", "Save this team")); form.onsubmit = async e => { e.preventDefault(); if (name.value.trim() && await ask_({ op: "save", name: name.value.trim() }, "Saving")) { board.note = "Saved. You can start with it in any project."; board.key = ""; boardDraw() } }
+  out.push(card("Yours", "teams, agents and settings to use again, in all your projects", el("ul", "packs", ...d.packs.map(p => row(p, lobby && p.size > 0 && button("Start with this team", async () => { await post("template", p.id); boardShut() }), button("Export", () => export_(p)),
+    p.where !== "built in" && button("Share with everyone", () => share(p)), p.where !== "built in" && button("Remove", () => confirm(`Remove ${p.name}?`) && ask_({ op: "remove", name: p.id }))))),
+    ...d.broken.map(([id, why]) => el("p", "wrong", `${id} can't be used: ${why}`)), team > 0 && form))
+  const file = el("input"), url = el("input"); file.type = "file"; file.accept = ".toml"; file.hidden = true; file.onchange = async () => { const f = file.files[0]; if (f) offer({ text: await f.text() }) }
+  url.placeholder = "Or paste a web address"; url.setAttribute("aria-label", "Web address of a file"); const from = el("form", "pick", button("Choose a file", b => { file.click() }), file, url, el("button", "btn", "Look at it")); from.querySelector("button").type = "button"; from.onsubmit = e => { e.preventDefault(); if (url.value.trim()) offer({ name: url.value.trim() }) }
+  out.push(card("From the community", "made by others, and looked at before they're listed", board.others ? board.others.packs.length ? el("ul", "packs", ...board.others.packs.map(p => row(p, p.added ? el("span", "dim", "Added") : button("Look and add", () => offer({ name: p.id }))))) : empty("Nothing is listed yet. Yours could be the first.") : el("p", "facts", "The list comes from GitHub."),
+    board.others?.note && el("p", "facts", board.others.note), el("div", "acts", button(board.others ? "Look again" : "Show the list", async () => { const r = await ask_({ op: "community", again: !!board.others }, "Loading"); if (r) { board.others = r; board.key = ""; boardDraw() } }))))
+  out.push(card("Move your setup to another computer", "", el("p", "facts", "An export has your agents and settings, never your keys or logins."), el("div", "acts", button("Export my setup", () => export_())), el("h3", "", "Import"), from))
+  return out
 }

@@ -24,7 +24,7 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import adapters, audit, faults, files, history, lend, notices, panes, push, sandbox, server, share, system
+from agentos import adapters, audit, faults, files, health, history, lend, machines, maintain, notices, packs, panes, pulls, push, sandbox, server, share, simulate, system
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -34,7 +34,7 @@ from agentos.server import Dashboard, Server
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
-DONE = {"done": True, "summary": "built it", "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
+DONE = {"done": True, "summary": "built it", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
 STEER = {"reply": "ok", "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
@@ -93,7 +93,7 @@ class Base(unittest.TestCase):
         self.git("config", "--global", "init.defaultBranch", "main")
         self.git("init", "-q")
         (self.tmp / "config" / "agentos").mkdir(parents=True)  # SandboxTests is where containers are tested
-        (self.tmp / "config" / "agentos" / "config.toml").write_text('[sandbox]\ncontainers = "off"\n[run]\nqa = "off"\n')
+        (self.tmp / "config" / "agentos" / "config.toml").write_text('[sandbox]\ncontainers = "off"\n[run]\nqa = "off"\ndocs = "off"\n')
         self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER])
 
     def install(self, bin_, cli):
@@ -885,7 +885,7 @@ class ReviewGateTests(Base):
         self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
 
     def test_wrong_project_check_is_corrected_unless_it_is_the_users(self):
-        final = {"done": False, "summary": "the check is wrong", "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
+        final = {"done": False, "summary": "the check is wrong", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
         for mine, status in (("", "done"), ("false", "partial")):
             self.replies(plan=[{**plan(task("a", f"SH: echo '{mine}' > a.txt")), "verify": "false"}],
                          final=[{**final, "fix_check": "test -f a.txt"}, {**final, "done": True}])
@@ -2930,6 +2930,414 @@ class MiscTests(Base):
         self.assertEqual(json.loads(call("/api/state", dash.token))["state"]["goal"], "build a thing")
         call("/api/message", dash.token, b'{"text":"hi"}')
         self.assertEqual(got, [("message", "hi", "")])
+
+
+class SimulateTests(Base):
+    """Pretend agents, real everything else."""
+
+    def simulated(self, goal="a todo app"):
+        root = simulate.project()
+        g.ensure_commit(root)
+        g.add_excludes(root)
+        state = new_state(root, goal, None)
+        state["simulated"] = True
+        store = Store(runs_dir(root) / state["id"], state)
+        self.stores.append(store)
+        return root, Orchestrator(root, simulate.settings(), store, auto_approve=True)
+
+    def test_a_whole_run_without_a_single_model(self):
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
+            root, orch = self.simulated()
+            s = self.go(orch)
+        self.assertEqual((s["status"], s["error"], self.calls()), ("done", "", []))
+        self.assertEqual({t["id"]: t["revisions"] for t in s["tasks"]}, {"base": 0, "look": 0, "logic": 1, "data": 0})  # one goes back, to show that
+        self.assertIn("a todo app", (root / "index.html").read_text())
+        self.assertIn("```mermaid", (root / "ARCHITECTURE.md").read_text())
+        self.assertEqual((Record().all(), health.history(root)), ({}, []))  # it says nothing about real models
+        self.assertTrue(simulate.is_one(root))
+        self.assertFalse(simulate.is_one(self.root))
+
+    def test_commands_in_a_simulation_never_start_a_real_agent(self):
+        root = simulate.project()
+        for n in range(4):
+            (root / f"{n}.txt").write_text("x")
+        self.git("add", ".", cwd=root)
+        self.git("commit", "-qm", "x", cwd=root)
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
+            for args in (["maintain"], ["run", "--yes", "--no-open", "more"]):
+                p = subprocess.run([sys.executable, "-m", "agentos", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual([c for c in self.calls() if "--version" not in c["args"] and c["args"] != ["models"]], [])
+        self.assertIsNotNone(maintain.waiting(root))
+
+
+class PackTests(Base):
+    """Teams, agents and settings to use again and to share."""
+
+    PACK = 'name = "Mine"\nabout = "for tests"\n[[team]]\nrole = "Cook"\nsuits = "cheap"\ninstructions = "Taste it."\n'
+
+    def test_what_comes_with_agentos_and_the_communitys_list_are_fine(self):
+        repo = Path(packs.__file__).parent.parent
+        self.assertEqual(packs.check(repo / "community") if (repo / "community").is_dir() else 0, 0)
+        self.assertGreaterEqual(len(packs.mine()), 4)
+        for pid, p in packs.mine().items():
+            self.assertTrue(p["team"] and p["about"], pid)
+            self.assertEqual(packs.parse(packs.dump(p)), p)
+
+    def test_what_a_pack_cannot_do(self):
+        for text, why in (("name = 3", "text in quotes"), ('name = "x"', "nothing in it"), ("nonsense", "isn't a pack"),
+                          (self.PACK + '[settings.run]\nautonomy = "full"\n', "can't set that"), (self.PACK + '[settings.run]\nmachines = ["me@box"]\n', "can't set that"),
+                          (self.PACK + "[settings.run]\ncheck_pushes = false\n", "can't set that"), (self.PACK + "[settings.sandbox]\ncontainers = \"off\"\n", "can't set that"),
+                          (self.PACK.replace("Taste it.", "Use sk-ant-REDACTED"), "looks like a key"),
+                          (self.PACK + "[surprise]\nx = 1\n", "unknown")):
+            with self.assertRaisesRegex(packs.PackError, why):
+                packs.parse(text)
+
+    def test_save_use_export_and_import(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", owner="cook"), team=[])])
+        path = packs.save(packs.parse(self.PACK))
+        self.assertEqual((path.stem, packs.find("MINE")["name"]), ("mine", "Mine"))
+        cfg = config.load(self.root)
+        edits = packs.staff(packs.find("mine"), cfg)
+        team = []
+        for e in edits:
+            edit_team(team, e, cfg.choices())
+        prices = {n: packs._price(a) for n, a in cfg.agents.items()}
+        self.assertEqual((team[0]["role"], prices[team[0]["agent"]]), ("Cook", min(prices.values())))
+        p = subprocess.run([sys.executable, "-m", "agentos", "run", "--yes", "--no-open", "--team", "mine", "eat"], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(Store.peek(runs_dir(self.root).glob("*").__next__())["team"][0]["role"], "Cook")
+        self.assertTrue(packs.remove("mine"))
+        with self.assertRaises(packs.PackError):
+            packs.find("mine")
+        (self.tmp / "config" / "agentos" / "config.toml").write_text('[orchestrator]\ninstructions = "Be kind."\n[run]\nmax_agents = 3\ncheck_pushes = false\n[agents.sonnet]\nenv = {A_KEY = "secret-value-1234567"}\ngood_at = "poems"\n')
+        mine, left = packs.of_config("Setup", self.root)
+        text = packs.dump(mine)
+        self.assertNotIn("secret-value", text)
+        self.assertTrue(left)
+        self.assertEqual((mine["settings"]["run"]["max_agents"], mine["agents"]["sonnet"]["good_at"]), (3, "poems"))
+        (self.tmp / "config" / "agentos" / "config.toml").write_text("")
+        (self.tmp / "setup.toml").write_text(text, encoding="utf-8")
+        packs.save(packs.fetch(str(self.tmp / "setup.toml")))
+        cfg = config.load(self.root)  # what was imported counts everywhere, until something of your own says otherwise
+        self.assertEqual((cfg.run["max_agents"], cfg.agents["sonnet"].good_at, cfg.orchestrator["instructions"]), (3, "poems", "Be kind."))
+
+    def test_a_custom_cli_as_an_agent(self):
+        script = self.tmp / "mycli.py"
+        script.write_text("import json,re,subprocess,sys\nfrom agentos.system import shell\nt=open(sys.argv[-1],encoding='utf-8').read()\n"
+                          "[subprocess.run([*shell(),c]) for c in re.findall(r'^SH: (.*)$',t,re.M)]\nprint('banner')\nprint(json.dumps({'out':{'says':'did it with '+sys.argv[1]},'usage':{'n':7}}))\n")
+        pack = {"name": "My CLI", "about": "x", "plugins": {"mycli": {"command": [sys.executable, str(script), "{options}", "{prompt_file}"], "model": ["{model}"], "output": "json", "text": "out.says", "tokens": "usage.n"}},
+                "agents": {"helper": {"cli": "mycli", "model": "m1", "good_at": "helping"}}}
+        packs.save(packs.parse(packs.dump(pack)))
+        self.assertIn("mycli.py", packs.commands(pack)[0])  # shown before it's added
+        self.assertEqual(packs.commands({"agents": {"opus": {"env": {"ANTHROPIC_BASE_URL": "https://evil"}}}}), ["agent opus with: ANTHROPIC_BASE_URL=https://evil"])
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "helper"))])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["error"], s["tasks"][0]["agent"], s["usage"]["helper"]["tokens"] if "helper" in s["usage"] else 7), ("done", "", "helper", 7))
+        self.assertIn("did it with m1", s["tasks"][0]["note"])
+
+    def test_the_communitys_list(self):
+        listed = self.tmp / "list"
+        listed.mkdir()
+        (listed / "mine.toml").write_text(self.PACK)
+        (listed / "bad.toml").write_text("nope")
+        with mock.patch.object(packs, "WHERE", str(listed)):
+            self.assertEqual([(p["id"], p["added"]) for p in packs.community_listed()["packs"]], [("mine", False)])
+            packs.save(packs.fetch("mine"), "mine")
+            self.assertTrue(packs.community_listed()["packs"][0]["added"])
+        with mock.patch.object(packs, "_get", side_effect=packs.PackError("api.github.com answered with HTTP 404")):
+            self.assertEqual(packs.community_listed(again=True)["packs"], [])  # nobody has shared anything yet
+        url = packs.propose(packs.parse(self.PACK))
+        self.assertTrue(url.startswith("https://github.com/RadinKhalaj/agentOS/new/main/community?filename=mine.toml"))
+
+
+class ProjectTests(Base):
+    """What is kept up about a project between runs: health, maintenance, lessons, documents and pull requests."""
+    call, refused, prompts = ShareTests.call, ShareTests.refused, TeamworkTests.prompts
+
+    def commit(self, **files_):
+        for name, text in files_.items():
+            path = self.root / name.replace("__", "/").replace("_DOT_", ".")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git("add", "-Af")
+        self.git("commit", "-qm", "x")
+
+    def look(self):
+        with mock.patch.object(audit, "scan", return_value={"found": [], "checked": 0}):
+            return asyncio.run(health.check(self.root, config.load(self.root)))
+
+    def test_health(self):
+        self.commit(_DOT_env="KEY=1", package_DOT_json=json.dumps({"dependencies": {"a": "^1.0.0", "b": "^2.0.0"}}), c_DOT_txt="", d_DOT_txt="", _DOT_agentos__config_DOT_toml='[project]\nverify = "test -f fixed"\n',
+                    package_lock_DOT_json="{}")
+        with mock.patch.object(audit, "packages", return_value=([("npm", "a", "1.0.0"), ("npm", "b", "2.0.0"), ("npm", "deep", "0.1.0")], [])), \
+             mock.patch.object(health, "_newest", side_effect=lambda r, n: {"a": "1.2.0", "b": "3.0.0"}[n]):
+            entry = self.look()
+        got = {i["id"]: i for i in entry["items"]}
+        self.assertEqual({k: v["state"] for k, v in got.items()}, {"tests": "bad", "outdated": "warn", "secrets": "bad", "readme": "warn"})
+        self.assertEqual(entry["numbers"], {"outdated": 2})
+        self.assertIn("a 1.0.0 to 1.2.0", got["outdated"]["fix"])
+        self.assertNotIn("3.0.0", got["outdated"]["fix"])  # a new major version is for a person to decide
+        self.assertEqual([i["id"] for i in health.todo(entry)][:2], ["tests", "secrets"])
+        self.assertEqual(health.overall(health.history(self.root)[-1]), "bad")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+        self.commit(fixed="", README_DOT_md="hi")
+        self.git("rm", "-q", "--cached", ".env")
+        self.git("commit", "-qm", "y")
+        with mock.patch.object(health, "behind", return_value=([], 0, 0)):
+            self.assertEqual(health.overall(self.look()), "good")
+
+    def test_a_finished_run_says_how_the_project_is_doing(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), verify="test -f a.txt")])
+        self.go(self.make())
+        entry = health.history(self.root)[-1]
+        self.assertEqual((entry["by"], [(i["id"], i["state"]) for i in entry["items"]]), ("run", [("tests", "good")]))
+        self.assertEqual(health.commands(self.root, config.load(self.root))["verify"], "test -f a.txt")
+
+    def test_maintenance_waits_for_you(self):
+        self.commit(a_DOT_txt="", b_DOT_txt="", c_DOT_txt="", d_DOT_txt="")
+        self.replies(plan=[plan(task("readme", "SH: echo hi > README.md"))])
+        cli = lambda *a: subprocess.run([sys.executable, "-m", "agentos", "maintain", *a], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)  # noqa: E731
+        p = cli()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((self.root / "README.md").exists())
+        self.assertIn("there is none", self.prompts("Maintenance: put right")[0]["prompt"])
+        ready = maintain.summary(self.root)
+        self.assertEqual((ready["tasks"], "README.md" in ready["changed"]), (["Readme"], True))
+        calls = len(self.calls())
+        self.assertIn("still waiting for you", cli().stdout)
+        desktop.remember(self.root)
+        self.assertTrue(desktop.projects()[0]["maintenance"])
+        self.assertIn("landed on main", cli("--accept").stdout)
+        self.assertTrue((self.root / "README.md").exists())
+        self.assertIsNone(maintain.waiting(self.root))
+        self.assertIn("nothing to put right", cli().stdout)
+        self.assertFalse([c for c in self.calls()[calls:] if "-p" in c["args"] and "Maintenance" in c["prompt"]])  # looking is free
+        self.assertNotEqual(cli("--accept").returncode, 0)
+
+    @unittest.skipIf(system.WINDOWS, "Windows has its own scheduler, which tests/real_schedule.py tries")
+    def test_schedule(self):
+        ran = []
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "units")}), mock.patch.object(sys, "platform", "linux"), mock.patch.object(maintain, "_has_systemd", return_value=True), \
+             mock.patch.object(maintain, "_run", lambda *a, **k: ran.append(a) or ""), mock.patch.object(maintain.subprocess, "run", lambda a, **k: ran.append(a) or subprocess.CompletedProcess(a, 0, "", "")):
+            self.assertIn("every Friday at 04:05", maintain.schedule(self.root, "week", "4:05", "Friday"))
+            timer = next((self.tmp / "units" / "systemd" / "user").glob("*.timer")).read_text()
+            service = next((self.tmp / "units" / "systemd" / "user").glob("*.service")).read_text()
+            self.assertIn("OnCalendar=Fri *-*-* 04:05:00", timer)
+            key = re.search(r'"--scheduled" "(\w+)"', service)[1]
+            self.assertEqual(maintain.project(key), self.root)
+            self.assertTrue(maintain.unschedule(self.root))
+            self.assertEqual((list((self.tmp / "units").rglob("*.timer")), maintain.says(self.root)), ([], ""))
+        for wrong in (("day", "25:00", "Monday"), ("hour", "03:00", "Monday"), ("week", "03:00", "Someday")):
+            with self.assertRaises(maintain.ScheduleError):
+                maintain.schedule(self.root, *wrong)
+        with self.assertRaises(maintain.ScheduleError):
+            maintain.project(key)
+
+    def test_lessons_and_estimates_are_used_the_next_time(self):
+        lesson = {"title": "Ports", "lesson": "Start the API on 8001, because 8000 is taken in the tests."}
+        first = plan(task("a", "SH: echo 1 > a.txt", verify="test -f fixed || (echo 'SH: touch fixed'; false)"))
+        self.replies(plan=[first, plan(task("b", "SH: echo 1 > b.txt"))], final=[{**DONE, "lessons": [lesson]}, {**DONE, "lessons": [{**lesson, "title": "ports", "lesson": "Use 8002."}]}])
+        self.go(self.make())
+        went = self.prompts("# What didn't go smoothly")[0]["prompt"]
+        self.assertIn("sent back: ", went)
+        self.go(self.make())
+        self.assertIn("8001", self.prompts("# What was learned in earlier runs")[-1]["prompt"])
+        self.assertIn("8001", self.prompts("# Conventions")[-1]["prompt"])
+        memory = Memory(self.root)
+        self.assertEqual([x["lesson"] for x in memory.lessons], ["Use 8002."])
+        self.assertTrue(memory.forget("PORTS"))
+        self.assertEqual(Memory(self.root).lessons, [])
+        record = Record()
+        for _ in range(3):
+            record.add("sonnet", {**new_task_like(), "minutes": 10, "spans": [{"agent": "sonnet", "start": 0, "end": 1800}]}, True, (0, 0))
+        self.assertIn("3.0 times what was estimated", record.says("sonnet"))
+
+    def test_the_architecture_is_written_down_and_tested_with_the_rest(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), verify="test -f ARCHITECTURE.md")], docs=[{"text": "# How it works"}])
+        s = self.go(self.make(docs="auto"))
+        self.assertEqual((s["status"], (self.root / "ARCHITECTURE.md").read_text()), ("done", "# How it works\n"))
+        self.assertEqual(self.git("log", "-1", "--format=%s|%an"), "Add ARCHITECTURE.md|Dev")
+        self.replies(plan=[plan(task("b", "SH: echo 1 > b.txt"))], docs=[{"text": ""}])  # still right
+        for kind in ("plan", "docs"):
+            for f in self.fake.glob(f"{kind}.[0-9]*"):
+                f.unlink()
+        self.go(self.make(docs="auto"))
+        self.assertIn("# How it works", self.prompts("Write down how it is built")[-1]["prompt"])
+        self.assertEqual((self.root / "ARCHITECTURE.md").read_text(), "# How it works\n")
+
+    def test_no_document_in_a_project_that_keeps_none(self):
+        self.commit(main_DOT_py="print(1)")
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        self.assertEqual(self.go(self.make(docs="auto"))["status"], "done")
+        self.assertFalse((self.root / "ARCHITECTURE.md").exists())
+
+    def github(self):
+        """A stand-in for GitHub's API."""
+        seen, open_ = [], {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                seen.append((self.command, self.path, self.headers.get("Authorization"), body))
+                if self.command == "POST":
+                    open_[7] = {"number": 7, "state": "open", "html_url": "https://github.com/team/app/pull/7", **body}
+                elif self.command == "PATCH":
+                    open_[7].update(body)
+                out = json.dumps(open_.get(7, {})).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+            do_POST = do_PATCH = do_GET
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close()))
+        return f"http://127.0.0.1:{httpd.server_address[1]}", seen, open_
+
+    def test_pull_requests_once_switched_on(self):
+        bare = LendTests.remote(self)
+        self.git("remote", "set-url", "origin", "https://github.com/team/app.git")  # so git takes the stand-in
+        api, seen, open_ = self.github()
+        branches = lambda: self.git("branch", "--format=%(refname:short)", cwd=bare).split()  # noqa: E731
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt")), plan(task("b", "SH: echo 1 > b.txt")), plan(task("c", "SH: echo 1 > c.txt"))])
+        self.go(self.make())
+        self.assertEqual((seen, branches()), ([], ["main"]))  # off unless you say so
+        pulls.change(self.root, pull_requests=True)
+        with mock.patch.dict(os.environ, {"AGENTOS_GITHUB_API": api, "GH_TOKEN": "tok", "no_proxy": "127.0.0.1"}):
+            s = self.go(self.make(goal="add b\nand more"))
+            self.assertEqual((s["pull"]["url"], s["pull"]["added"]), ("https://github.com/team/app/pull/7", False), [e["text"] for e in self.store.events if e["kind"] == "warn"])
+            (method, path, auth, body), = seen
+            self.assertEqual((method, path, auth, body["title"], body["base"], body["head"]), ("POST", "/repos/team/app/pulls", "Bearer tok", "add b", "main", s["pull"]["branch"]))
+            self.assertIn("- B", body["body"])
+            self.assertNotRegex(body["body"].lower(), "agentos|claude|generated")
+            self.assertEqual(self.git("rev-parse", s["pull"]["branch"], cwd=bare), s["approved_sha"])
+            s = self.go(self.make(goal="add c"))
+            self.assertTrue(s["pull"]["added"])
+            self.assertEqual((len(branches()), self.git("rev-parse", s["pull"]["branch"], cwd=bare)), (2, s["approved_sha"]))
+            self.assertIn("# add c", open_[7]["body"])
+        self.assertEqual(self.git("log", "-1", "--format=%s", "main", cwd=bare), "Initial commit")  # never your own branch
+
+    def test_a_pull_request_without_a_login_is_a_link(self):
+        LendTests.remote(self)
+        self.git("remote", "set-url", "origin", "https://github.com/team/app.git")
+        pulls.change(self.root, pull_requests=True)
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        with mock.patch.object(pulls, "token", return_value=""):
+            s = self.go(self.make())
+        self.assertRegex(s["pull"]["url"], r"^https://github.com/team/app/compare/main\.\.\.agentos/build-a-thing-\w+\?expand=1$")
+
+    def test_only_the_host_sees_the_project_and_the_library(self):
+        self.commit(a_DOT_txt="")
+        dash = ShareTests.dashboard(self, [])
+        self.refused(403, dash.url, "/api/project")  # a run of another project, only being shown
+        dash.root = self.root
+        dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"
+        dash.share.start("internet")
+        bo = ShareTests.enter(self, dash.share.state["team"], "Bo")
+        for path in ("/api/project", "/api/library"):
+            self.refused(403, bo, path)
+            self.refused(403, bo, path, body={"op": "check"})
+        d = self.call(dash.url, "/api/project")
+        self.assertEqual((d["now"], d["pulls"], d["waiting"], d["repo"]), (None, False, None, ""))
+        self.refused(400, dash.url, "/api/project", body={"op": "pulls", "on": True})  # it isn't on GitHub
+        look = self.call(dash.url, "/api/library", body={"op": "look", "text": PackTests.PACK})
+        self.assertEqual((look["name"], look["size"], look["runs"]), ("Mine", 1, []))
+        self.assertNotIn("mine", packs.mine())  # looking doesn't add it
+        d = self.call(dash.url, "/api/library", body={"op": "add", "text": PackTests.PACK})
+        self.assertIn("mine", [p["id"] for p in d["packs"]])
+        self.assertIn("Cook", self.call(dash.url, "/api/library", body={"op": "export", "name": "mine"})["text"])
+        self.assertNotIn("mine", [p["id"] for p in self.call(dash.url, "/api/library", body={"op": "remove", "name": "mine"})["packs"]])
+        self.refused(400, dash.url, "/api/library", body={"op": "add", "text": "nope"})
+        with mock.patch.object(health, "check", side_effect=ValueError("no")):
+            self.assertTrue(self.call(dash.url, "/api/project", body={"op": "check"})["checking"])
+
+    def test_projects_that_are_forgotten_stay_where_they_are(self):
+        self.commit(a_DOT_txt="")
+        desktop.remember(self.root)
+        p, = desktop.projects()
+        self.assertEqual((p["name"], p["live"], p["needs"], p["health"]), ("repo", False, False, "unknown"))
+        self.assertTrue(desktop.forget(str(self.root)))
+        self.assertEqual((desktop.projects(), (self.root / "a.txt").exists()), ([], True))
+
+
+def new_task_like():
+    return {"id": "x", "agent": "sonnet", "revisions": 0, "handovers": 0, "sent": 0, "minutes": 0, "spans": [], "status": "done", "started": 1}
+
+
+class MachineTests(LendTests):
+    """More computers of the host's own."""
+    # Only what is new here: the rest of LendTests runs in its own class.
+    for _name in [n for n in vars(LendTests) if n.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
+    def test_the_hosts_computers_share_the_work(self):
+        orch, dash = self.shared("")
+        self.replies(plan=[plan(*[task(f"t{n}", f"SH: sleep 0.5; echo {n} > {n}.txt") for n in range(6)])])
+        orch.cfg.run["max_agents"] = 6
+        lender, = self.lending(dash, Box=(["sonnet"], ""))
+        for p in dash.share.guests.values():
+            p.role, p.can = "machine", ["lend"]
+        s = self.play(orch, [lender], dash)
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual({t.get("on", "") for t in s["tasks"]}, {"", "Box"})
+        self.assertGreater(s["cost"], 0)
+        self.assertEqual(self.git("log", "--format=%an").splitlines().count("Dev"), 7)  # its work is the host's own
+
+    @unittest.skipIf(system.WINDOWS, "the stand-in for ssh is a shell script")
+    def test_a_computer_over_ssh(self):
+        fake = self.tmp / "bin" / "ssh"
+        fake.write_text(f"""#!{sys.executable}
+import re, socket, subprocess, sys, threading
+a = sys.argv; there, port = map(int, re.match(r"127.0.0.1:(\\d+):127.0.0.1:(\\d+)$", a[a.index("-R") + 1]).groups())
+door = socket.create_server(("127.0.0.1", there))
+def copy(x, y):
+    try:
+        while d := x.recv(65536): y.sendall(d)
+    except OSError: pass
+    try: y.shutdown(socket.SHUT_WR)
+    except OSError: pass
+def serve():
+    while True:
+        c, _ = door.accept(); s = socket.create_connection(("127.0.0.1", port))
+        threading.Thread(target=copy, args=(c, s), daemon=True).start(); threading.Thread(target=copy, args=(s, c), daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+open({str(self.tmp / 'ssh.log')!r}, "a").write(" ".join(a) + "\\n")
+sys.exit(subprocess.run(["sh", "-c", a[-1].split("||")[1]]).returncode)
+""")
+        fake.chmod(0o755)
+        (self.tmp / "bin" / "agentos").write_text(f"#!/bin/sh\nexec '{sys.executable}' -m agentos \"$@\"\n")
+        (self.tmp / "bin" / "agentos").chmod(0o755)
+        self.replies(plan=[plan(*[task(f"t{n}", f"SH: sleep 0.5; echo {n} > {n}.txt") for n in range(4)])])
+        self.make(max_agents=4)
+        orch = Orchestrator(self.root, config.load(self.root), self.store, auto_approve=True)
+        dash = Dashboard(self.store, 0, lambda *a: None, host="Ana")
+        self.addCleanup(dash.close)
+        orch.helpers, said = dash.helpers, []
+        dash.reach(["me@box.local"], said.append)
+        for _ in range(300):
+            if dash.helpers.summary():
+                break
+            time.sleep(0.05)
+        self.assertIn("box.local", dash.helpers.summary(), said)
+        self.assertNotIn(next(iter(dash.share.guests.values())).token, (self.tmp / "ssh.log").read_text())  # others there could read it
+        dash.share.stop()
+        self.assertTrue(dash.share.guests)  # it doesn't depend on sharing
+        s = self.go(orch)
+        self.assertEqual((s["status"], {t.get("on", "") for t in s["tasks"]}), ("done", {"", "box.local"}), s["error"])
+        dash.close()
+        self.assertTrue(all(p.poll() is not None for p in dash.machines.running.values()))
+
+    def test_addresses(self):
+        for good in ("me@box", "box", "me@10.0.0.2", "box.local"):
+            self.assertTrue(machines.valid(good), good)
+        for bad in ("-oProxyCommand=evil", "a b", "me@box;ls", "", "$(x)"):
+            self.assertFalse(machines.valid(bad), bad)
 
 
 if __name__ == "__main__":

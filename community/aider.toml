@@ -1,0 +1,14 @@
+name = "Aider"
+about = "Use the aider CLI as an agent, with any model it supports. Good for small, focused edits. Needs `aider` and a key for the model you choose."
+
+[plugins.aider]
+about = "aider, one message at a time"
+install = "python -m pip install aider-install && aider-install"
+command = ["aider", "--yes-always", "--no-auto-commits", "--no-check-update", "--no-stream", "--no-pretty", "{options}", "--message-file", "{prompt_file}"]
+model = ["--model", "{model}"]
+readonly = ["--dry-run"]
+
+[agents.aider]
+cli = "aider"
+good_at = "small, focused edits in a few files"
+max_parallel = 2

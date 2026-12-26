@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import socketserver
 import ssl
@@ -15,10 +16,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import files, history, system
+from . import config, files, health, history, maintain, packs, pulls, system
+from . import gitops as g
 from .memory import Record
 from .orchestrator import Store
 from .lend import LIMIT, Helpers
+from .machines import Machines
 from .push import Push
 from .share import People, Share
 
@@ -47,7 +50,7 @@ class Server(ThreadingHTTPServer):
 ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
-KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
+KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "template": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
 
 
 class Dashboard:
@@ -72,6 +75,10 @@ class Dashboard:
         self.helpers = Helpers()  # teammates' computers that lend their agents
         self.share = Share(lambda address, tls: self.serve(address, 0, guests=True, tls=tls), self.helpers.leave, self.out)
         self.push = Push(lambda: (str(getattr(self.store, "path", "")), self.store.events), lambda: list(self.share.guests.values()), APP if APP.startswith("https:") else "https://example.com")
+        self.machines: Machines | None = None
+        self.root: Path | None = None  # the project, if it's here
+        self.changed = lambda: None  # called when what can be used here has changed
+        self.checking = ""  # what a look at the project is doing right now
         self.httpd = self.serve("127.0.0.1", port)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.url = f"{self.base}/#{self.token}"
@@ -84,6 +91,13 @@ class Dashboard:
             return info["token"], int(info["base"].rsplit(":", 1)[1])
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
             return None
+
+    def reach(self, targets, say=print) -> None:
+        """Have the host's other computers take work, over SSH."""
+        if targets and not self.machines:
+            door = self.serve("127.0.0.1", 0, guests=True)
+            self.machines = Machines(targets, door.server_address[1], self.share.machine, lambda p: self.helpers.leave(p.name), say)
+            self.door = door
 
     def out(self, person) -> None:
         if person.push:  # what they hear when they ask is that they are out
@@ -104,7 +118,7 @@ class Dashboard:
     def sharing(self) -> dict:
         """For the host only."""
         here, lent = {p["name"] for p in self.people.here()}, self.helpers.summary()
-        return {**self.share.state, "guests": [{"id": p.id, "name": p.name, "can": p.can, "here": p.name in here, "lends": lent.get(p.name, [])}
+        return {**self.share.state, "guests": [{"id": p.id, "name": p.name, "can": p.can, "machine": p.role == "machine", "here": p.name in here, "lends": lent.get(p.name, [])}
                                                for p in list(self.share.guests.values())]}
 
     def serve(self, address: str, port: int, guests: bool = False, tls=None) -> Server:
@@ -203,12 +217,16 @@ class Dashboard:
                 if url.path in BOARD:
                     path, kind = BOARD[url.path]
                     return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
-                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search"):
+                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project"):
                     return self.reply(404, b"{}")
                 if not self.who():
                     return
                 if url.path == "/api/news":  # a notification woke the app
                     return self.json(self.person.news if self.person else {})
+                if url.path in ("/api/library", "/api/project"):
+                    if self.role != HOST or not dash.root:
+                        return self.json({"error": "only the host can see that"}, 403)
+                    return self.answer(dash.library if url.path == "/api/library" else dash.about)
                 if url.path in ("/api/past", "/api/search"):
                     return self.past(url)
                 if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`
@@ -244,6 +262,10 @@ class Dashboard:
                     except ValueError as e:
                         return self.json({"error": str(e)}, 400)
                     return self.json({"key": dash.push.public()})
+                if kind in ("library", "project"):
+                    if self.role != HOST or not dash.root:
+                        return self.json({"error": "only the host can do that"}, 403)
+                    return self.answer(lambda: (dash.library if kind == "library" else dash.about)(d))
                 text = str(d.get("text", "")).strip()
                 if kind in ("share", "people") and dash.sharable:
                     if self.role != HOST:
@@ -255,7 +277,7 @@ class Dashboard:
                     elif isinstance(d.get("can"), list):
                         dash.share.allow(str(d.get("id")), d["can"])
                     return self.json(dash.sharing())
-                if kind not in KINDS or (kind in ("lead", "size") and not dash.lobby):
+                if kind not in KINDS or (kind in ("lead", "size", "template") and not dash.lobby):
                     return self.reply(404, b"{}")
                 if KINDS[kind] not in self.can:
                     return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
@@ -271,6 +293,13 @@ class Dashboard:
                     text = files.attach(text, list(dict.fromkeys(names)), *(["Build what the attached files describe."] if dash.lobby else []))
                 send(kind, text, self.name)
                 self.reply(200, b"{}")
+
+            def answer(self, do):
+                """Something about the project or your packs, which may be refused."""
+                try:
+                    self.json(do())
+                except (packs.PackError, maintain.ScheduleError, pulls.PullError, config.ConfigError, g.GitError, ValueError, KeyError, TypeError, OSError) as e:
+                    self.json({"error": f"it lacks {e}" if isinstance(e, KeyError) else str(e)}, 400)
 
             def past(self, url):
                 """How models did, and earlier runs. Those are the host's: who joins a session joins that one only."""
@@ -308,7 +337,7 @@ class Dashboard:
                 who = self.person.name
                 try:
                     if what == "offer":
-                        dash.helpers.offer(who, d)
+                        dash.helpers.offer(who, d, self.person.role == "machine")
                         self.json({})
                     elif what == "next":
                         self.json(dash.helpers.next(who) or {})
@@ -332,6 +361,81 @@ class Dashboard:
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         return httpd
 
+    # ---- the host's library and project, in the dashboard ----
+
+    def library(self, d: dict | None = None) -> dict:
+        """Teams, agents and settings to use again: yours and the community's. Adding one always shows first what it brings."""
+        op, name = (str(d.get(k, "")) for k in ("op", "name")) if d else ("", "")
+        if op == "community":
+            return packs.community_listed(bool(d.get("again")))
+        if op in ("look", "add"):
+            p = packs.parse(str(d["text"])) if d.get("text") else packs.fetch(name)
+            text = packs.dump(p)
+            if op == "look":
+                return {"text": text, **packs._entry(packs.slug(p["name"]), p, "")}
+            packs.save(p, "" if d.get("text") else name if not re.match(r"https?:", name) else "")
+            self.changed()
+        elif op == "remove":
+            packs.remove(name)
+            self.changed()
+        elif op == "save":  # the team of the run on the screen, or the one being put together for the next
+            s = json.loads(self.store.snapshot)
+            team, lead = (self.lobby["team"], self.lobby["leader"]) if self.lobby and self.lobby["team"] else (s["team"], s.get("lead"))
+            packs.save(packs.of_team(name, team, lead))
+            self.changed()
+        elif op == "export":
+            p, left = (packs.mine()[name], []) if name else packs.of_config(self.root.name, self.root)
+            return {"text": packs.dump(p), "file": f"{packs.slug(p['name'])}.toml", "left": left, "propose": packs.propose(p) if name else ""}
+        elif op:
+            raise ValueError("unknown request")
+        return {"packs": packs.listed(), "broken": packs.broken()}
+
+    def about(self, d: dict | None = None) -> dict:
+        """How the project is doing, and what AgentOS does for it by itself."""
+        root, op = self.root, str(d.get("op", "")) if d else ""
+        if op == "check":
+            if not self.checking:
+                self.checking = "starting"
+                threading.Thread(target=self._look, daemon=True).start()
+        elif op == "pulls":
+            if d.get("on") and not g.remote_repo(root):
+                raise pulls.PullError("this project isn't on GitHub yet. Add it as `origin` first")
+            pulls.change(root, pull_requests=bool(d.get("on")))
+        elif op == "schedule":
+            if d.get("every") in ("day", "week"):
+                maintain.schedule(root, d["every"], str(d.get("at") or "03:17"), str(d.get("day") or "Monday"))
+            else:
+                maintain.unschedule(root)
+        elif op in ("accept", "decline"):
+            if self.send and not self.lobby:
+                raise ValueError("a run is going on. Do this when it's over")
+            if op == "decline":
+                maintain.decline(root)
+            elif found := maintain.waiting(root):
+                from .orchestrator import Orchestrator
+                store = Store.open(found[0])
+                try:
+                    Orchestrator(root, config.load(root), store).land()
+                finally:
+                    store.close()
+        elif op:
+            raise ValueError("unknown request")
+        past = health.history(root)
+        return {"now": past[-1] if past else None, "state": health.overall(past[-1] if past else None), "goal": health.goal(past[-1]) if past and health.todo(past[-1]) else "",
+                "past": [{"t": h["t"], "state": health.overall(h), **h["numbers"]} for h in past], "checking": self.checking, "repo": g.remote_repo(root),
+                "pulls": pulls.settings(root).get("pull_requests") is True, "pull": pulls.settings(root).get("pull"), "schedule": pulls.settings(root).get("maintenance"),
+                "waiting": maintain.summary(root)}
+
+    def _look(self) -> None:
+        import asyncio
+        try:
+            asyncio.run(health.check(self.root, config.load(self.root), lambda text: setattr(self, "checking", text)))
+            self.checking = ""
+        except Exception as e:  # shown on the page, which is where it was asked for
+            self.checking = f"failed: {e}"
+            time.sleep(8)
+            self.checking = ""
+
     def publish(self, path: Path) -> None:
         """Let `agentos say` and `agentos stop` in another terminal find us."""
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -340,6 +444,10 @@ class Dashboard:
 
     def close(self) -> None:
         self.push.close()
+        if self.machines:
+            self.machines.close()
+            self.door.shutdown()
+            self.door.server_close()
         self.share.stop()
         self.httpd.shutdown()
         self.httpd.server_close()

@@ -1,0 +1,20 @@
+name = "Accessible web"
+about = "A web team with someone who only looks after accessibility, for projects that everyone has to be able to use."
+
+[lead]
+instructions = "Judge every screen by whether it works with a keyboard, a screen reader, 200% zoom and reduced motion. A failure there is a bug, not polish."
+
+[[team]]
+role = "Frontend engineer"
+suits = "strong"
+instructions = "Use real buttons, links, labels and headings before reaching for ARIA. Keep focus visible and in a sensible order."
+
+[[team]]
+role = "Accessibility engineer"
+suits = "strong"
+effort = "high"
+instructions = "Check contrast, focus, names, roles, live regions, zoom and motion on what others built, fix what you find in the shared components, and add automated checks."
+
+[[team]]
+role = "Backend engineer"
+instructions = "Build the API. Error messages say what went wrong and how to fix it, in words the interface can show as they are."

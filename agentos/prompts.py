@@ -99,7 +99,11 @@ FINAL = _obj(done={"type": "boolean"}, summary=_S,
                         "instead, checking at least as much. Else empty"},
              rollback={"type": "string", "description": "only if the latest work broke the project and redoing it is better than repairing it: "
                        "the listed version to go back to. Else empty"},
+             lessons={"type": "array", "description": "what a later run in this project should do differently, learned from what went wrong in this one: at most 3, each "
+                      "specific and useful next time. Usually none. To correct an earlier one, use exactly its title",
+                      "items": _obj(title={"type": "string", "description": "a few words"}, lesson={"type": "string", "description": "what to do, and why"})},
              team=_TEAM, tasks=_TASKS)
+DOCS = _obj(text={"type": "string", "description": "the whole new document in Markdown, or empty if the one there is still right"})
 _ASSIGN = {"type": "array", "description": "pending tasks to hand to someone else",
            "items": _obj(task=_S, owner={"type": "string", "description": "a team member id"})}
 _CHANGE = {"type": "array", "description": "existing members to put on another model or effort",
@@ -181,6 +185,10 @@ def decided(decisions) -> str:
     return "\n".join(f"- {d['title']}: {d['decision']}" + (f" (Because: {d['why']})" if d.get("why") else "") for d in decisions)
 
 
+def learned(lessons) -> str:
+    return "\n".join(f"- {x['title']}: {x['lesson']}" for x in lessons)
+
+
 def _before(memory) -> str:
     """What the planner should know about earlier runs."""
     if not memory:
@@ -191,6 +199,8 @@ def _before(memory) -> str:
     if memory.decisions:
         text += ("\n# What was decided in earlier runs\nThese still hold, and everyone sees them. If the goal calls for something else, replace one in "
                  f"`decisions`, using its exact title.\n{decided(memory.decisions)}\n")
+    if memory.lessons:
+        text += f"\n# What was learned in earlier runs\nPlan so that this doesn't happen again.\n{learned(memory.lessons)}\n"
     if memory.people:
         text += ("\n# Who has worked on this project\nThey remember what they built. If someone's part comes up again, bring them back: list them in `team` with exactly "
                  "the same id and role.\n" + "\n".join(f"- {p['id']}: {p['role']} (on {p['agent']}), {p['tasks']} merged: {'; '.join(w['title'] for w in p['work'])}" for p in memory.people) + "\n")
@@ -614,12 +624,42 @@ def _status(tasks) -> str:
     return "\n".join(lines) or "(none)"
 
 
-def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="") -> str:
+def docs(goal, conventions, tasks, old, name) -> str:
+    return f"""You are the orchestrator. Your team's work is merged, and the current directory has the result. Write down how it is built, in {name}, for someone \
+who opens this project for the first time: a teammate, a judge, or an agent that has to change it.
+
+# Goal
+{goal}
+
+# Conventions
+{conventions or '(none)'}
+
+# What was built in this run
+{_status(tasks)}
+
+# The document as it is now
+{old or '(there is none yet)'}
+
+# How to write it
+- Read the code first and describe what is there, not what was planned.
+- What the project does in two sentences. Then its parts and what each is responsible for, how they talk to each other, where data lives and how it flows \
+through the main thing a user does, and the choices that shape it, with the reason.
+- One Mermaid diagram of the parts and what connects them, in a ```mermaid block. Quote labels that have anything but letters, digits and spaces.
+- Where to start reading, and where to add the things people will most likely add.
+- One or two pages. Name real files. Leave out what the code or the README already says plainly, and anything you aren't sure of.
+- If there is a document already, keep its structure and what is still right, including what the user wrote. Change only what isn't true any more or is missing. \
+If nothing is, return an empty text.
+- Never mention AI tools, agents or this process."""
+
+
+def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="", went="", lessons=()) -> str:
     back = f"""
 # Versions you can go back to
 Each passed its own checks when it was merged. Going back undoes every task merged after it.
 {versions}
 """ if versions else ""
+    back += f"\n# What didn't go smoothly\n{went}\n" if went else ""
+    back += f"\n# Lessons from earlier runs\n{learned(lessons)}\n" if lessons else ""
     return f"""You are the orchestrator. Every task has finished or stopped. The current directory has the combined \
 result: read it and judge whether it meets the goal and the pieces actually fit together.
 
@@ -647,7 +687,8 @@ and what is missing or unverified. If something important is missing or broken, 
 follow-up tasks needed ({rounds_left} follow-up round{'s' if rounds_left != 1 else ''} left). They start from the \
 combined result; use new ids, and give them to \
 existing team members or add new ones. If the integration tests are what's wrong, explain in fix_tests and add no tasks. If the project check command is what's wrong, not the code, put a \
-corrected one in fix_check and add no tasks: it is run before you decide again. Polish that isn't needed for the goal isn't a reason to continue. If QA found a blocker, check it, and fix it with a task if it is real. Linter findings, untested lines and vulnerable dependencies are yours to weigh: follow up on the ones that matter for this goal.
+corrected one in fix_check and add no tasks: it is run before you decide again. Polish that isn't needed for the goal isn't a reason to continue. If QA found a blocker, check it, and fix it with a task if it is real. Linter findings, untested lines and vulnerable dependencies are yours to weigh: follow up on the ones that matter for this goal. \
+In `lessons`, keep only what would have prevented real trouble here and is likely to come up again in this project; if it went well, give none.
 
 # {PLANNING_RULES}"""
 

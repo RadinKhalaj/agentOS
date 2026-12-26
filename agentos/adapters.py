@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import faults, keys, system
+from . import config, faults, keys, system
 from .config import Agent
 from .faults import Fault
 
@@ -358,9 +358,79 @@ class Command(Adapter):
         return argv, "" if uses_prompt else t.prompt
 
 
+def dig(data, path: str):
+    """What is at "a.b.0.c" in some JSON, or None."""
+    for part in path.split(".") if path else ():
+        if isinstance(data, dict) and part in data:
+            data = data[part]
+        elif isinstance(data, list) and part.isdigit() and int(part) < len(data):
+            data = data[int(part)]
+        else:
+            return None
+    return data if path else None
+
+
+class Plugin(Command):
+    """A CLI described in a [plugins.NAME] section of the config."""
+
+    def __init__(self, spec: dict):
+        self.spec = spec
+        self.jsonl = spec.get("output") == "jsonl"
+
+    def build(self, a, t, tmp):
+        path = tmp / "prompt.md"
+        system.write(path, t.prompt)
+        s = self.spec
+        options = [*(s.get("model", []) if a.model else []), *(s.get("effort", []) if a.effort else []), *(s.get("resume", []) if t.session else []),
+                   *(s.get("readonly", []) if t.readonly else s.get("writing", [])), *a.args]
+        at = s["command"].index("{options}") if "{options}" in s["command"] else len(s["command"])
+        argv = [*s["command"][:at], *options, *s["command"][at + 1:]]
+        values = {"{prompt_file}": str(path), "{prompt}": t.prompt, "{model}": a.model, "{effort}": a.effort, "{session}": t.session or ""}
+        # In one go, so that placeholders inside the prompt itself stay as they are.
+        fill = lambda arg: re.sub("|".join(map(re.escape, values)), lambda m: values[m[0]], arg)
+        return [fill(x) for x in argv], "" if any("{prompt" in x for x in argv) else t.prompt
+
+    def parse(self, ev, r, emit):
+        s = self.spec
+        if (text := dig(ev, s.get("text", ""))) and isinstance(text, str):
+            r.text = text
+            if self.jsonl:
+                emit("text", text)
+        r.session = str(dig(ev, s.get("session", "")) or "") or r.session
+        for key in ("cost", "tokens"):
+            if type(n := dig(ev, s.get(key, ""))) in (int, float) and n >= 0:
+                setattr(r, key, n)
+        if error := dig(ev, s.get("error", "")):
+            r.error = _short(error, 1000)
+
+    def finish(self, r: Result, plain: list[str], code: int | None) -> None:
+        r.finished = code == 0
+        if self.spec.get("output") == "json" and isinstance(whole := extract_json("\n".join(plain)), dict):
+            self.parse(whole, r, lambda *_: None)
+        elif not self.jsonl:
+            r.text = "\n".join(plain)
+
+
+class Simulated(Claude):
+    """Agents that only pretend, for `agentos simulate`. See simulate.py."""
+
+    def build(self, a, t, tmp):
+        # From wherever this AgentOS is, also when it isn't installed.
+        start = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent.parent)!r}); from agentos.simulate import main; main()"
+        argv = [sys.executable, "-P", "-c", start, a.name]
+        if t.schema:
+            system.write(tmp / "schema.json", json.dumps(t.schema))
+            argv += ["--schema", str(tmp / "schema.json")]
+        return argv + (["--resume", t.session] if t.session else []), t.prompt
+
+
+def adapter_for(cli: str) -> Adapter:
+    return ADAPTERS.get(cli) or Plugin(config.PLUGINS[cli])
+
+
 ADAPTERS: dict[str, Adapter] = {
     "claude": Claude(), "grok": Grok(), "codex": Codex(), "gemini": Gemini(),
-    "opencode": OpenCode(), "agy": Agy(), "command": Command(),
+    "opencode": OpenCode(), "agy": Agy(), "command": Command(), "simulate": Simulated(),
 }
 
 
@@ -454,9 +524,10 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
     cli = agent.resolve_cli()
     if not cli:
         return Result().fail(f"no CLI installed for {agent.name} ({', '.join(agent.cli)})", "", faults.MISSING)
-    adapter = ADAPTERS[cli]
+    adapter = adapter_for(cli)
+    plugin = isinstance(adapter, Plugin)
     prompt = turn.prompt
-    if turn.schema and cli not in ("claude", "codex", "grok"):
+    if turn.schema and cli not in ("claude", "codex", "grok", "simulate"):
         prompt += ("\n\nReply with ONLY one JSON object matching this JSON Schema, no prose and no code fence:\n"
                    + json.dumps(turn.schema))
         turn = Turn(**{**turn.__dict__, "prompt": prompt})
@@ -496,18 +567,23 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
             del plain[:-40]
         else:
             plain.append(line)
-            emit("text", line)
+            if not plugin or adapter.spec.get("output", "text") == "text":
+                emit("text", line)
 
     with tempfile.TemporaryDirectory(prefix="agentos-", ignore_cleanup_errors=True) as tmp:
         argv, stdin = adapter.build(agent, turn, Path(tmp))
-        if cli not in ("agy", "command") and agent.args:
+        if cli not in ("agy", "command", "simulate") and not plugin and agent.args:
             argv[2 if cli in ("codex", "opencode") else 1:0] = agent.args
         try:
             code, err = await _spawn(argv, turn.cwd, stdin, on_line, turn.timeout, keys.env(cli))
         except OSError as e:
             return r.fail(f"could not start {cli}: {e}", cli, faults.MISSING if isinstance(e, system.LaunchError) else faults.CRASH)
 
-    if not adapter.jsonl:
+    if plugin:
+        adapter.finish(r, plain, code)
+        if r.session:
+            emit("session", r.session)
+    elif not adapter.jsonl:
         r.text, r.finished = "\n".join(plain), code == 0
     if code is None:
         return r.fail(f"timed out after {turn.timeout / 60:.0f} min", cli, faults.TIMEOUT)

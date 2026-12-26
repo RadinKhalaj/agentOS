@@ -171,6 +171,7 @@ class Helper:
     jobs: dict[str, Job] = field(default_factory=dict)
     seen: float = 0
     left: bool = False
+    own: bool = False  # it's another of the host's own computers
 
     def here(self) -> bool:
         return not self.left and time.time() - self.seen < AWAY
@@ -183,7 +184,7 @@ class Helpers:
         self.lock = threading.Condition()
         self.all: dict[str, Helper] = {}  # by name, which is unique in a session
 
-    def offer(self, name: str, d: dict) -> None:
+    def offer(self, name: str, d: dict, own: bool = False) -> None:
         """A teammate's computer joins, or comes back."""
         agents, more = {}, set()
         for a in (d.get("agents") or [])[:100]:
@@ -200,7 +201,7 @@ class Helpers:
         with self.lock:
             if old := self.all.get(name):  # it was restarted, so it knows nothing of what it was doing
                 self._drop(old)
-            self.all[name] = Helper(name, agents, more, author if all(author.values()) else None, str(d.get("pushes") or ""), bool(d.get("plain")), seen=time.time())
+            self.all[name] = Helper(name, agents, more, author if all(author.values()) else None, str(d.get("pushes") or ""), bool(d.get("plain")), seen=time.time(), own=own)
 
     def _drop(self, h: Helper) -> None:
         h.left = True

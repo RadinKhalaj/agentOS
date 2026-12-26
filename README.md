@@ -86,6 +86,14 @@ models your plan doesn't include.
 
 ## Use
 
+Want to look around first? This runs everything with pretend agents, in a small project of its own. It needs no account and costs nothing:
+
+```bash
+agentos simulate
+```
+
+For real work, start it in your project:
+
 ```bash
 agentos
 ```
@@ -112,6 +120,9 @@ in the middle of the run.
 - **Pick a team size** next to the chat box, or `-n 3` on the command line.
 - Or just say it: "do this with two agents", "put Grok on the frontend".
 
+**Start with a team you like.** The menu next to the team size has a few that come with AgentOS, and those you saved. Save the team of
+a run under **Dashboard**, **Library**, or with `agentos packs save "My team"`, and start with it anywhere: `agentos run --team my-team`.
+
 From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
 `agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`.
 
@@ -128,6 +139,8 @@ From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, 
 | **Models** | how often each model got it right the first time, and what a task took. For this run, or all your projects |
 | **Terminals** | the commands each agent runs and what they print, once a command has finished |
 | **Activity** | everything that happened, searchable, also in earlier runs of the project |
+| **Project** | how the project is doing, maintenance and pull requests. Only on the computer it runs on |
+| **Library** | saved teams, what others share, and moving your settings to another computer. Only on the computer it runs on |
 
 The **bell** keeps what needed you, failed or got merged, and can also tell you while you're in another window. The button next to it
 switches between light, dark and whatever your computer uses. Teammates see the same for the current run, but not your earlier runs.
@@ -278,8 +291,77 @@ something yourself by telling the orchestrator. Click the orchestrator to see wh
 agentos memory
 ```
 
+It also learns from what went wrong. When work had to be redone, the orchestrator writes down what would have prevented it, and plans
+with that the next time. It sees how its time estimates compare to what each model really took.
+
 This stays on your computer, in `.agentos/memory.json`. Remove one thing with `agentos memory --forget "Database"`, or everything with
 `--forget all`.
+
+### Several projects at once
+
+Each project has its own window, and they run at the same time. **Projects**, at the top, lists them all: who is working, how far they
+are, and which ones wait for you. In a terminal: `agentos projects`.
+
+### Several computers at once
+
+Your other computers can take work too, each with the agents that are signed in there. AgentOS has to be installed on them. If you can reach
+one with `ssh` without typing a password:
+
+```bash
+agentos run --on me@desktop "a habit tracker"
+```
+
+Or set `machines = ["me@desktop"]` under `[run]`. Without SSH, press **Share** and open **Use another computer of yours**: it shows a
+command to run over there. The work is spread over all of them, and every change is still tested, reviewed and committed on the first one.
+Only the project's files go there. If a computer drops out, its tasks go on elsewhere.
+
+### Keep a project healthy
+
+```bash
+agentos health
+```
+
+This runs the project's tests and linters on a copy and looks for known vulnerabilities, dependencies that are out of date and secrets
+in git. It uses no model. After a few runs, **Dashboard**, **Project** shows how that changes over time.
+
+```bash
+agentos maintain
+```
+
+This does the same check, and if something needs fixing, a team fixes it on a branch of its own. Everything is tested and reviewed as usual, but **nothing
+reaches your branch until you accept it**, in the window or with `agentos maintain --accept`. `--decline` drops it. To have it done by itself:
+
+```bash
+agentos maintain --every week --day Sunday --at 04:30
+```
+
+Your computer has to be on, and you get a notification when something is ready. If nothing needs fixing, no model is used. Otherwise it works for an hour or $5 at
+most, which you can change under `[maintenance]`. The money limit only counts [what the CLIs report](#costs). Stop it with `--every never`.
+
+**Architecture.** In projects that AgentOS started, or that have an `ARCHITECTURE.md`, the orchestrator keeps that file up to date: what the
+parts are, how they fit together, and a diagram. `docs = "off"` under `[run]` stops that, `"always"` does it everywhere.
+
+### Pull requests
+
+```bash
+agentos pull-requests on
+```
+
+From then on, every finished run of this project is pushed to GitHub as a branch and opened as a pull request, as you and **without asking first**. While one
+is open, the next run's work is added to it. You merge it yourself. It uses the login `git` and `gh` already have; if that can't open
+one, you get a link that does. It's off unless you switch it on, per project.
+
+### Share teams, agents and settings
+
+A *pack* is one file with a team, agents or settings. Export yours with `agentos export`, and add one with
+`agentos import FILE`. Keys and logins are never in it.
+
+```bash
+agentos community
+```
+
+This lists what others have shared, and `agentos community add NAME` adds one. You first see what is in it, including any commands it would run. To share your
+own, `agentos community share NAME` opens GitHub with everything filled in. It's listed [here](community) once it has been looked at.
 
 ### From the terminal
 
@@ -393,7 +475,8 @@ Agents only edit files. AgentOS makes every commit, one per task, using your git
 itself is folded into that commit, and AI co-author and "generated with" lines are removed. AgentOS refuses to run if git's
 identity is unset or belongs to an AI tool. `agentos init` also adds a `commit-msg` hook that removes those lines when you
 use the CLIs directly. AgentOS never pushes from your
-computer unless you joined a teammate's session and [agreed to that](#everyone-on-their-own-accounts).
+computer unless you switched on [pull requests](#pull-requests) for the project, or joined a teammate's session and
+[agreed to that](#everyone-on-their-own-accounts).
 
 ## Configure
 
@@ -425,6 +508,9 @@ cli = "command"
 command = ["aider", "--yes", "--no-auto-commits", "--message-file", "{prompt_file}"]
 good_at = "small edits"
 ```
+
+A program that can do more, like pick a model, continue a session or report what it cost, can be described as a plugin, and several agents can
+use it. `agentos init` writes an example into the settings, and [this one](community/aider.toml) is for aider.
 
 `good_at` and `price` (like `"2 / 10"`, dollars per million tokens in and out) are what the orchestrator reads when handing out work, so tune them to your experience.
 
@@ -468,6 +554,11 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `keys.py` | API keys, kept and given only to the CLI they are for |
 | `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |
+| `packs.py`, `teams/` | saved teams, agents and settings, and the list in `community/` |
+| `simulate.py` | the pretend agents |
+| `health.py`, `maintain.py` | how a project is doing, and having that fixed by itself |
+| `pulls.py` | pull requests |
+| `machines.py` | your other computers, over SSH |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
 | `mainline.py` | the merge queue, resolved conflicts, going back to an earlier version |
 | `audit.py` | vulnerable dependencies and test coverage |

@@ -1,0 +1,21 @@
+name = "Web app"
+about = "A small team for a web app with a frontend, an API and a demo people can click through."
+
+[lead]
+instructions = "Settle the API's routes and payloads before anyone starts. The core path has to work end to end before anything is polished."
+
+[[team]]
+role = "Frontend engineer"
+suits = "strong"
+instructions = "Build the interface people see. Handle loading, empty and error states, keyboard use and phone widths. Follow the API contract exactly, and don't invent endpoints."
+
+[[team]]
+role = "Backend engineer"
+suits = "strong"
+effort = "high"
+instructions = "Build the API and the data model. Validate every input, return clear errors, and keep secrets in the environment."
+
+[[team]]
+role = "Demo and docs"
+suits = "cheap"
+instructions = "Write realistic sample data, a one-command start, and a README that gets a stranger running in two minutes."

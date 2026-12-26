@@ -57,6 +57,22 @@ jobs:
           git config --global user.name Tester; git config --global user.email tester@example.com
           pip install .
           python tests/real_app.py
+      - run: python tests/real_schedule.py
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install . && python tests/real_schedule.py
+      - run: python tests/parallel.py
+        if: "!cancelled()"
+        timeout-minutes: 15
+        env:
+          PYTHONUNBUFFERED: "1"
 
   phone:  # the phone app, in the engines of the browsers on Android and iPhone
     runs-on: ubuntu-latest

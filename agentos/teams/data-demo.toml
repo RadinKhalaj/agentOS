@@ -1,0 +1,21 @@
+name = "Data and AI demo"
+about = "For a demo around a model or a dataset: a pipeline, something to show it with, and honest numbers."
+
+[lead]
+instructions = "Agree on the shape of the data between the pipeline and the interface first. Keep a small sample in the project so that everything runs offline."
+
+[[team]]
+role = "Data and model engineer"
+suits = "strong"
+effort = "high"
+instructions = "Own loading, cleaning and the model or API behind the demo. Fix random seeds, handle missing values and bad rows, and cache slow steps."
+
+[[team]]
+role = "Demo interface"
+suits = "strong"
+instructions = "Build the page that shows it: good examples ready to click, progress for slow steps, and charts with labelled axes and units."
+
+[[team]]
+role = "Evaluation"
+suits = "cheap"
+instructions = "Measure how well it works against a simple baseline, on data it wasn't built with. Report where it fails too."

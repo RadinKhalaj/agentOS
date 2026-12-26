@@ -63,12 +63,16 @@ CAN = {"chat": "talk to the orchestrator", "approve": "approve plans and merges"
 class Person:
     id: str
     name: str
-    role: str  # "team" or "watch"
+    role: str  # "team", "watch", or "machine": another computer of the host's own, which only takes work
     token: str
     can: list[str]
     looking: float = 0  # when their page was last on their screen
     push: str = ""  # where a notification reaches them. See push.py
     news: dict = field(default_factory=dict)
+    kept: bool = False  # stays when sharing ends, because it came in another way
+
+
+OFF = {"mode": "off", "team": "", "watch": "", "machine": "", "error": "", "fingerprint": ""}
 
 
 class Share:
@@ -77,7 +81,7 @@ class Share:
         self.gone = gone  # called with the name of someone who may no longer lend agents
         self.out = out  # called with someone who was put out
         self.lock = threading.RLock()
-        self.state = {"mode": "off", "team": "", "watch": "", "error": "", "fingerprint": ""}
+        self.state = dict(OFF)
         self.invites: dict[str, str] = {}  # token -> role
         self.guests: dict[str, Person] = {}
         self.base = self.pin = ""
@@ -90,9 +94,9 @@ class Share:
 
     def _invite(self) -> None:
         """New links. Whoever is in already has a key of their own, and stays."""
-        team, watch = self._token(), self._token()
-        self.invites = {team: "team", watch: "watch"}
-        self.state = {**self.state, "team": f"{self.base}/#{team}", "watch": f"{self.base}/#{watch}"}
+        links = {self._token(): role for role in ("team", "watch", "machine")}
+        self.invites = links
+        self.state = {**self.state, **{role: f"{self.base}/#{token}" for token, role in links.items()}}
 
     def find(self, token: str) -> Person | None:
         return next((p for p in list(self.guests.values()) if hmac.compare_digest(token.encode(), p.token.encode())), None)
@@ -105,18 +109,29 @@ class Share:
             role = next((r for t, r in self.invites.items() if hmac.compare_digest(token.encode(), t.encode())), "")
             if not role or len(self.guests) >= 200:
                 return None
+            return self._add(name, role)
+
+    def machine(self, name: str) -> Person:
+        """One of the host's own computers, which AgentOS connects to by itself."""
+        with self.lock:
+            p = self._add(name, "machine")
+            p.kept = True
+            return p
+
+    def _add(self, name: str, role: str) -> Person:
+        with self.lock:
             name = " ".join(name.split())[:40] or "A teammate"
             taken, n, unique = {p.name for p in self.guests.values()}, 1, name
             while unique in taken:
                 n += 1
                 unique = f"{name} {n}"
-            p = Person(secrets.token_hex(6), unique, role, self._token(), list(CAN) if role == "team" else [])
+            p = Person(secrets.token_hex(6), unique, role, self._token(), list(CAN) if role == "team" else ["lend"] if role == "machine" else [])
             self.guests[p.id] = p
             return p
 
     def allow(self, who: str, can) -> None:
         with self.lock:
-            if p := self.guests.get(who):
+            if (p := self.guests.get(who)) and p.role != "machine":
                 p.can = [c for c in CAN if c in can]
                 p.role = "team" if p.can else "watch"
                 if "lend" not in p.can:
@@ -127,7 +142,8 @@ class Share:
         with self.lock:
             if p := self.guests.pop(who, None):
                 self.gone(p.name)
-                self._invite()
+                if self.state["mode"] != "off":
+                    self._invite()
                 self.out(p)
 
     # ---- opening and closing ----
@@ -158,7 +174,7 @@ class Share:
                 self.state = {**self.state, "error": str(e)}
                 return self.state
             self.base = base
-            self.state = {"mode": mode, "error": "", "fingerprint": fingerprint}
+            self.state = {**OFF, "mode": mode, "fingerprint": fingerprint}
             self._invite()
             return self.state
 
@@ -216,9 +232,10 @@ class Share:
 
     def _stop(self) -> None:
         for p in self.guests.values():
-            self.gone(p.name)
-        self.invites, self.guests, self.pin = {}, {}, ""
-        self.state = {"mode": "off", "team": "", "watch": "", "error": "", "fingerprint": ""}
+            if not p.kept:
+                self.gone(p.name)
+        self.invites, self.guests, self.pin = {}, {i: p for i, p in self.guests.items() if p.kept}, ""
+        self.state = dict(OFF)
         self._end_tunnel()
         if self.server:
             self.server.shutdown()

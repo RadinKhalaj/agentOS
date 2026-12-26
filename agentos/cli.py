@@ -23,7 +23,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, app, config, files, keys
+from . import __version__, app, config, files, health, keys, maintain, packs, pulls, simulate
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
@@ -188,7 +188,9 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             "tasks": [], "plan": None, "orchestrator": leaders[0], "integration": None, "cost": 0, "tokens": 0,
             "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
     dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"], host=host_name(root), again=root / ".agentos" / "live.json")
-    dash.project = project(root)
+    dash.project, dash.root = project(root), root
+    dash.changed = lambda: loop.call_soon_threadsafe(inbox.put_nowait, ("reload", "", ""))
+    connect_machines(dash, cfg, args)
     code = None
     try:
         if before:
@@ -202,7 +204,10 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             on_stop(loop, lambda _: me.cancel())
             leaders = [*cfg.leaders(), *cfg.extra]
             lobby = dash.lobby = {"leaders": leaders, "lead": cfg.leaders()[0], "leader": cfg.orchestrator, "repo": root.name, "team": [], "size": args.agents,
-                                  "models": cfg.choices()}
+                                  "models": cfg.choices(), "templates": templates(), "simulated": args.simulated}
+            if args.team:
+                start_with(args.team, cfg, lobby)
+                args.team = ""
             dash.send = lambda kind, text, by="": loop.call_soon_threadsafe(inbox.put_nowait, (kind, text, by))
             if code is None:  # only now is it ready to take a click
                 code = 0
@@ -220,6 +225,25 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 if kind == "lead" and text in leaders:
                     cfg.use(text)
                     cfg.orchestrator["agent"] = lobby["lead"] = text
+                elif kind == "template":
+                    try:
+                        start_with(text, cfg, lobby)
+                    except (packs.PackError, ValueError) as err:
+                        print(paint(f"The team wasn't changed: {err}", "yellow"))
+                elif kind == "reload" and not args.simulated:  # packs were added or removed
+                    try:
+                        new = load_config(root, args)
+                    except (config.ConfigError, Fail) as err:
+                        print(paint(f"Your settings can't be used: {err}", "red"))
+                        continue
+                    if lobby["lead"] in {**new.agents, **new.extra}:
+                        new.use(lobby["lead"])
+                        new.orchestrator.update({**cfg.orchestrator, "agent": lobby["lead"]})
+                    cfg = new
+                    leaders = [*cfg.leaders(), *cfg.extra]
+                    lobby.update(leaders=leaders, lead=cfg.leaders()[0], leader=cfg.orchestrator, models=cfg.choices(), templates=templates())
+                elif kind == "reload":
+                    lobby["templates"] = templates()
                 elif kind == "size" and text.isdigit():
                     lobby["size"] = min(int(text), 20)
                 elif kind == "team":
@@ -238,6 +262,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             ensure_idle(root)
             state = new_state(root, text, args.time, lobby["team"], lobby["size"])
             state["by"] = by  # whose idea it was, if a teammate wrote it
+            state["simulated"] = args.simulated
             code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
             cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if v or k != "agent"})  # it stays as they left it
             if args.quit:
@@ -246,6 +271,28 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
         return code or 0
     finally:
         dash.close()
+
+
+def templates() -> list[dict]:
+    """Teams to start with."""
+    return [{"id": i, "name": p["name"], "about": p.get("about", ""), "size": len(p["team"])} for i, p in packs.mine().items() if p.get("team")]
+
+
+def start_with(name: str, cfg: config.Config, lobby: dict) -> None:
+    """Put a saved team together on the models there are here. No name takes everyone off again."""
+    p = packs.find(name) if name else {}
+    lobby["team"] = []
+    cfg.orchestrator.update(lobby.setdefault("was", {k: cfg.orchestrator.get(k, "") for k in ("effort", "instructions")}))
+    if not p:
+        return
+    for e in packs.staff(p, cfg):
+        edit_team(lobby["team"], e, lobby["models"])
+    cfg.orchestrator.update({k: v for k, v in p.get("lead", {}).items() if v})
+
+
+def connect_machines(dash: Dashboard, cfg: config.Config, args) -> None:
+    if not args.simulated:
+        dash.reach([*cfg.run["machines"], *(args.on or [])], lambda text: print(paint(text, "blue"), flush=True))
 
 
 async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashboard | None = None) -> int:
@@ -284,7 +331,8 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
     if own_window:
         dash = Dashboard(store, cfg.run["port"], send, host=host_name(root), again=live)
         orch.helpers = dash.helpers
-        dash.project = project(root)
+        dash.project, dash.root = project(root), root
+        connect_machines(dash, cfg, args)
     else:
         dash.store, dash.send, dash.lobby = store, send, None
     dash.publish(live)
@@ -354,8 +402,12 @@ def summary(s: dict, orch: Orchestrator | None = None) -> None:
         if t["status"] not in ("done", "pending"):
             print(f"  {t['status']} {t['id']}: {plain(t['error'])[:300]}" +
                   (f" (work kept on {t['kept_branch']})" if t["kept_branch"] else ""))
+    if s.get("pull"):
+        print(f"Pull request: {s['pull']['url']}")
     if s["landed"]:
         print(s["landed"])
+    elif s.get("kind") == "maintenance" and s["status"] == "done":
+        print("It waits for you on a branch of its own. Bring it into yours with `agentos maintain --accept`, or drop it with `--decline`.")
     elif s["status"] in ("done", "partial"):
         tried = orch and orch.home / "_check"
         where = f"\nTry it in {tried if tried.exists() else orch.integ_wt}, then" if orch else "\nTo"
@@ -371,8 +423,12 @@ def spend(s: dict) -> str:
 
 
 def load_config(root: Path, args) -> config.Config:
-    cfg = config.load(root)
-    cfg.discover()
+    args.simulated = simulate.is_one(root)  # then only pretend agents, ever
+    if args.simulated:
+        cfg = simulate.settings()
+    else:
+        cfg = config.load(root)
+        cfg.discover()
     if args.orchestrator:
         name = cfg.find(args.orchestrator)
         cfg.use(name)
@@ -434,6 +490,7 @@ def cmd_run(args) -> int:
     root = repo()
     ensure_idle(root)
     goal = attached(root, goal, others, "Build what the attached files describe.")
+    args.quit = False
     cfg = load_config(root, args)
     print(f"Commits will be by {paint(g.identity(root), 'bold')}")
     if not g.branch_name(root):
@@ -444,15 +501,19 @@ def cmd_run(args) -> int:
         print("Empty repository: created an initial commit to branch from.")
     if g.out(root, "status", "--porcelain", "--ignore-submodules"):
         print(paint("You have uncommitted changes. Agents start from the last commit and won't see them.", "yellow"))
-    app.remember(root)
-    args.quit = False
+    if not args.simulated:
+        app.remember(root)
     before = None if args.fresh else cut_off(root)
     if not goal:
         return asyncio.run(window(root, cfg, args, before))
     if before:
         before.close()
         print(paint("The last run here was cut off. To go on with it, stop this one and use `agentos` without a goal.", "yellow"))
-    state = new_state(root, goal, args.time, size=args.agents)
+    lobby = {"team": [], "models": cfg.choices()}
+    if args.team:
+        start_with(args.team, cfg, lobby)
+    state = new_state(root, goal, args.time, lobby["team"], args.agents)
+    state["simulated"] = args.simulated
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
 
 
@@ -473,7 +534,7 @@ def cut_off(root: Path) -> Store | None:
         s = Store.peek(path) if path else {}
     except (OSError, ValueError):
         return None
-    if not unfinished(s) or "team" not in s:
+    if not unfinished(s) or "team" not in s or s.get("kind") == "maintenance":  # that one starts over when it's time again
         return None
     ready_to_resume(s)
     return Store(path, s)
@@ -504,7 +565,10 @@ def cmd_resume(args) -> int:
     if args.orchestrator and "lead" in s:
         s["lead"]["agent"] = ""  # what they ask for now wins over what they chose during the run
     ready_to_resume(s)
-    return asyncio.run(drive(root, load_config(root, args), store, args))
+    cfg = load_config(root, args)
+    if s.get("kind") == "maintenance":
+        cfg.run["land"] = "manual"
+    return asyncio.run(drive(root, cfg, store, args))
 
 
 def cmd_land(args) -> int:
@@ -667,6 +731,254 @@ def cmd_team(args) -> int:
     return 0
 
 
+def cmd_simulate(args) -> int:
+    """Everything `agentos run` does, with agents that only pretend, in a project of its own."""
+    root = simulate.project()
+    os.chdir(root)
+    g.add_excludes(root)
+    g.ensure_commit(root)
+    args.quit, args.on = False, []
+    cfg = load_config(root, args)
+    print(f"This is a simulation: the agents are pretend and cost nothing. Their project is in {root}")
+    goal = " ".join(args.goal).strip()
+    if not goal:
+        return asyncio.run(window(root, cfg, args))
+    lobby = {"team": [], "models": cfg.choices()}
+    if args.team:
+        start_with(args.team, cfg, lobby)
+    state = new_state(root, goal, args.time, lobby["team"], args.agents)
+    state["simulated"] = True
+    return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
+
+
+def show_pack(e: dict) -> None:
+    where = {"built in": "comes with AgentOS", "yours": "yours", "community": "added" if e.get("added") else ""}.get(e["where"], "")
+    print(f"{paint(e['id'].ljust(18), 'cyan')} {plain(e['name'])}" + paint(f"  {', '.join(e['kinds'])}{'  ' + where if where else ''}", "dim") + (f"\n{' ' * 19}{plain(e['about'])}" if e["about"] else ""))
+
+
+def add_pack(where: str, yes: bool) -> int:
+    p = packs.fetch(where)
+    print(paint(plain(p["name"]), "bold") + (f", by {plain(p['author'])}" if p.get("author") else "") + (f"\n{plain(p['about'])}" if p.get("about") else ""))
+    for line in packs.about(p):
+        print(f"  {plain(line)}")
+    if runs := packs.commands(p):
+        print(paint("It has this computer run these commands when its agents are used. Only go on if you trust whoever made it:", "yellow"))
+        for line in runs:
+            print(f"  {plain(line)}")
+    for n, x in p.get("plugins", {}).items():
+        if x.get("install") and not shutil.which(x["command"][0]):
+            print(f"{n} isn't installed here yet. Its author says: {plain(x['install'])}")
+    pid = packs.slug(p["name"]) if re.match(r"https?:", where) or Path(where).suffix == ".toml" else packs.slug(where)
+    if (packs.folder() / f"{pid}.toml").exists():
+        print("It replaces the one you have by that name.")
+    if not yes and input("Add it? [y/N] ").strip().lower() not in ("y", "yes"):
+        return 1
+    packs.save(p, pid)
+    print(f"Added {pid}." + (f" Start with this team: agentos run --team {pid}" if p.get("team") else " It's used in all your projects.") + f" Take it off again: agentos packs remove {pid}")
+    return 0
+
+
+def cmd_packs(args) -> int:
+    if args.do and not args.name:
+        raise Fail(f"say which, e.g. agentos packs {args.do} web-app")
+    if args.do == "add":
+        return add_pack(args.name, args.yes)
+    if args.do == "remove":
+        print("Removed." if packs.remove(args.name) else "You haven't added one by that name.")
+        return 0
+    if args.do == "save":
+        s = Store.peek(pick_run(repo(), None))
+        path = packs.save(packs.of_team(args.name, s.get("team", []), s.get("lead"), args.about))
+        print(f"Saved the team of the last run. Start with it in any project: agentos run --team {path.stem}")
+        return 0
+    if args.do == "show":
+        if args.name not in (have := packs.mine()):
+            raise Fail(f"there is no {args.name!r}. You have: {', '.join(have)}")
+        print(packs.dump(have[args.name]), end="")
+        return 0
+    for e in packs.listed():
+        show_pack(e)
+    for pid, why in packs.broken():
+        print(f"{paint(pid.ljust(18), 'red')} {plain(why)}")
+    print("\nStart with a team: agentos run --team web-app. More from others: agentos community")
+    return 0
+
+
+def cmd_community(args) -> int:
+    if args.do == "add":
+        if not args.name:
+            raise Fail("say which. `agentos community` lists them")
+        return add_pack(args.name, args.yes)
+    if args.do == "share":
+        have = packs.mine()
+        p = next((p for i, p in have.items() if args.name.strip().lower() in (i, p["name"].lower())), None) or (packs.fetch(args.name) if args.name.endswith(".toml") else None)
+        if not p:
+            raise Fail(f"say which of yours: {', '.join(p.stem for p in packs.folder().glob('*.toml')) or 'you have none yet. Save one with agentos packs save NAME'}")
+        if not p.get("about"):
+            raise Fail("say what it's for first: agentos packs save NAME --about \"...\"")
+        url = packs.propose(p)
+        print(f"GitHub opens with the file filled in. Press \"Propose changes\" there: it's on the list once that is accepted.\n{url}")
+        if "/upload/" in url:
+            print(f"It is too long to fill in, so upload this file there: {packs.folder() / (packs.slug(p['name']) + '.toml')}")
+        webbrowser.open(url)
+        return 0
+    d = packs.community_listed()
+    for e in d["packs"]:
+        show_pack(e)
+    if d["note"]:
+        print(paint(d["note"], "yellow"))
+    print("\nAdd one with `agentos community add NAME`. Share your own with `agentos community share NAME`." if d["packs"] else "The list is empty so far. Share the first one with `agentos community share NAME`.")
+    return 0
+
+
+def cmd_export(args) -> int:
+    root = g.find_root(Path.cwd())
+    if args.team:
+        p, left = packs.find(args.team), []
+    else:
+        p, left = packs.of_config(args.name or "My AgentOS setup", root)
+    path = Path(args.file)
+    if path.exists() and not args.yes and input(f"{path} exists. Replace it? [y/N] ").strip().lower() not in ("y", "yes"):
+        return 1
+    system.write(path, packs.dump(p))
+    print(f"Wrote {path}. On another computer: agentos import {path.name}")
+    for x in left:
+        print(paint(f"Left out {x}", "yellow"))
+    return 0
+
+
+def cmd_health(args) -> int:
+    root = repo()
+    cfg = config.load(root)
+    if not args.last:
+        g.ensure_commit(root)
+        if g.out(root, "status", "--porcelain", "--ignore-submodules"):
+            print(paint("You have uncommitted changes. This looks at the last commit.", "yellow"))
+        entry = asyncio.run(health.check(root, cfg, lambda text: print(paint(text, "dim"), flush=True)))
+    elif not (past := health.history(root)):
+        raise Fail("this project hasn't been looked at yet. Leave out --last")
+    else:
+        entry = past[-1]
+    color = {"good": "green", "warn": "yellow", "bad": "red", "unknown": "dim"}
+    mark = {"good": "ok", "warn": "look", "bad": "BAD", "unknown": "?"}
+    print()
+    for i in entry["items"]:
+        print(f"{paint(mark[i['state']].ljust(5), color[i['state']])} {i['title'].ljust(24)} {plain(i['says'])}")
+        if i["detail"] and i["state"] != "good":
+            print(paint("\n".join(f"        {plain(x)}" for x in i["detail"].strip().splitlines()[-12:]), "dim"))
+    if health.todo(entry):
+        print("\nHave a team put this right, on a branch of its own: agentos maintain")
+    return 1 if health.overall(entry) == "bad" else 0
+
+
+def cmd_maintain(args) -> int:
+    if not args.scheduled:
+        return maintenance(repo(), args)
+    if system.WINDOWS and sys.stdout is None:  # started by the system through pythonw. See app.Project about the console
+        return subprocess.run([str(Path(sys.executable).with_name("python.exe")), "-P", "-m", "agentos", "maintain", "--scheduled", args.scheduled], creationflags=subprocess.CREATE_NO_WINDOW,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    if not system.WINDOWS:
+        app.shell_environment()
+    root = maintain.project(args.scheduled)
+    os.chdir(root)
+    try:
+        return maintenance(root, args)
+    except (Fail, g.GitError, config.ConfigError, system.LaunchError) as e:
+        maintain.tell(f"{root.name}: maintenance couldn't start", str(e))
+        raise
+
+
+def maintenance(root: Path, args) -> int:
+    if args.every:
+        print(f"Maintenance runs {maintain.schedule(root, args.every, args.at, args.day)}. If something has to be put right, it's done on a branch and you are told." if args.every != "never" else
+              "It doesn't run by itself any more." if maintain.unschedule(root) else "It wasn't scheduled.")
+        return 0
+    if args.accept or args.decline:
+        ensure_idle(root)
+        found = maintain.waiting(root)
+        if not found:
+            raise Fail("there is no maintenance waiting for you")
+        if args.decline:
+            maintain.decline(root)
+            print("Dropped. Your branch is as it was.")
+            return 0
+        store = Store.open(found[0])
+        try:
+            print(Orchestrator(root, config.load(root), store).land())
+        finally:
+            store.close()
+        return 0
+    if live_info(root):
+        if args.scheduled:
+            return 0
+        raise Fail("a run is active here. Do this when it's over")
+    cfg = load_config(root, args)
+    if not g.branch_name(root):
+        raise Fail("HEAD is detached. Check out a branch first")
+    g.identity(root)
+    g.add_excludes(root, cfg.project["copy"])
+    hooks(root, cfg, quiet=True)
+    g.ensure_commit(root)
+    print("Looking at how the project is doing...")
+    entry = asyncio.run(health.check(root, cfg, lambda text: print(paint(text, "dim"), flush=True)))
+    for i in health.todo(entry):
+        print(f"  {i['title']}: {plain(i['says'])}")
+    if why := maintain.why_not(root, entry):
+        print(f"No agents were started: {why}.")
+        return 0
+    if not cfg.leaders():
+        raise Fail("no agent CLI found. Install at least one, then check with `agentos doctor`")
+    cfg.run.update(land="manual", max_cost_usd=cfg.maintenance["max_cost_usd"])
+    args.__dict__.update(yes=True, no_open=True, share=None, panes=False, on=[], quit=False)
+    state = new_state(root, health.goal(entry), args.time or cfg.maintenance["minutes"])
+    state.update(kind="maintenance", simulated=args.simulated)
+    code = asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
+    if args.scheduled:
+        ready = maintain.summary(root)
+        maintain.tell(f"{root.name}: maintenance is ready" if ready else f"{root.name}: maintenance didn't finish",
+                      (ready["says"] + " Open AgentOS to accept it.") if ready else state["error"] or state["result"] or "Open AgentOS to see why.")
+    return code
+
+
+def cmd_pulls(args) -> int:
+    root = repo()
+    if args.how == "on":
+        repo_ = g.remote_repo(root)
+        if not repo_:
+            raise Fail("this project isn't on GitHub yet. Add it as `origin` first")
+        pulls.change(root, pull_requests=True)
+        print(f"From now on, every finished and approved run is pushed to {repo_} as a branch, and a pull request is opened, as you and without asking.")
+        if not pulls.token(repo_.split("/")[0]):
+            print(paint("There is no GitHub login here that may open one. Sign in with `gh auth login`. Until then the branch is pushed, and you get a link to open it.", "yellow"))
+    elif args.how == "off":
+        pulls.change(root, pull_requests=False)
+        print("No more pull requests by themselves.")
+    else:
+        d = pulls.settings(root)
+        print("On: every finished run becomes a pull request." if d.get("pull_requests") else "Off. Switch it on with `agentos pull-requests on`.")
+        if d.get("pull"):
+            print(f"The last one: {d['pull']['url']}")
+    return 0
+
+
+def cmd_projects(args) -> int:
+    if args.forget:
+        print("It's off the list. The project itself is still there." if app.forget(args.forget) else "It isn't on the list.")
+        return 0
+    for p in (have := app.projects()):
+        words = [app.SAYS.get(p["status"], p["status"])]
+        if p["live"]:
+            words = [f"working, {p['done']} of {p['tasks']} merged" if p["tasks"] else "open"] + ([paint("needs you", "yellow", "bold")] if p["needs"] else [])
+        if p["maintenance"]:
+            words.append(paint("maintenance waits for you", "yellow"))
+        if p["health"] in ("bad", "warn"):
+            words.append(paint({"bad": "has problems", "warn": "could use a look"}[p["health"]], "red" if p["health"] == "bad" else "yellow"))
+        print(f"{paint(p['name'].ljust(24), 'bold')} {', '.join(w for w in words if w)}\n  {paint(p['path'], 'dim')}" + (f"\n  {plain(p['goal'])}" if p["goal"] else ""))
+    if not have:
+        print("No projects yet. They are added when you first use `agentos` in one.")
+    return 0
+
+
 def cmd_app(args) -> int:
     return app.run()
 
@@ -707,7 +1019,8 @@ def cmd_join(args) -> int:
     def mine(key: str) -> str:
         return g.git(Path.home(), "config", key, check=False).stdout.strip()
     try:
-        link = Link(args.link)
+        remote = args.link == "-"  # started over SSH by our user's other computer, see machines.py
+        link = Link(sys.stdin.readline() if remote else args.link)
         print((f"What you ask for in this session will be done by your own agents: {', '.join(agents)}\n"
                "They run on this computer with your logins or API keys, on your plan or credit. Your keys stay here.\n"
                "They also step in when the host or another teammate lacks one of them, so the others can cause use too.\n"
@@ -717,6 +1030,12 @@ def cmd_join(args) -> int:
             return 1
         me = link.post("/api/join", {"name": args.name or mine("user.name") or getpass.getuser()})
         link.token = me["token"]
+        own = me["can"] == ["lend"]  # the link is for one of the host's own computers
+        if own:
+            if not agents:
+                raise Fail("no agent CLI is installed on this computer, so there is nothing it could do")
+            args.no_push = args.no_open = True
+            print("This computer now takes work from the session, as one of its host's own.")
         if "lend" not in me["can"]:
             raise Fail("this link is only for watching. Ask for the one to take part")
         repo, branch, author = str(me["repo"]), str(me["branch"]), {"name": mine("user.name"), "email": mine("user.email")}
@@ -727,7 +1046,7 @@ def cmd_join(args) -> int:
                   "GitHub login, once it is finished, tested and approved. Nobody asks you again before each push.")
             if not yes("Allow that?"):
                 repo = branch = ""
-        if all(author.values()):
+        if all(author.values()) and not own:
             print(f"Commits for what you ask for will be by {author['name']} <{author['email']}>, from your git settings.")
         url = f"{link.base}/#{link.token}"
         print(f"\nYou are in as {plain(me['name'])}. Your page: {url}")
@@ -736,7 +1055,14 @@ def cmd_join(args) -> int:
         lender = Lender(link, {**agents, **more}, more, author, repo, branch)
 
         async def go():
-            on_stop(asyncio.get_running_loop(), lambda _, me=asyncio.current_task(): me.cancel())
+            loop, me = asyncio.get_running_loop(), asyncio.current_task()
+            on_stop(loop, lambda _: me.cancel())
+            if remote:  # when the other side is gone, so are we
+                def last():
+                    while sys.stdin.readline():
+                        pass
+                    loop.call_soon_threadsafe(me.cancel)
+                threading.Thread(target=last, daemon=True).start()
             await lender.run()
         try:
             asyncio.run(go())
@@ -807,12 +1133,13 @@ def cmd_memory(args) -> int:
     day = lambda t: time.strftime("%d %b %Y", time.localtime(t)) if t else ""
     for title, lines in (
             ("Decided", [f"{d['title']}: {d['decision']}" + (f"\n    because {d['why']}" if d.get("why") else "") for d in memory.decisions]),
+            ("Learned", [f"{x['title']}: {x['lesson']}" for x in memory.lessons]),
             ("Who has worked here", [f"{p['id']}: {p['role']}, on {p['agent']}. {p['tasks']} merged, last: {p['work'][-1]['title']}" for p in memory.people]),
             ("Earlier runs", [f"{day(r.get('t'))}: {' '.join(r['goal'].split())[:100]} ({r.get('status', '')})" for r in memory.runs]),
             ("Models, in all your projects", [f"{n}: {said}" for n in Record().all() if (said := Record().says(n))])):
         if lines:
             print(paint(title, "bold") + "\n  " + "\n  ".join(lines) + "\n")
-    if not (memory.decisions or memory.people or memory.runs):
+    if not (memory.decisions or memory.people or memory.runs or memory.lessons):
         print("Nothing is remembered about this project yet. That starts when a run has merged something.")
     return 0
 
@@ -1087,12 +1414,50 @@ def main() -> None:
         sp.add_argument("--share", nargs="?", const="wifi", choices=("wifi", "internet"), metavar="wifi|internet",
                         help="let teammates join from their own computers")
         sp.add_argument("--fresh", action="store_true", help="don't pick up a run that was cut off by a crash")
+        sp.add_argument("--team", default="", metavar="NAME", help="start with a saved team, from `agentos packs`")
+        sp.add_argument("--on", action="append", metavar="USER@COMPUTER", help="another computer of yours that takes work too, over SSH. Can be repeated")
         sp.add_argument("--no-open", action="store_true", help="don't open the dashboard in a browser")
 
     sp = sub.add_parser("run", help="plan and build something; without a goal, opens a window to talk to the orchestrator")
     sp.add_argument("goal", nargs="*", help="what to build")
     sp.add_argument("-f", "--file", action="append", help="read the goal from a file, such as the hackathon brief. PDFs and pictures work too. Can be repeated")
     running(sp)
+    sp = sub.add_parser("simulate", help="try everything out with pretend agents: no account, no cost, a project of its own")
+    sp.add_argument("goal", nargs="*", help="what to pretend to build; without it, opens the window")
+    running(sp)
+    sp = sub.add_parser("packs", help="saved teams, agents and settings: list, show, add, remove, or save the last run's team")
+    sp.add_argument("do", nargs="?", choices=("add", "remove", "save", "show"))
+    sp.add_argument("name", nargs="?", default="", help="its name. For add: a file, a web address, or one from the community")
+    sp.add_argument("--about", default="", help="for save: what it's good for")
+    sp.add_argument("-y", "--yes", action="store_true", help="add it without asking")
+    sp = sub.add_parser("community", help="teams, agents and settings others have shared: list, add one, or share yours")
+    sp.add_argument("do", nargs="?", choices=("add", "share"))
+    sp.add_argument("name", nargs="?", default="")
+    sp.add_argument("-y", "--yes", action="store_true", help="add it without asking")
+    sp = sub.add_parser("export", help="write your agents and settings to a file, to use on another computer")
+    sp.add_argument("file", nargs="?", default="agentos-setup.toml")
+    sp.add_argument("--name", default="", help="what to call it")
+    sp.add_argument("--team", default="", metavar="NAME", help="just this saved team instead")
+    sp.add_argument("-y", "--yes", action="store_true", help="replace the file without asking")
+    sp = sub.add_parser("import", help="add agents, settings or a team from a file or a web address")
+    sp.add_argument("name", metavar="FILE")
+    sp.add_argument("-y", "--yes", action="store_true", help="add it without asking")
+    sp = sub.add_parser("health", help="how the project is doing: tests, linters, known holes, what is out of date. Uses no model")
+    sp.add_argument("--last", action="store_true", help="show the last result instead of looking again")
+    sp = sub.add_parser("maintain", help="have what `health` finds put right, on a branch that waits for you. Once, or by itself")
+    sp.add_argument("--every", choices=("day", "week", "never"), help="have it run by itself")
+    sp.add_argument("--at", default="03:17", metavar="HH:MM", help="for --every: when (default 03:17)")
+    sp.add_argument("--day", default="Monday", choices=maintain.DAYS, metavar="WEEKDAY", help="for --every week (default Monday)")
+    sp.add_argument("--accept", action="store_true", help="bring what was done into your branch")
+    sp.add_argument("--decline", action="store_true", help="drop what was done")
+    sp.add_argument("--scheduled", default="", help=argparse.SUPPRESS)
+    sp.add_argument("-t", "--time", type=minutes, help="time budget (default: from the config, an hour)")
+    sp.add_argument("-v", "--verbose", action="store_true")
+    leading(sp)
+    sp = sub.add_parser("pull-requests", help="open a pull request after every finished run of this project: on or off")
+    sp.add_argument("how", nargs="?", choices=("on", "off"))
+    sp = sub.add_parser("projects", help="all your projects on this computer, and how each is doing")
+    sp.add_argument("--forget", default="", metavar="FOLDER", help="take one off the list")
     sub.add_parser("app", help="open AgentOS in its own window, starting with your projects")
     sp = sub.add_parser("desktop", help="put an AgentOS icon on your desktop")
     sp.add_argument("--remove", action="store_true", help="take it off again")
@@ -1149,7 +1514,7 @@ def main() -> None:
     sp.add_argument("do", nargs="?", choices=["add", "remove"])
     sp.add_argument("service", nargs="?", default="", help=", ".join(keys.SERVICES))
     sp = sub.add_parser("memory", help="what is remembered about this project: decisions, who worked on it, earlier runs")
-    sp.add_argument("--forget", default="", metavar="WHAT", help="a decision's title, someone's id, or all")
+    sp.add_argument("--forget", default="", metavar="WHAT", help="the title of a decision or something learned, someone's id, or all")
     sp = sub.add_parser("clean", help="delete leftover agent branches and worktrees, and files you attached")
     sp.add_argument("-y", "--yes", action="store_true")
 
@@ -1157,13 +1522,14 @@ def main() -> None:
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
-    commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
+    commands = {"simulate": cmd_simulate, "packs": cmd_packs, "community": cmd_community, "export": cmd_export, "import": lambda a: add_pack(a.name, a.yes), "health": cmd_health,
+                "maintain": cmd_maintain, "pull-requests": cmd_pulls, "projects": cmd_projects, "run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text), a.file or ()), "stop": lambda a: cmd_send("stop")}
     try:
         sys.exit(commands[args.cmd](args))
-    except (Fail, g.GitError, config.ConfigError, system.LaunchError, app.AppError) as e:
+    except (Fail, g.GitError, config.ConfigError, system.LaunchError, app.AppError, packs.PackError, maintain.ScheduleError, pulls.PullError) as e:
         sys.exit(f"agentos: {e}")
     except KeyboardInterrupt:
         sys.exit(130)

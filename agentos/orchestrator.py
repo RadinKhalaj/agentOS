@@ -16,12 +16,12 @@ from pathlib import Path
 
 from . import gitops as g
 from . import prompts as P
-from . import faults, files, notices, system
+from . import faults, files, notices, pulls, system
 from .adapters import Result, Turn, run_agent
 from .audit import manifest
 from .config import LEADERS, Agent, Config
 from .mainline import WANTED, Mainline, enter, listing
-from .memory import Memory, Record, merge, tidy
+from .memory import Memory, Record, learned, merge, tidy
 from .sandbox import Sandbox, SandboxError, sweep
 from .talks import ALL, LEAD, OPEN, YOU, Talks
 
@@ -242,6 +242,7 @@ class Orchestrator(Mainline):
         self.agents = cfg.installed()  # what the team can run on, whoever's account it takes. Ours, where we have it
         self.lent: dict[str, dict[str, Agent]] = {}  # agent -> teammate -> theirs
         self.around: set[str] = set()  # teammates whose computers are connected
+        self.machines: set[str] = set()  # those of them that are the host's own
         self.cooling: dict[str, float] = {}
         self.offline: dict[str, str] = {}
         self.jobs: dict[str, asyncio.Task] = {}
@@ -253,7 +254,7 @@ class Orchestrator(Mainline):
         self.s.setdefault("checks", [])
         self.s.setdefault("decisions", [])
         self.s.setdefault("files", files.split(self.s["goal"])[1])  # what people attached
-        self.memory, self.record = Memory(root), Record()
+        self.memory, self.record = Memory(root), Record(pretend=bool(self.s.get("simulated")))
         self.one_at_a_time = asyncio.Lock()
         self.home = g.worktree_home(root, self.s["id"])
         self.integ_wt = self.home / "main"
@@ -300,7 +301,8 @@ class Orchestrator(Mainline):
         """The conventions, plus what agents have settled between them since."""
         settled = self.talks.outcomes()
         decided = merge(self.memory.decisions, self.s["decisions"])
-        return self.s["plan"]["conventions"] + (f"\n\nDecided for this project:\n{P.decided(decided)}" if decided else "") + (f"\n\nSettled since then (this wins where they differ):{settled}" if settled else "") + self.attached()
+        return self.s["plan"]["conventions"] + (f"\n\nDecided for this project:\n{P.decided(decided)}" if decided else "") + (
+            f"\n\nLearned in earlier runs of this project:\n{P.learned(self.memory.lessons)}" if self.memory.lessons else "") + (f"\n\nSettled since then (this wins where they differ):{settled}" if settled else "") + self.attached()
 
     def attached(self) -> str:
         if not self.s["files"]:
@@ -401,10 +403,26 @@ class Orchestrator(Mainline):
     def accounts(self, name: str, by: str = "") -> list[Agent]:
         """Everyone's version of an agent: first of whoever asked for the work, then the host's, then other teammates'."""
         have = {**({"": self.agents[name]} if name in self.agents and not self.agents[name].lender else {}), **self.lent.get(name, {})}
-        return [have[who] for who in dict.fromkeys([by, "", *sorted(have)]) if who in have]
+        return [have[who] for who in dict.fromkeys([by, "", *sorted(self.machines), *sorted(have)]) if who in have]
 
     def up(self, a: Agent) -> bool:
         return self.key(a) not in self.offline and self.cooling.get(self.key(a), 0) <= time.time()
+
+    def spread(self, name: str, t: dict) -> Agent | None:
+        """Whose version does this task: like `choose`, but the host's own computers share the work between them."""
+        first = self.choose(name, t.get("by", ""))
+        if not first or first.lender and first.lender not in self.machines:
+            return first
+        mine = [a for a in self.accounts(name) if self.up(a) and (not a.lender or a.lender in self.machines)]
+        if t["session"] and (same := next((a for a in mine if a.lender == t.get("on", "")), None)):
+            return same  # it remembers the work
+        busy = [o.get("on", "") for o in map(self.task, self.jobs) if o is not t and o["agent"] == name and o["status"] == "running"]
+        return min(mine, key=lambda a: (busy.count(a.lender) / a.max_parallel, not a.lender))  # when it's equal, away from the one that also runs the tests
+
+    def room(self, name: str) -> int:
+        """How many of an agent can work at once, on all of the host's computers."""
+        mine = [a for a in self.accounts(name) if a.lender in self.machines or not a.lender]
+        return sum(a.max_parallel for a in mine if self.up(a)) or self.agents[name].max_parallel
 
     def choose(self, name: str, by: str = "") -> Agent | None:
         return next((a for a in self.accounts(name, by) if self.up(a)), None)
@@ -419,7 +437,9 @@ class Orchestrator(Mainline):
     def meet_helpers(self) -> None:
         """Teammates' computers come and go during a run."""
         for h, here in self.helpers.list() if self.helpers else ():
-            if h.author:
+            if h.own:
+                self.machines.add(h.name)
+            elif h.author:
                 self.s.setdefault("authors", {})[h.name] = h.author
             if here == (h.name in self.around) and all(self.lent.get(n, {}).get(h.name) is a for n, a in h.agents.items()):
                 continue
@@ -465,7 +485,7 @@ class Orchestrator(Mainline):
                 self.log("warn", f"the attached files couldn't be copied for this agent: {e}", task, agent.name)
         began = time.time()
         r = await (self.helpers.run(agent, turn, emit) if agent.lender else run_agent(agent, turn, emit))
-        if agent.lender:  # they pay for it, so it doesn't count towards the host's limit
+        if agent.lender and agent.lender not in self.machines:  # they pay for it, so it doesn't count towards the host's limit
             lent = self.s.setdefault("lent", {})
             lent[agent.lender] = lent.get(agent.lender, 0) + r.cost
         else:
@@ -857,7 +877,7 @@ class Orchestrator(Mainline):
         busy = [self.task(tid)["agent"] for tid in self.jobs]
 
         def free(n):
-            return busy.count(n) < self.agents[n].max_parallel
+            return busy.count(n) < self.room(n)
 
         if self.usable(t["agent"]) and t["agent"] not in t["tried"]:
             return t["agent"] if free(t["agent"]) else None
@@ -1014,13 +1034,13 @@ class Orchestrator(Mainline):
             span["end"] = time.time()
 
     async def _run_task(self, t: dict) -> None:
-        agent, tid = self.choose(t["agent"], t.get("by", "")) or self.agents[t["agent"]], t["id"]
+        agent, tid = self.spread(t["agent"], t) or self.agents[t["agent"]], t["id"]
         if t["session"] and t.get("on", "") != agent.lender:  # the conversation is on another computer
             t["session"] = None
         t["on"] = agent.lender
         agent = replace(agent, effort=self.member(t)["effort"] or agent.effort)
         wt, branch, integ = self.home / tid, self.branch(t), self.s["integ"]
-        self.log("step", f"started: {t['title']}" + (f" (on {agent.lender}'s account)" if agent.lender else ""), tid, agent.name)
+        self.log("step", f"started: {t['title']}" + (f" (on {agent.lender})" if agent.lender in self.machines else f" (on {agent.lender}'s account)" if agent.lender else ""), tid, agent.name)
         if not (wt / ".git").exists():
             t["from"] = g.out(self.root, "rev-parse", integ)
         await self.prepare(wt, branch, integ, tid)
@@ -1523,6 +1543,54 @@ class Orchestrator(Mainline):
         report += filter(None, [covered, (await self.vulnerable(wt, self.s["base_sha"]))[0]])
         return good, "\n\n".join(report) or "Nothing could be run."
 
+    def went(self) -> str:
+        """What didn't go smoothly in this run, as facts to learn from."""
+        lines = []
+        for t in self.s["tasks"]:
+            worked = sum((x["end"] or time.time()) - x["start"] for x in t["spans"]) / 60
+            why = [" ".join(e["text"].removeprefix("sent back: ").split())[:300] for e in self.store.events if e["kind"] == "revise" and e["task"] == t["id"]]
+            facts = [*(f"sent back: {w}" for w in why[:4]), t.get("handovers") and f"given a fresh start {t['handovers']}x",
+                     t["status"] in ("failed", "blocked") and f"{t['status']}: {' '.join(t['error'].split())[:300]}",
+                     t["minutes"] and worked > 2 * t["minutes"] and worked > 5 and f"took {worked:.0f} min instead of {t['minutes']}"]
+            if facts := [f for f in facts if f]:
+                lines.append(f"- {t['title']} (on {t['agent']})" + "".join(f"\n  - {f}" for f in facts))
+        return "\n".join(lines)
+
+    async def document(self) -> None:
+        """Bring ARCHITECTURE.md up to date with what was merged. Before the last check, so that is what gets checked and reviewed."""
+        how, s = self.cfg.run["docs"], self.s
+        done = sorted(t["id"] for t in s["tasks"] if t["status"] == "done")
+        if how == "off" or done == s.get("documented") or self.out_of_time() or self.over_budget():
+            return
+        names = g.git(self.integ_wt, "ls-files", "-z").stdout.split("\0")
+        name = next((n for n in names if n.lower() in ("architecture.md", "docs/architecture.md")), "")
+        if how == "auto" and not name and any(Path(n).suffix.lower() in CODE for n in g.git(self.integ_wt, "ls-tree", "-r", "--name-only", "-z", s["base_sha"]).stdout.split("\0")):
+            return  # their project, and they keep no such document
+        path = self.integ_wt / (name or "ARCHITECTURE.md")
+        if path.is_symlink():
+            return
+        self.log("step", "writing down how the project is built")
+        try:
+            d = await self.think(P.docs(s["goal"], self.rules(), s["tasks"], system.read(path)[:40_000] if name else "", path.name), P.DOCS, self.integ_wt)
+        except RunFailed as e:
+            self.log("warn", f"{path.name} wasn't updated: {e}")
+            return
+        s["documented"] = done
+        text = d["text"].strip()
+        onto = g.out(self.integ_wt, "rev-parse", "HEAD")
+        if not text:
+            return
+        g.scrub(self.integ_wt)
+        system.write(path, text + "\n")
+        g.git(self.integ_wt, "add", "--", str(path.relative_to(self.integ_wt)))
+        if g.git(self.integ_wt, "diff", "--cached", "--quiet", check=False).returncode:
+            who = s.get("authors", {}).get(s.get("by"))
+            g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", f"{'Update' if name else 'Add'} {path.name}")
+            sha = g.out(self.integ_wt, "rev-parse", "HEAD")
+            self.version(sha, onto, "How the project is built", "", good=False)
+            self.log("step", f"{'updated' if name else 'wrote'} {path.name}")
+        self.store.save()
+
     def keep_tests(self, t: dict, wt: Path) -> None:
         """Commit the integration tests before they run, so what gets approved is the commit they ran on."""
         g.scrub(self.integ_wt)
@@ -1629,6 +1697,7 @@ class Orchestrator(Mainline):
                 raise RunFailed("no task finished, so there is nothing to land")
             unfinished = [t["id"] for t in s["tasks"] if t["status"] != "done"]
             try:
+                await self.document()
                 self.log("step", "testing the combined result")
                 ok, verified = await self.combined_check()
                 cut_short = self.out_of_time() or self.over_budget()
@@ -1639,7 +1708,7 @@ class Orchestrator(Mainline):
                 d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
                                              self.models(),
                                              verified, self.minutes_left(), left, self.s["size"],
-                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]])),
+                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons),
                                      P.hiring(P.FINAL, self.agents), self.integ_wt)
             except RunFailed as e:
                 self.log("warn", f"not approved, because the final check could not run: {e}")
@@ -1647,6 +1716,7 @@ class Orchestrator(Mainline):
                 s["result"] = "The tasks are merged, but the orchestrator could not do its final check, so nothing has landed."
                 break
             s["result"] = d["summary"]
+            s["lessons"] = learned(d.get("lessons"))
             if not cut_short and (not self.inbox.empty() or self.side):
                 continue  # the user said something meanwhile
             if d["fix_tests"].strip() and not ok and s["integration"] and test_fixes < TEST_FIXES and not cut_short:
@@ -1706,7 +1776,31 @@ class Orchestrator(Mainline):
             except g.GitError as e:
                 self.log("warn", f"finished, but not landed: {e}")
             else:
-                await self.push_for(s.get("by", ""))
+                if not self.pulls_on():
+                    await self.push_for(s.get("by", ""))
+        if complete and self.pulls_on():
+            await self.pull_request()
+        if complete and s["landed"] and not s.get("simulated"):
+            try:
+                from . import health
+                await asyncio.to_thread(health.from_run, self.root, s)
+            except (OSError, g.GitError, KeyError, TypeError) as e:
+                self.log("warn", f"how the project is doing wasn't written down: {e}")
+
+    def pulls_on(self) -> bool:
+        return pulls.settings(self.root).get("pull_requests") is True and not self.s.get("simulated")
+
+    async def pull_request(self) -> None:
+        self.log("step", "opening a pull request")
+        try:
+            made = self.s["pull"] = await asyncio.to_thread(pulls.open_for, self.root, self.s)
+        except (pulls.PullError, g.GitError, OSError, KeyError, TypeError) as e:
+            self.log("warn", f"no pull request was opened: {e}", tell=(notices.BAD, "The pull request didn't work"))
+        else:
+            self.log("done", (f"added to the open pull request: {made['url']}" if made["added"] else f"opened a pull request: {made['url']}" if made["number"] else
+                              f"pushed the branch {made['branch']}. There is no login here that may open a pull request, so finish it at {made['url']}"),
+                     tell=(notices.INFO, "The pull request is up to date" if made["added"] else "The pull request is open" if made["number"] else "Finish the pull request"))
+        self.store.save()
 
     async def push_for(self, by: str) -> None:
         """What a teammate asked for goes to GitHub from their computer, with their login. What the host asked for,

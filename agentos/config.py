@@ -1,4 +1,4 @@
-"""Configuration: built-in defaults < ~/.config/agentos/config.toml < <repo>/.agentos/config.toml."""
+"""Configuration: built-in defaults < packs you added (see packs.py) < ~/.config/agentos/config.toml < <repo>/.agentos/config.toml."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -40,7 +41,7 @@ class Agent:
         if self.lender:
             return self.cli[0]
         for cli in self.cli:
-            binary = self.command[0] if cli == "command" and self.command else cli
+            binary = self.command[0] if cli == "command" and self.command else PLUGINS[cli]["command"][0] if cli in PLUGINS else sys.executable if cli == "simulate" else cli
             if shutil.which(binary):
                 return cli
         return None
@@ -64,6 +65,8 @@ DEFAULTS = {
         "spend": "balanced",
         "second_review": "auto",
         "qa": "auto",
+        "docs": "auto",
+        "machines": [],
         "panes": False,
         "task_timeout_min": 30,
         "max_cost_usd": 0,
@@ -75,7 +78,9 @@ DEFAULTS = {
     },
     "project": {"setup": "", "verify": "", "lint": "", "coverage": "", "copy": [".env", ".env.local"]},
     "sandbox": {"containers": "auto", "image": "", "network": True, "memory": ""},
-    "checks": {"vulnerabilities": "fix", "lint": "auto", "coverage": "auto", "min_coverage": 0},
+    "checks": {"vulnerabilities": "fix", "lint": "auto", "coverage": "auto", "min_coverage": 0, "outdated": "report"},
+    "maintenance": {"minutes": 60, "max_cost_usd": 5},
+    "plugins": {},
     "agents": {
         "opus": {
             "cli": "claude", "model": "claude-opus-5-6", "effort": "high", "max_parallel": 3, "price": "4 / 20",
@@ -107,6 +112,10 @@ DEFAULTS = {
 
 CONFIGURABLE = ("cli", "model", "effort", "good_at", "price", "max_parallel", "enabled", "command", "args")
 KNOWN_CLIS = {"claude", "codex", "gemini", "agy", "grok", "opencode", "command"}
+# CLIs that someone taught AgentOS to use, in a [plugins.NAME] section: how to start it and how to read what it says.
+PLUGIN = {"about": str, "install": str, "command": list, "model": list, "effort": list, "resume": list, "readonly": list, "writing": list,
+          "output": str, "text": str, "session": str, "cost": str, "tokens": str, "error": str}
+PLUGINS: dict[str, dict] = {}  # those in the config that was loaded last
 
 TEMPLATE = """\
 # AgentOS config for this project. Everything here is optional: delete what you don't need.
@@ -131,6 +140,9 @@ second_review = "auto"  # another model also reads the work before the orchestra
                         # "always" = for every task, "off" = never
 qa = "auto"             # an agent uses the finished product like a person would. "auto" = if several tasks were merged
                         # and there is time, "always", or "off"
+docs = "auto"           # keep ARCHITECTURE.md up to date with what was built: "auto" = in projects that have one or that AgentOS started,
+                        # "always", or "off"
+machines = []           # your other computers that take work too, over SSH, e.g. ["me@desktop"]. AgentOS has to be installed there
 task_timeout_min = 30
 panes = false            # open a terminal pane per agent when run inside tmux, zellij or cmux
 max_cost_usd = 0        # stop launching tasks past this; 0 = no cap (see README: Costs)
@@ -154,6 +166,11 @@ vulnerabilities = "fix"  # looks the dependencies' names and versions up at osv.
 lint = "auto"           # "auto" = what was clean has to stay clean, "off" = don't run it
 coverage = "auto"       # "auto" = measure which lines the tests run, "off" = don't
 min_coverage = 0        # percentage of this run's new lines that tests must run, or it doesn't land. 0 = just report it
+outdated = "report"     # `agentos health` asks npm and PyPI for newer versions of what the project uses. "off" = don't
+
+[maintenance]            # what one `agentos maintain` may use
+minutes = 60
+max_cost_usd = 5        # as far as the CLIs report what they cost. 0 = no cap
 
 [sandbox]                # where setup, checks and tests run. (The agents themselves use each CLI's own sandbox.)
 containers = "auto"     # "auto" = in a container if Docker or Podman is running, else directly on this computer.
@@ -168,7 +185,7 @@ memory = ""             # the most each may use, e.g. "4g". Empty = no limit
 # [agents.fable]
 # enabled = false
 #
-# Add your own. cli is claude, codex, gemini, agy, grok, opencode or command:
+# Add your own. cli is claude, codex, gemini, agy, grok, opencode, command, or a plugin:
 #
 # [agents.glm]
 # cli = "opencode"
@@ -179,6 +196,22 @@ memory = ""             # the most each may use, e.g. "4g". Empty = no limit
 # cli = "command"
 # command = ["aider", "--yes", "--no-auto-commits", "--message-file", "{prompt_file}"]
 # good_at = "small edits"
+#
+# Teach AgentOS another CLI, so that several agents can use it, go on where they stopped, and report what they cost:
+#
+# [plugins.mycli]
+# command = ["mycli", "run", "{options}", "--prompt-file", "{prompt_file}"]   # or {prompt}; without either it gets the prompt on stdin
+# model = ["--model", "{model}"]          # these are added at {options}, each when it applies
+# resume = ["--resume", "{session}"]
+# readonly = ["--no-edit"]                # for planning and reviewing
+# output = "jsonl"                        # what it prints: "text", "json" or "jsonl"
+# text = "result.message"                 # where in that JSON to find things
+# session = "session_id"
+# cost = "usage.dollars"
+#
+# [agents.mine]
+# cli = "mycli"
+# model = "some-model"
 """
 
 
@@ -216,6 +249,7 @@ class Config:
     checks: dict
     agents: dict[str, Agent]
     extra: dict[str, Agent] = field(default_factory=dict)  # what else the installed CLIs offer. Only used if the user picks it
+    maintenance: dict = field(default_factory=lambda: dict(DEFAULTS["maintenance"]))
 
     def discover(self) -> None:
         """Ask the CLIs which other models this account can use."""
@@ -271,11 +305,52 @@ def global_path() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agentos" / "config.toml"
 
 
+def added() -> list[tuple[Path, dict]]:
+    """What the packs you added set, for all projects."""
+    out = []
+    for path in sorted(global_path().with_name("packs").glob("*.toml")):
+        try:
+            pack = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue  # `agentos packs` says so. One bad file shouldn't stop everything
+        over = {**shared(pack.get("settings")), **{k: pack[k] for k in ("agents", "plugins") if k in pack}}
+        before = dict(PLUGINS)
+        _learn(over)  # its agents may run on the plugins it brings
+        if over and not problems(over):
+            out.append((path, over))
+        else:
+            PLUGINS.clear()
+            PLUGINS.update(before)
+    return out
+
+
+# What a pack may set. Nothing that decides what is allowed, where work goes, or which commands a project runs: that's yours alone.
+SHARED = {"orchestrator": ("effort", "instructions"), "checks": ("min_coverage",),
+          "run": ("max_agents", "max_revisions", "max_handovers", "max_rounds", "spend", "second_review", "qa", "docs", "task_timeout_min")}
+
+
+def shared(settings) -> dict:
+    """The part of some settings that a pack may have."""
+    settings = settings if isinstance(settings, dict) else {}
+    picked = {s: {k: v for k, v in settings[s].items() if k in keys_} for s, keys_ in SHARED.items() if isinstance(settings.get(s), dict)}
+    return {s: v for s, v in picked.items() if v}
+
+
+def _learn(over: dict) -> None:
+    for name, spec in (over.get("plugins") or {}).items() if isinstance(over.get("plugins"), dict) else ():
+        if not _plugin_problems(name, spec):
+            PLUGINS[name] = spec
+
+
 def load(root: Path | None) -> Config:
+    PLUGINS.clear()
     data = copy.deepcopy(DEFAULTS)
     data["agents"].update({n: a for n, a in keys.agents().items() if n not in data["agents"]})
     if "google" in keys.saved():
         data["agents"]["neon"]["cli"] = ["gemini", "agy"]  # the other one only takes a Google login
+    for _, over in added():
+        _learn(over)
+        data = _merge(data, over)
     for path in [global_path()] + ([root / ".agentos" / "config.toml"] if root else []):
         try:
             over = tomllib.loads(path.read_text(encoding="utf-8-sig"))
@@ -287,6 +362,7 @@ def load(root: Path | None) -> Config:
             raise ConfigError(f"{path}: this isn't a UTF-8 text file") from None
         except OSError as e:
             raise ConfigError(f"{path}: {e.strerror}") from None
+        _learn(over)
         if wrong := problems(over):  # by file, so it's clear which one to fix
             raise ConfigError(f"{path}:" + "".join(f"\n  - {w}" for w in wrong))
         for name, spec in over.get("agents", {}).items():
@@ -298,11 +374,11 @@ def load(root: Path | None) -> Config:
 
 
 CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
-           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"),
+           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
            "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
 LIMITS = {"run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
-          "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "checks.min_coverage": (0, 100), "agents.max_parallel": (1, 50)}
+          "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "maintenance.minutes": (5, 1440), "maintenance.max_cost_usd": (0, None), "checks.min_coverage": (0, 100), "agents.max_parallel": (1, 50)}
 _NAMES = {str: "text in quotes", int: "a whole number", float: "a number", bool: "true or false", list: "a list of texts", dict: "a [section]"}
 
 
@@ -338,6 +414,9 @@ def problems(over: dict) -> list[str]:
         elif section == "agents":
             for name, spec in values.items():
                 found += _agent_problems(name, spec)
+        elif section == "plugins":
+            for name, spec in values.items():
+                found += _plugin_problems(name, spec)
         else:
             for key, val in values.items():
                 where = f"{section}.{key}"
@@ -346,7 +425,7 @@ def problems(over: dict) -> list[str]:
                 elif key not in DEFAULTS[section]:
                     found.append(f"{where}: {_known('setting', key, DEFAULTS[section])}")
                 else:
-                    want = float if where in ("run.max_cost_usd", "run.task_timeout_min", "checks.min_coverage") else type(DEFAULTS[section][key])
+                    want = float if where in ("maintenance.max_cost_usd", "maintenance.minutes", "run.max_cost_usd", "run.task_timeout_min", "checks.min_coverage") else type(DEFAULTS[section][key])
                     found.append(_type_problem(where, val, want) or _value_problem(where, where, val))
     return [f for f in found if f]
 
@@ -365,14 +444,31 @@ def _agent_problems(name: str, spec) -> list[str]:
         elif key == "cli":
             clis = [val] if isinstance(val, str) else val
             found.append(_type_problem(f"{where}.cli", clis, list) or ("" if clis else f"{where}.cli is empty") or
-                         next((f"{where}.cli: {_known('CLI ' + repr(c), c, sorted(KNOWN_CLIS))}" for c in clis if c not in KNOWN_CLIS), ""))
+                         next((f"{where}.cli: {_known('CLI ' + repr(c), c, sorted([*KNOWN_CLIS, *PLUGINS]))}" for c in clis if c not in KNOWN_CLIS and c not in PLUGINS and c != "simulate"), ""))
         else:
             found.append(_type_problem(f"{where}.{key}", val, types[key]) or _value_problem(f"{where}.{key}", f"agents.{key}", val))
     if name not in DEFAULTS["agents"] and "cli" not in spec:
-        found.append(f"{where} needs a cli: {', '.join(sorted(KNOWN_CLIS))}")
+        found.append(f"{where} needs a cli: {', '.join(sorted([*KNOWN_CLIS, *PLUGINS]))}")
     if spec.get("cli") in ("command", ["command"]) and not spec.get("command"):
         found.append(f"{where}: cli = \"command\" needs a command list")
     return found
+
+
+def _plugin_problems(name: str, spec) -> list[str]:
+    where = f"plugins.{name}"
+    if not isinstance(spec, dict):
+        return [f"{where} should be a section, [{where}], not {spec!r}"]
+    if not re.fullmatch(r"[a-z0-9][\w.-]*", name) or name in (*KNOWN_CLIS, "simulate"):
+        return [f"{where}: pick another name, in small letters, that isn't one of the built-in CLIs"]
+    found = [f"{where}.{k}: {_known('setting', k, PLUGIN)}" if k not in PLUGIN else _type_problem(f"{where}.{k}", v, PLUGIN[k]) for k, v in spec.items()]
+    if not spec.get("command") or not isinstance(spec["command"], list):
+        found.append(f"{where} needs a command list")
+    out = spec.get("output", "text")
+    if out not in ("text", "json", "jsonl"):
+        found.append(f"{where}.output should be 'text', 'json' or 'jsonl', not {out!r}")
+    elif out != "text" and not spec.get("text"):
+        found.append(f"{where}.text should say where in the JSON its answer is")
+    return [f for f in found if f]
 
 
 def build(data: dict) -> Config:
@@ -380,7 +476,7 @@ def build(data: dict) -> Config:
         raise ConfigError("\n".join(wrong))
     agents = {name: Agent(name=name, **{**spec, "cli": [spec["cli"]] if isinstance(spec["cli"], str) else list(spec["cli"])})
               for name, spec in data["agents"].items()}
-    cfg = Config(data["orchestrator"], data["run"], data["project"], data["sandbox"], data["checks"], agents)
+    cfg = Config(data["orchestrator"], data["run"], data["project"], data["sandbox"], data["checks"], agents, maintenance=data["maintenance"])
     for name in [data["orchestrator"]["agent"], *data["orchestrator"]["fallback"]]:
         if name != "auto":
             cfg.find(name)

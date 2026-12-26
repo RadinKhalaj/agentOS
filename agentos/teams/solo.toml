@@ -1,0 +1,8 @@
+name = "One strong agent"
+about = "For small jobs and careful fixes, where a team would only get in its own way."
+
+[[team]]
+role = "Senior engineer"
+suits = "strong"
+effort = "high"
+instructions = "Read the code around a change before making it. Keep changes small, follow the project's own style, and add a test that fails without the change."

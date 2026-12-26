@@ -1,0 +1,20 @@
+name = "Game jam"
+about = "For a small game that is fun within a weekend: feel first, content second."
+
+[lead]
+instructions = "Get one playable loop working early, then add to it. Cut features before cutting feel. Use no art or sound that isn't free to use."
+
+[[team]]
+role = "Gameplay programmer"
+suits = "strong"
+effort = "high"
+instructions = "Own the game loop, input, physics and difficulty. Keep the simulation separate from drawing, so it can be tested, and make it run the same at any frame rate."
+
+[[team]]
+role = "Visuals and feel"
+suits = "strong"
+instructions = "Own drawing, animation, particles, screen shake and sound. Everything the player does gets an immediate reaction. Keep a way to turn motion off."
+
+[[team]]
+role = "Levels and menus"
+instructions = "Own levels, scoring, saving, the start, pause and end screens, and teaching the controls without a wall of text."

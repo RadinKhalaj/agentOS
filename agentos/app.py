@@ -20,11 +20,12 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from . import gitops as g
-from . import system
+from . import health, maintain, system
 from .orchestrator import Store, latest_run
 from .server import Server
 
@@ -58,21 +59,48 @@ def remembered() -> list[str]:
         return []
 
 
+SAYS = {"done": "finished", "partial": "finished with gaps", "failed": "failed", "stopped": "stopped", "running": "interrupted", "approval": "plan ready", "planning": "interrupted"}
+
+
+def forget(path: str) -> bool:
+    """Take a project off the list. Nothing in it changes."""
+    had = remembered()
+    left = [p for p in had if p != path and p != str(Path(path).expanduser().resolve())]
+    if len(left) < len(had):
+        system.write(system.cache_dir() / "projects.json", json.dumps(left))
+    return len(left) < len(had)
+
+
 def projects() -> list[dict]:
-    found = []
-    for p in map(Path, remembered()):
-        if not (p / ".git").exists():
-            continue
-        last = {}
-        try:
-            if run := latest_run(p):
-                last = Store.peek(run)
-        except (OSError, ValueError):
-            pass
-        found.append({"path": str(p), "name": p.name, "goal": (last.get("goal") or "").split("\n")[0][:140],
-                      "status": last.get("status", ""), "when": last.get("ended") or last.get("created") or 0,
-                      "unfinished": bool(last.get("tasks")) and not last.get("landed") and last.get("status") != "done"})
-    return found
+    """Every project, those that need you first, then those at work, then by when they were last used."""
+    with ThreadPoolExecutor(8) as pool:
+        found = [p for p in pool.map(_project, remembered()) if p]
+    return sorted(found, key=lambda p: (not (p["needs"] or p["maintenance"]), not p["live"]))
+
+
+def _project(path: str) -> dict | None:
+    from .cli import live_info
+    p = Path(path)
+    if not (p / ".git").exists():
+        return None
+    last = {}
+    try:
+        if run := latest_run(p):
+            last = Store.peek(run)
+    except (OSError, ValueError):
+        pass
+    try:
+        maintenance = bool(maintain.waiting(p))
+    except (g.GitError, OSError, KeyError, TypeError):
+        maintenance = False
+    past = health.history(p)
+    live = bool(live_info(p)) if (p / ".agentos" / "live.json").exists() else False
+    tasks = last.get("tasks") or []
+    return {"path": str(p), "name": p.name, "goal": (last.get("goal") or "").split("\n")[0][:140], "status": last.get("status", ""), "when": last.get("ended") or last.get("created") or 0,
+            "unfinished": bool(tasks) and not last.get("landed") and last.get("status") != "done" and last.get("kind") != "maintenance",
+            "live": live, "needs": live and (last.get("status") == "approval" or bool(last.get("asks"))), "tasks": len(tasks), "done": sum(t.get("status") == "done" for t in tasks),
+            "cost": last.get("cost") or 0, "tokens": last.get("tokens") or 0, "health": health.overall(past[-1] if past else None), "maintenance": maintenance,
+            "scheduled": maintain.says(p)}
 
 
 def new_project(name: str) -> Path:
@@ -105,13 +133,13 @@ def existing(text: str) -> Path:
 class Project:
     """`agentos` running in one project, without a terminal."""
 
-    def __init__(self, root: Path, resume: bool, home: str):
+    def __init__(self, root: Path, resume: bool, home: str, command: str = ""):
         self.root, self.url, self.said = root, "", []
         flags = {**system.Group.SPAWN}
         if system.WINDOWS:  # a hidden console, which everything it starts shares. Without one, each would pop up its own
             flags["creationflags"] |= subprocess.CREATE_NO_WINDOW
         self.proc = subprocess.Popen(
-            [sys.executable, "-P", "-u", "-m", "agentos", "resume" if resume else "run", "--no-open"], cwd=root,
+            [sys.executable, "-P", "-u", "-m", "agentos", command or ("resume" if resume else "run"), "--no-open"], cwd=root,
             env={**os.environ, HOME_VAR: home, "NO_COLOR": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", **flags)
         self.group = system.Group(self.proc.pid)
@@ -190,6 +218,14 @@ class App:
             return {"url": self.start(existing(str(d.get("path", ""))), bool(d.get("resume")))}
         if kind == "new":
             return {"url": self.start(new_project(str(d.get("name", ""))))}
+        if kind == "simulate":
+            with self.lock:
+                now = self.open.get("simulation")
+                if not now or not now.alive():
+                    now = self.open["simulation"] = Project(Path.home(), False, self.url, "simulate")
+                return {"url": now.url}
+        if kind == "forget":
+            return {"gone": forget(str(d.get("path", "")))}
         if kind == "browse":
             return {"path": pick_folder()}
         if kind == "quit":
