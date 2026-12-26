@@ -193,17 +193,21 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <dialog id="own" aria-labelledby="owntitle"><h2 id="owntitle">Connect your own agents</h2><p>What you ask for is then done by your own Claude, ChatGPT, Gemini, Grok or others, with a subscription or an API key, and pushed with your own GitHub login if you agree. Your logins and keys stay on the computer you sign in on. For any agent you don't have, the host's is used, or another teammate's.</p>
   <h3>On your computer</h3><p>With AgentOS and an agent CLI installed, run this and keep it open:</p>
   <div class="row"><input id="owncmd" readonly aria-label="Command"><button class="btn" data-copy="owncmd">Copy</button></div>
-  <h3>Only a phone or tablet</h3><p id="cloudno">This needs a link that works from anywhere. Ask the host to press Share, then From anywhere.</p>
+  <h3>On a phone or tablet, with an API key</h3><p>The AgentOS app opens in your browser, so there is nothing to install. It keeps your keys on this phone and shows this session. Your models work while it's on your screen.</p><p id="phonewifi">On Wi-Fi it may not reach the session. A link that works from anywhere always does.</p>
+  <div class="acts"><a class="btn go" id="phoneapp" target="_blank" rel="noopener">Use my API keys</a></div>
+  <h3>On a phone or tablet, with a subscription</h3><p id="cloudno">This needs a link that works from anywhere. Ask the host to press Share, then From anywhere.</p>
   <div id="cloudyes"><p>Use a small cloud computer on your own GitHub account. It has everything installed and asks which accounts and API keys you want to use.</p><ol><li>Copy your link. It's yours alone, so don't send it to anyone.</li><li>Open the cloud computer and wait until its terminal asks for the link.</li><li>Paste it, then sign in.</li></ol>
-  <div class="acts"><button class="btn go" id="ownlink">Copy my link</button><a class="btn" id="cloud" target="_blank" rel="noopener noreferrer" href="https://codespaces.new/RadinKhalaj/agentOS?quickstart=1">Open the cloud computer</a></div><p class="dim">GitHub includes some free hours each month and stops it when it's idle. Delete it when you're done.</p></div>
+  <div class="acts"><button class="btn" id="ownlink">Copy my link</button><a class="btn" id="cloud" target="_blank" rel="noopener noreferrer" href="https://codespaces.new/RadinKhalaj/agentOS?quickstart=1">Open the cloud computer</a></div><p class="dim">GitHub includes some free hours each month and stops it when it's idle. Delete it when you're done.</p></div>
   <div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
+<dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
-let token = sessionStorage.getItem("agentos-key:" + invite) || invite
+const kept = (where, name, value) => { try { const s = window[where + "Storage"]; return value == null ? s.getItem(name) : s.setItem(name, value) } catch { return null } }  // inside the phone app, a browser may not allow it
+let token = kept("session", "agentos-key:" + invite) || invite
 const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", merging: "merging" }
 const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", leaving = false, skew = 0, me = localStorage.getItem("agentos-name") || ""
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", leaving = false, skew = 0, me = kept("local", "agentos-name") || ""
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -230,11 +234,12 @@ const active = t => t.status in DOING
 const by = e => (e.kind === "text" || e.kind === "tool") && !e.lead && task(e.task)?.owner || "lead"
 
 async function api(path, body) {
-  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Token": token, "X-Name": encodeURIComponent(role === "host" ? "" : me) }, body: body && JSON.stringify(body) })
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Token": token, "X-Name": document.hidden ? "-" : encodeURIComponent(role === "host" ? "" : me) }, body: body && JSON.stringify(body) })
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status })
   return r.json()
 }
-const post = (kind, text = "") => api("/api/" + kind, { text }).catch(e => alert("That didn't reach the orchestrator: " + e.message))
+const tell = text => { set($("notetext"), text); $("note").showModal() }  // a browser may not show alert() inside the phone app
+const post = (kind, text = "") => api("/api/" + kind, { text }).catch(e => tell("That didn't reach the orchestrator: " + e.message))
 
 /* ---- the stage ---- */
 const BARS = 44, BUCKET = 3  // a dial shows the last couple of minutes, newest at the top
@@ -447,8 +452,8 @@ function draw() {
   stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${S.tokens < 1000 ? S.tokens : (S.tokens / 1000).toFixed(0) + "k"} tokens`)
-  $("home").hidden = !home && !(role && role !== "host" && inApp); set($("home"), home ? "Projects" : "Leave")
-  $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API keys" : "Connect my agents"); $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
+  $("home").hidden = !home && !(role && role !== "host" && inApp && !inPhone); set($("home"), home ? "Projects" : "Leave")
+  $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API keys" : "Connect my agents"); $("phoneapp").href = `${app}#${encodeURIComponent(`${location.origin}/#${token}`)}`; $("phonewifi").hidden = $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
   $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
@@ -475,7 +480,7 @@ async function poll() {
   try {
     const d = await api("/api/state?since=" + events.length)
     if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
-    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
+    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
     if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = true; return }
@@ -492,7 +497,7 @@ $("home").onclick = () => { leaving = true; if (home) location.href = home; else
 addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.status !== "idle" && !leaving) e.preventDefault() })
 
 /* ---- working together ---- */
-const inPhone = navigator.userAgent.includes("AgentOSPhone")  // our phone app, which has its own screen for keys
+const inPhone = parent !== window  // our phone app shows us inside it, and has its own screen for keys. The server lets no other page do that
 const guest = () => role ? role !== "host" : location.protocol === "https:" || !["127.0.0.1", "localhost"].includes(location.hostname)
 let sharebusy = false
 function sharing() {
@@ -512,7 +517,7 @@ function sharing() {
 const copy = async (text, b) => { const was = b.textContent; try { await navigator.clipboard.writeText(text) } catch { const t = el("textarea"); t.value = text; b.after(t); t.select(); document.execCommand("copy"); t.remove() }
   b.textContent = "Copied"; setTimeout(() => b.textContent = was, 1500) }
 $("ownlink").onclick = e => copy(`${location.origin}/#${token}`, e.target)
-$("mineown").onclick = () => { if (inPhone) location.href = "agentos://keys"; else $("own").showModal() }; $("owndone").onclick = () => $("own").close()
+$("mineown").onclick = () => { if (inPhone) parent.postMessage("keys", new URL(app).origin); else $("own").showModal() }; $("owndone").onclick = () => $("own").close()
 $("share").onclick = () => $("sharing").showModal(); $("sharedone").onclick = () => $("sharing").close()
 for (const b of document.querySelectorAll("[data-share]")) b.onclick = async () => {
   const label = b.textContent; sharebusy = true; b.textContent = b.dataset.share === "off" ? "Stopping" : "Opening"; for (const x of document.querySelectorAll("[data-share]")) x.disabled = true
@@ -538,16 +543,16 @@ $("leads").onchange = e => post("lead", e.target.value)
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit() } }
 $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").value.trim(); if (!text) return
   const to = $("from").hidden ? "" : $("from").value
-  try { await api("/api/message", { text: to ? `@${to}: ${text}` : text }); $("text").value = ""; $("from").value = ""; waiting = true; draw() } catch (err) { alert("Not sent: " + err.message) } }
+  try { await api("/api/message", { text: to ? `@${to}: ${text}` : text }); $("text").value = ""; $("from").value = ""; waiting = true; draw() } catch (err) { tell("Not sent: " + err.message) } }
 addEventListener("resize", () => S && stage())
-// The link only lets us in. What we get for it is a key of our own. Only our app sees it in the address: people copy that to invite others.
-const enter = async () => { try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; sessionStorage.setItem("agentos-key:" + invite, token); if (inPhone) history.replaceState(null, "", "#" + token) } catch {} poll() }
+// The link only lets us in. What we get for it is a key of our own.
+const enter = async () => { try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; kept("session", "agentos-key:" + invite, token) } catch {} poll() }
 const arrive = async () => {
   if (!guest()) return poll()
   try { me = (await api("/api/state?since=0")).me; return poll() } catch (e) { if (e.status !== 403) return poll() }  // it was our own key, or nobody is there
   token = invite
   if (me) return enter()
-  $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; localStorage.setItem("agentos-name", me); enter() }
+  $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; kept("local", "agentos-name", me); enter() }
 }
 arrive()
 </script>

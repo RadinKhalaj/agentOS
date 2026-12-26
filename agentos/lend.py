@@ -5,7 +5,7 @@ done by their own agents, with their own login or API key. Where they lack an ag
 host lacks it too, another teammate's. Keys never travel: only the task, the project's files and the result do. Files
 git ignores, like .env, don't travel either.
 
-A phone can lend too: the app for Android or iPhone (see phone/) does the work itself through an API, without git or a shell. It gets the
+A phone can lend too: the phone app (see docs/) does the work itself through an API, without git or a shell. It gets the
 files as they are and sends back the ones it changed.
 
 If they agree, the finished result of what they asked for is also pushed to GitHub from their computer, as them.

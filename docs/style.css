@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light dark;
+  --bg: #edf1ee; --panel: #fbfcfb; --raise: #e0e8e3; --line: #ccd6d0; --ink: #17231f; --soft: #54645d; --good: #14704a; --ongood: #fff; --bad: #b1372a; --focus: #1b67a5;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #0b1417; --panel: #101c20; --raise: #1a2b30; --line: #25393f; --ink: #e9f0eb; --soft: #8fa5a3; --good: #67d8a0; --ongood: #06231a; --bad: #ff8672; --focus: #7fc6ff;
+} }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+#bar { flex: none; display: flex; align-items: center; gap: 4px; padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left)); background: var(--panel); border-bottom: 1px solid var(--line); font-size: 14px; }
+#bar button { flex: none; border: 0; background: none; min-height: 44px; padding: 0 10px; color: var(--good); font-weight: 600; }
+#status { flex: 1; min-width: 0; text-align: center; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#session { flex: 1; min-height: 0; } iframe { display: block; border: 0; width: 100%; height: 100%; }
+
+main { flex: 1; min-height: 0; overflow-y: auto; padding: 24px max(20px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+main > * { max-width: 520px; margin: 0 auto 8px; }
+main img { display: block; width: 72px; height: 72px; border-radius: 16px; margin: 0 0 12px; } main .in { width: 100%; }
+h1 { font-size: 28px; line-height: 1.2; } h2 { font-size: 18px; margin-top: 28px; }
+p { color: var(--soft); white-space: pre-line; overflow-wrap: anywhere; } p.bad { color: var(--bad); } p.small { font-size: 14px; }
+input:not([type=checkbox]) { display: block; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-top: 14px; }
+.wide { display: block; width: 100%; min-height: 50px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); text-align: left; overflow-wrap: anywhere; color: inherit; text-decoration: none; }
+.wide.go { background: var(--good); border-color: var(--good); color: var(--ongood); font-weight: 650; text-align: center; } .wide.bad { background: none; color: var(--bad); }
+.wide:disabled { opacity: .5; }
+.row { display: flex; gap: 8px; } .row .wide { flex: 1; min-width: 0; } .row .x { flex: none; width: 50px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--soft); }
+label.pick { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } label.pick span { min-width: 0; }
+input[type=checkbox] { flex: none; width: 22px; height: 22px; margin: 1px 0; accent-color: var(--good); }

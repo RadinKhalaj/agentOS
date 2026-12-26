@@ -16,7 +16,7 @@ import ssl
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import system
@@ -66,12 +66,16 @@ class Person:
     role: str  # "team" or "watch"
     token: str
     can: list[str]
+    looking: float = 0  # when their page was last on their screen
+    push: str = ""  # where a notification reaches them. See push.py
+    news: dict = field(default_factory=dict)
 
 
 class Share:
-    def __init__(self, serve, gone=lambda person: None):
+    def __init__(self, serve, gone=lambda person: None, out=lambda person: None):
         self.serve = serve  # (host, certificate) -> a running HTTP server that lets guests in
         self.gone = gone  # called with the name of someone who may no longer lend agents
+        self.out = out  # called with someone who was put out
         self.lock = threading.RLock()
         self.state = {"mode": "off", "team": "", "watch": "", "error": "", "fingerprint": ""}
         self.invites: dict[str, str] = {}  # token -> role
@@ -124,6 +128,7 @@ class Share:
             if p := self.guests.pop(who, None):
                 self.gone(p.name)
                 self._invite()
+                self.out(p)
 
     # ---- opening and closing ----
 

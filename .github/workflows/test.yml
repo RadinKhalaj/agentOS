@@ -53,118 +53,57 @@ jobs:
           pip install .
           python tests/real_app.py
 
-  android:  # build the app and use it in an emulator
+  phone:  # the phone app, in the engines of the browsers on Android and iPhone
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      AGENTOS_BROWSER: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Build
-        run: |
-          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.p12"; export ANDROID_KEYSTORE="$RUNNER_TEMP/key.p12"; fi
-          python phone/build.py agentos.apk
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/web" playwright
+          "$RUNNER_TEMP/web/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
+          echo "NODE_PATH=$RUNNER_TEMP/web/node_modules" >> "$GITHUB_ENV"
+      - name: The app's worker in the browser
+        run: cd tests && PYTHONPATH=.. python -m unittest -v test_agentos.PhoneTests
         env:
-          KEY: ${{ secrets.ANDROID_KEY }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: agentos-android
-          path: agentos.apk
-      - name: The app's worker on a normal Java
-        run: |
-          curl -sfo "$RUNNER_TEMP/json.jar" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
-          cd tests && AGENTOS_JSON_JAR="$RUNNER_TEMP/json.jar" PYTHONPATH=.. python -m unittest -v test_agentos.PhoneTests
+          AGENTOS_APP: http://127.0.0.1:8123/
       - name: What every real service says to a wrong key
+        if: "!cancelled()"
         run: |
-          mkdir "$RUNNER_TEMP/java"; J="$RUNNER_TEMP/json.jar"; app=phone/src/main/java/io/github/radinkhalaj/agentos
-          javac -cp "$J" -d "$RUNNER_TEMP/java" $app/{Host,Project,Account,Brain,Claude,Responses,Chat,Lender}.java tests/PhoneLender.java
-          java -cp "$J:$RUNNER_TEMP/java" io.github.radinkhalaj.agentos.PhoneLender check | tee said.txt
+          node tests/phone_lender.mjs check | tee said.txt
           python -c "from agentos import keys; [print(n, keys.works(n, 'sk-wrong') or 'took it') for n in keys.SERVICES]" | tee also.txt
           [ "$(grep -c ' auth: ' said.txt)" = 8 ] && [ "$(grep -c 'accept this key' also.txt)" = 8 ]
-      - name: Start an emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          export ANDROID_AVD_HOME="$HOME/.android/avd"  # the tools disagree about where it is
-          mkdir -p "$ANDROID_AVD_HOME"
-          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
-          # Without Google's services: on a new phone they update themselves, and Android ends every app that is using them.
-          yes | "$SDK/sdkmanager" "emulator" "platform-tools" "system-images;android-34;default;x86_64" > /dev/null
-          echo no | "$SDK/avdmanager" create avd -n phone -k "system-images;android-34;default;x86_64" -d pixel_6
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0' || { cat emulator.log; exit 1; }
-      - name: The app's worker on Android
-        run: |
-          python - <<'EOF'
-          import sys; from pathlib import Path; sys.path.insert(0, "phone"); import build
-          tools, platform = build.tools()
-          app = Path("phone/src/main/java/io/github/radinkhalaj/agentos")
-          build.dex([*(app / f"{n}.java" for n in ("Host", "Project", "Account", "Brain", "Claude", "Responses", "Chat", "Lender")), "tests/PhoneLender.java"], Path("lender.zip"), platform, tools)
-          EOF
-          adb push lender.zip /data/local/tmp/lender.jar
-          cd tests && AGENTOS_PHONE_DEX=/data/local/tmp/lender.jar PYTHONPATH=.. python -m unittest -v test_agentos.PhoneTests
+        env:
+          AGENTOS_APP: http://127.0.0.1:8123/
+      - name: What the real push services say to our signature
+        if: "!cancelled()"
+        run: python tests/real_push.py
       - name: The app
-        run: python tests/real_phone.py agentos.apk shots
+        if: "!cancelled()"
+        run: python tests/real_phone.py ${{ matrix.browser }} shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-screenshots
-          path: |
-            shots
-            emulator.log
-      - name: Small copies of the screenshots
-        if: always()
-        run: |
-          pip install -q pillow
-          python - <<'EOF'
-          import base64, io; from pathlib import Path; from PIL import Image
-          for p in sorted(Path("shots").glob("*.png")):
-              if not p.stat().st_size: continue  # the app keeps its key screen out of screenshots
-              im = Image.open(p).convert("RGB"); im.thumbnail((400, 900)); out = io.BytesIO(); im.save(out, "WEBP", quality=60)
-              print(f"SHOT {p.stem} {base64.b64encode(out.getvalue()).decode()}")
-          EOF
-
-  iphone:  # build the app and use it in a simulator
-    runs-on: macos-26
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Build
-        run: python phone/ios/build.py agentos.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: agentos-iphone
-          path: agentos.ipa
-      - name: The app's worker on a Mac
-        run: |
-          swiftc -parse-as-library -o "$RUNNER_TEMP/lender" phone/ios/Core/*.swift tests/PhoneLender.swift
-          "$RUNNER_TEMP/lender" check | tee said.txt; [ "$(grep -c ' auth: ' said.txt)" = 8 ]
-          cd tests && AGENTOS_PHONE_APP="$RUNNER_TEMP/lender" PYTHONPATH=.. python -m unittest -v test_agentos.PhoneTests
-      - name: The app
-        if: '!cancelled()'
-        run: python tests/real_iphone.py shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: iphone-screenshots
+          name: phone-screenshots-${{ matrix.browser }}
           path: shots
       - name: Small copies of the screenshots
         if: always()
         run: |
           pip install -q pillow
-          python - <<'EOF'
+          python - <<'PY'
           import base64, io; from pathlib import Path; from PIL import Image
           for p in sorted(Path("shots").glob("*.png")):
-              if not p.stat().st_size: continue  # the app keeps its key screen out of screenshots
               im = Image.open(p).convert("RGB"); im.thumbnail((400, 900)); out = io.BytesIO(); im.save(out, "WEBP", quality=60)
               print(f"SHOT {p.stem} {base64.b64encode(out.getvalue()).decode()}")
-          EOF
+          PY
 
   codespace:  # what "Connect my agents" opens
     runs-on: ubuntu-latest

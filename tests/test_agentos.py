@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import http.server
 import json
 import os
@@ -22,7 +23,7 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import faults, lend, panes, sandbox, share, system
+from agentos import faults, lend, panes, push, sandbox, server, share, system
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -1306,6 +1307,77 @@ class ShareTests(Base):
         self.addCleanup(dash.close)
         return dash
 
+    def test_notifications(self):
+        dash = self.dashboard([])
+        dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"
+        dash.share.start("internet")
+        bo = self.enter(dash.share.state["team"], "Bo")
+        phone = "https://web.push.apple.com/abc"
+        for wrong in ("http://web.push.apple.com/x", "https://evil.com/x", "https://evilweb.push.apple.com/x", "https://127.0.0.1/x", "https://a@web.push.apple.com/", "https://web.push.apple.com:22/x", "x"):
+            self.refused(400, bo, "/api/push", body={"address": wrong})
+        woken = []
+        with mock.patch("agentos.push.EVERY", 0.02), mock.patch.object(push.Push, "wake", lambda self, p: woken.append((p.push, p.news.get("title")))):
+            key = self.call(bo, "/api/push", body={"address": phone})["key"]
+            self.assertEqual(len(base64.urlsafe_b64decode(key + "=")), 65)
+            self.call(bo, "/api/state", name="Bo")  # on their screen
+            self.store.state["status"] = "approval"
+            self.store.save()
+            time.sleep(0.3)
+            self.assertEqual(woken, [])
+            self.assertEqual(self.call(bo, "/api/news"), {})
+            person = next(iter(dash.share.guests.values()))
+            person.looking = 0
+            self.call(bo, "/api/state", name="-")  # open, but not on their screen
+            self.store.state["status"] = "done"
+            self.store.state["result"] = "It works"
+            self.store.save()
+            until = time.time() + 10
+            while not woken and time.time() < until:
+                time.sleep(0.02)
+            self.assertEqual(woken, [(phone, "The project is finished")])
+            self.assertEqual(self.call(bo, "/api/news"), {"title": "The project is finished", "text": "It works"})
+            dash.share.remove(person.id)
+        self.assertEqual(len(woken), 2)  # they hear that they are out
+        self.refused(403, bo, "/api/news")
+
+    def test_what_is_news(self):
+        look = lambda status="running", chat=(), id="1": {"id": id, "status": status, "result": "r", "chat": list(chat), "said": len(chat)}
+        lead, me = {"who": "orchestrator", "text": "Hi"}, {"who": "you", "text": "x"}
+        self.assertIsNone(push.news(look(), look()))
+        self.assertIsNone(push.news(look(), look("done", id="2")))  # another run
+        self.assertIsNone(push.news(look(chat=[lead]), look(chat=[lead, me])))
+        self.assertEqual(push.news(look(), look(chat=[me, lead])), ("Orchestrator", "Hi"))
+        self.assertEqual(push.news(look(), look("partial"))[1], "r")
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+    def test_the_signature_on_notifications(self):
+        key = push.Key()
+        said, sig = key.token("https://web.push.apple.com", "https://example.com/").rsplit(".", 1)
+        raw = lambda x: base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
+        number = lambda b: b"\x02" + bytes([len(b)]) + b
+        r, s = (number((b"\0" if h[0] > 127 else b"") + h.lstrip(b"\0")) if h[0] else number(int.from_bytes(h, "big").to_bytes(33, "big")) for h in (raw(sig)[:32], raw(sig)[32:]))
+        (self.tmp / "sig").write_bytes(b"\x30" + bytes([len(r + s)]) + r + s)
+        (self.tmp / "said").write_bytes(said.encode())
+        head = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+        (self.tmp / "key.pem").write_text("-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(head + raw(key.public)).decode() + "-----END PUBLIC KEY-----\n")
+        p = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(self.tmp / "key.pem"), "-signature", str(self.tmp / "sig"), str(self.tmp / "said")], capture_output=True, text=True)
+        self.assertIn("Verified OK", p.stdout, p.stderr)
+
+    def test_only_the_phone_app_may_show_the_page_or_call(self):
+        dash = self.dashboard([])
+        dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"
+        dash.share.start("internet")
+        ask = lambda base, method="GET": urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(base + "/", method=method), timeout=10)
+        with ask(dash.share.base) as r:
+            self.assertEqual((r.headers["Access-Control-Allow-Origin"], r.headers["Content-Security-Policy"], r.headers["X-Frame-Options"]), (server.ORIGIN, "frame-ancestors " + server.ORIGIN, None))
+        with ask(dash.share.base, "OPTIONS") as r:
+            self.assertIn("X-Token", r.headers["Access-Control-Allow-Headers"])
+        with ask(dash.base) as r:  # the host's own
+            self.assertEqual((r.headers["Access-Control-Allow-Origin"], r.headers["X-Frame-Options"]), (None, "DENY"))
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            ask(dash.base, "OPTIONS")
+        e.exception.close()
+
     def test_everyone_works_in_one_session(self):
         sent = []
         dash = self.dashboard(sent)
@@ -1643,30 +1715,14 @@ class ConnectTests(Base):
 
 
 class PhoneTests(Base):
-    """The phone apps' own code, working for a real session. Their screens are tried in an emulator and a simulator, by CI."""
+    """The phone app's own code (docs/work.js), working for a real session. Its screens are tried by real_phone.py."""
     shared = LendTests.shared
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.host = "127.0.0.1"
-        if on_phone := os.environ.get("AGENTOS_PHONE_DEX"):  # already on an emulator, where Android's own Java runs it
-            cls.host = "10.0.2.2"  # this computer, seen from there
-            cls.java = [shutil.which("adb"), "shell", f"CLASSPATH={on_phone}", "app_process", "/", "io.github.radinkhalaj.agentos.PhoneLender"]
-            return
-        if app := os.environ.get("AGENTOS_PHONE_APP"):  # the iPhone app's worker, built for a Mac from PhoneLender.swift
-            cls.java = [app]
-            return
-        jar = os.environ.get("AGENTOS_JSON_JAR", "")  # org.json, which Android has built in
-        if not jar or not shutil.which("javac"):
-            raise unittest.SkipTest("needs a JDK, and org.json's jar in AGENTOS_JSON_JAR")
-        cls.classes = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.classes.cleanup)
-        here = Path(__file__).parent
-        app = here.parent / "phone/src/main/java/io/github/radinkhalaj/agentos"
-        sources = [str(app / f"{n}.java") for n in ("Host", "Project", "Account", "Brain", "Claude", "Responses", "Chat", "Lender")] + [str(here / "PhoneLender.java")]
-        subprocess.run(["javac", "-cp", jar, "-d", cls.classes.name, *sources], check=True, capture_output=True)
-        cls.java = ["java", "-cp", os.pathsep.join([jar, cls.classes.name]), "io.github.radinkhalaj.agentos.PhoneLender"]
+        if not shutil.which("node"):
+            raise unittest.SkipTest("needs Node.js")
 
     def claude(self, answer):
         """A stand-in for Claude's API. `answer(request)` gives an HTTP status, or a stop reason and content blocks."""
@@ -1681,8 +1737,15 @@ class PhoneTests(Base):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(body)
+
+            def do_OPTIONS(self):  # a browser asks first
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Headers", self.headers["Access-Control-Request-Headers"])
+                self.end_headers()
 
             def do_GET(self):
                 ok = self.headers["x-api-key"] == "sk-ant-mine"
@@ -1717,7 +1780,7 @@ class PhoneTests(Base):
         threading.Thread(target=api.serve_forever, daemon=True).start()
         self.addCleanup(api.server_close)
         self.addCleanup(api.shutdown)
-        return f"http://{self.host}:{api.server_port}"
+        return f"http://127.0.0.1:{api.server_port}"
 
     def service(self, models, steps):
         """A stand-in for the other APIs. Each step is (HTTP status, body), or the events of a streamed reply."""
@@ -1732,8 +1795,15 @@ class PhoneTests(Base):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(body)
+
+            def do_OPTIONS(self):  # a browser asks first
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Headers", self.headers["Access-Control-Request-Headers"])
+                self.end_headers()
 
             def do_GET(self):
                 self.send(200, json.dumps({"data": models}).encode())
@@ -1748,16 +1818,17 @@ class PhoneTests(Base):
         return self.serve(Api)
 
     def phone(self, link, api, key="sk-ant-mine", models="claude-opus-5-6", provider="anthropic"):
-        p = subprocess.Popen([*self.java, link, provider, api, key, models], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
+        p = subprocess.Popen([shutil.which("node"), str(Path(__file__).with_name("phone_lender.mjs")), link, provider, api, key, models], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, encoding="utf-8", env={**os.environ, "NODE_TLS_REJECT_UNAUTHORIZED": "0"})
         self.addCleanup(p.stdout.close)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         return p
 
     def join_phone(self, dash, api, **how):
-        link = lend.Link(dash.share.state["team"].replace("localhost", "127.0.0.1"))
+        link = lend.Link(dash.share.state["team"])
         me = link.post("/api/join", {"name": "Bo"})["token"]
-        return self.phone(f"{link.base}/#{me}".replace("127.0.0.1", self.host), api, **how)
+        return self.phone(f"{link.base}/#{me}", api, **how)
 
     def with_phone(self, orch, dash, api, **how):
         self.join_phone(dash, api, **how)
@@ -1912,13 +1983,10 @@ class PhoneTests(Base):
     def test_what_a_phone_refuses(self):
         api = self.claude(lambda ask: 500)
         _, dash = self.shared("Bo")
-        link = dash.share.state["team"].replace("localhost", self.host)
+        link = dash.share.state["team"]
         said = lambda *a, **k: next(x for x in self.phone(*a, **k).stdout if not x.startswith("MODELS"))
         self.assertIn("invalid x-api-key", said(link, api, "wrong"))
         self.assertIn("isn't encrypted", said("http://192.168.1.2:1/#abc", api))
-        wrong = link[:-4] + ("0000" if link[-4:] != "0000" else "1111")
-        self.assertIn("Reconnecting", said(wrong, api))  # nothing is said to a computer with another certificate
-        self.assertEqual(dash.helpers.summary(), {})
         self.assertIn("the link is old", said(link.replace("/#", "/#x"), api))
 
     def test_changes_only_touch_the_projects_files(self):

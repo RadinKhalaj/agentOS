@@ -187,44 +187,37 @@ teammate's take over. The host needs at least one agent CLI of their own to star
 
 #### From a phone or tablet
 
-Everything works in the phone's browser. To also bring your own agents, there are two ways:
+Everything works in the phone's browser, with nothing to install. To also bring your own agents, press **Connect my agents** on the
+session's page. There are two ways:
 
-| You have | Do this | Works with |
-|---|---|---|
-| a Claude, ChatGPT or Grok **subscription**, or any API key | **Connect my agents** in the browser, on iPhone and Android. It opens a cloud computer on your own GitHub account ([Codespaces](https://github.com/features/codespaces)) with AgentOS and the agents' CLIs installed. Paste your link there, then sign in or enter keys. | links that work **From anywhere** |
-| an **API key** from OpenAI, Google, Anthropic, xAI, OpenRouter, DeepSeek, Mistral, Groq or a similar service | the phone app, below. The model then works from the phone itself. | any link |
+| You have | Do this |
+|---|---|
+| an **API key** from OpenAI, Google, Anthropic, xAI, OpenRouter, DeepSeek, Mistral, Groq or a similar service | **Use my API keys** opens the phone app, below. The model then works from the phone itself. |
+| a Claude, ChatGPT or Grok **subscription** | **Open the cloud computer**. It is on your own GitHub account ([Codespaces](https://github.com/features/codespaces)) with AgentOS and the agents' CLIs installed. Paste your link there, then sign in. API keys work there too. |
+
+Both need a link that works **From anywhere**.
 
 GitHub accounts include free hours for the cloud computer each month. It stops 30 minutes after you last used it and nothing ran,
 which you can [change](https://github.com/settings/codespaces). Open it again there to go on, and delete it there when you're done. Your logins and keys are on that computer, so treat it like your own.
 
-**The Android app** (Android 10 or later) opens sessions, keeps you connected, and notifies you when the plan is ready, the
-orchestrator writes or the project is finished. Share the session's link to it from any chat app, or paste it. You can add API keys from
-several services, and choose the models from the ones each key can use. Then:
+**The phone app** is a web page, for Android and iPhone alike: **[radinkhalaj.github.io/agentOS](https://radinkhalaj.github.io/agentOS/)**.
+It shows the session, and does what you ask for on your keys' accounts:
 
-- What you ask for is done from your phone, on your keys' accounts. Keys are kept encrypted on the phone, and each is only sent to its
-  own service. The session's page, which comes from the host's computer, never gets it.
+- Keys are kept encrypted in your browser, and each is only sent to its own service. The app has an address of its own, so the session's
+  page, which comes from the host's computer, can't see them.
 - Models can read and change the project's files there, but not run commands. The host's computer runs the tests, as always.
+- They only work while the app is on your screen, which stays on meanwhile. When you leave, the host's agents take over.
 - Your phone doesn't push to GitHub, so finished work goes out from the host's computer, unless you're also connected from a computer.
 
-To get the app, open the newest successful run under [Actions](https://github.com/RadinKhalaj/agentOS/actions/workflows/test.yml),
-download **agentos-android**, unzip it and open `agentos.apk` on the phone. Android asks you to allow installing it. Or build it with
-`python phone/build.py`, which needs a JDK and the Android SDK. Android only updates an app that is signed with the same key, so to
-offer updates, add a signing key as the repository secrets `ANDROID_KEY` (a PKCS12 file in base64) and `ANDROID_KEY_PASSWORD`. Without
-them each build has a new key, and you have to uninstall the old app first.
+Add it to your home screen to open it like any other app: in Chrome with **Install the app** on its first page, in Safari with **Share >
+Add to Home Screen**. **Notify me** then tells you when the plan is ready, the orchestrator writes or the project is finished, also while
+the app is closed. On an iPhone that takes iOS 17.4 or later and the app on the home screen. It starts empty there, so add your keys in that one.
+In Chrome on Android you can also share a session's link to it.
 
-**The iPhone app** (iOS 17 or later) does the same without the App Store, with two limits that iOS sets: it can't notify you, and your
-models only work while the app is open on the screen. When you leave it, the host's agents take over. An iPhone only opens apps that
-are signed by an Apple account, so yours signs it while installing. From a Windows PC or a Mac:
+On the same Wi-Fi the host's computer uses a certificate of its own, and a phone's browser may not let the app connect to it.
 
-1. Download **agentos-iphone** from the same page and unzip it. `agentos.ipa` is the app.
-2. Install [Sideloadly](https://sideloadly.io) on the computer, and connect the iPhone with its cable.
-3. Drop `agentos.ipa` on Sideloadly, enter your Apple account and press Start. A free account is enough, and one made just for this works too.
-4. On the iPhone, turn on **Settings > Privacy & Security > Developer Mode**, which restarts it. Then trust your account under
-   **Settings > General > VPN & Device Management**.
-
-With a free Apple account the app stops opening after 7 days. Do step 3 again and it goes on where it was; Sideloadly can also do that by
-itself. Each person installs it with their own account. Only Apple's paid developer program avoids this. With a Mac you can also open
-`phone/ios/AgentOS.xcodeproj` in Xcode and run it on your phone, or build the file with `python phone/ios/build.py`.
+The app is the folder `docs/`, published by GitHub Pages. To host your own copy, turn on Pages for your fork (**Settings > Pages**, branch
+`main`, folder `/docs`) and set `AGENTOS_APP` to its address on the computer that hosts sessions.
 
 ### Until it passes
 
@@ -417,7 +410,8 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `talks.py` | conversations between agents |
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
 | `lend.py` | teammates working with their own agents, accounts and GitHub logins |
-| `phone/` | the Android app, and the iPhone app in `phone/ios/`. `.devcontainer/` is the cloud computer behind **Connect my agents** |
+| `docs/` | the phone app, a web page of its own. `.devcontainer/` is the cloud computer behind **Connect my agents** |
+| `push.py` | notifications to phones |
 | `sandbox.py` | containers for setup, checks and tests |
 | `keys.py` | API keys, kept and given only to the CLI they are for |
 | `faults.py` | what went wrong with an agent, in one vocabulary |

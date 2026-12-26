@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Scripts only from here, so nothing a session or a service sends can run next to the keys. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-src https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>AgentOS</title>
+<meta name="description" content="Take part in an AgentOS session from your phone, with your own models.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfcfb">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101c20">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<header id="bar" hidden><button id="back" aria-label="Back">‹ Back</button><span id="status" role="status"></span><button id="notify" hidden>Notify me</button><button id="tokeys">Keys</button></header>
+<main id="page"></main>
+<div id="session" hidden></div>
+<noscript>AgentOS needs JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</html>

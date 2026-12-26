@@ -18,9 +18,13 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import system
 from .orchestrator import Store
 from .lend import LIMIT, Helpers
+from .push import Push
 from .share import People, Share
 
 UI = Path(__file__).with_name("ui.html")
+# The phone app: a page of its own (docs/, on GitHub Pages), so that no host ever serves the page where a teammate enters an API key.
+# It shows our page inside it, and works for us from there. No other site may do either.
+APP = os.environ.get("AGENTOS_APP", "https://radinkhalaj.github.io/agentOS/")
 
 
 class Server(ThreadingHTTPServer):
@@ -38,6 +42,7 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
 KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "stop": HOST}
@@ -61,7 +66,8 @@ class Dashboard:
         self.home = os.environ.pop("AGENTOS_HOME", "")  # the desktop app's start screen, if that is where we came from
         self.people = People()
         self.helpers = Helpers()  # teammates' computers that lend their agents
-        self.share = Share(lambda address, tls: self.serve(address, 0, guests=True, tls=tls), self.helpers.leave)
+        self.share = Share(lambda address, tls: self.serve(address, 0, guests=True, tls=tls), self.helpers.leave, self.out)
+        self.push = Push(lambda: json.loads(self.store.snapshot), lambda: list(self.share.guests.values()), APP if APP.startswith("https:") else "https://example.com")
         self.httpd = self.serve("127.0.0.1", port)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.url = f"{self.base}/#{self.token}"
@@ -75,10 +81,16 @@ class Dashboard:
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
             return None
 
+    def out(self, person) -> None:
+        if person.push:  # what they hear when they ask is that they are out
+            self.push.wake(person)
+
     def view(self, role: str, since: int, can=(), me: str = "") -> bytes:
         store = self.store
         extra = {"live": self.send is not None and role != WATCH, "role": role, "lends": me in self.helpers.summary(), "can": list(can), "me": me, "host": self.host, "lobby": self.lobby,
                  "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000]}
+        if role != HOST:
+            extra["app"] = APP
         if role == HOST:
             extra["home"] = self.home
             if self.sharable:
@@ -116,10 +128,31 @@ class Dashboard:
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("X-Frame-Options", "DENY")
+                if guests:
+                    self.app_may()
+                    self.send_header("Content-Security-Policy", "frame-ancestors " + ORIGIN)
+                else:
+                    self.send_header("X-Frame-Options", "DENY")
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.end_headers()
                 self.wfile.write(body)
+
+            def app_may(self):
+                """The phone app calls us from its own address. A token is still needed for everything."""
+                self.send_header("Access-Control-Allow-Origin", ORIGIN)
+                self.send_header("Vary", "Origin")
+
+            def do_OPTIONS(self):
+                """A browser asks first."""
+                if not guests:
+                    return self.reply(404, b"{}")
+                self.send_response(204)
+                self.app_may()
+                self.send_header("Access-Control-Allow-Methods", "GET, POST")
+                self.send_header("Access-Control-Allow-Headers", "X-Token, X-Name")
+                self.send_header("Access-Control-Allow-Private-Network", "true")  # on the same Wi-Fi
+                self.send_header("Access-Control-Max-Age", "7200")
+                self.end_headers()
 
             def who(self) -> bool:
                 """Work out who is calling. Replies if they aren't allowed in."""
@@ -163,12 +196,16 @@ class Dashboard:
                 url = urlparse(self.path)
                 if url.path == "/":
                     return self.reply(200, UI.read_bytes(), "text/html; charset=utf-8")
-                if url.path != "/api/state":
+                if url.path not in ("/api/state", "/api/news"):
                     return self.reply(404, b"{}")
                 if not self.who():
                     return
+                if url.path == "/api/news":  # a notification woke the app
+                    return self.json(self.person.news if self.person else {})
                 if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`
                     dash.people.saw(self.name or dash.host, self.role)
+                    if self.person and self.headers["X-Name"] != "-":  # "-": the page is open, but not on the screen
+                        self.person.looking = time.time()
                 try:
                     since = max(0, int(parse_qs(url.query).get("since", ["0"])[0]))
                 except ValueError:
@@ -190,6 +227,12 @@ class Dashboard:
                 d = self.body(100_000)
                 if d is None:
                     return
+                if kind == "push" and self.person:
+                    try:
+                        dash.push.join(self.person, str(d.get("address", "")))
+                    except ValueError as e:
+                        return self.json({"error": str(e)}, 400)
+                    return self.json({"key": dash.push.public()})
                 text = str(d.get("text", "")).strip()
                 if kind in ("share", "people") and dash.sharable:
                     if self.role != HOST:
@@ -254,6 +297,7 @@ class Dashboard:
             json.dump({"pid": os.getpid(), "base": self.base, "token": self.token}, f)
 
     def close(self) -> None:
+        self.push.close()
         self.share.stop()
         self.httpd.shutdown()
         self.httpd.server_close()
