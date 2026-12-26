@@ -115,6 +115,28 @@ in the middle of the run.
 From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
 `agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`.
 
+### See everything
+
+**Dashboard**, at the top of the window, opens next to the chat. You never need it: the orchestrator tells you what matters.
+
+| | |
+|---|---|
+| **Overview** | who is doing what, how much is merged, and how busy it has been |
+| **Tasks** | which task needs which, and the longest chain |
+| **Timeline** | when each task was built, checked, waiting for you and merged |
+| **Cost** | tokens and dollars per agent and per task, including the orchestrator's own |
+| **Models** | how often each model got it right the first time, and what a task took. For this run, or all your projects |
+| **Terminals** | the commands each agent runs and what they print, once a command has finished |
+| **Activity** | everything that happened, searchable, also in earlier runs of the project |
+
+The **bell** keeps what needed you, failed or got merged, and can also tell you while you're in another window. The button next to it
+switches between light, dark and whatever your computer uses. Teammates see the same for the current run, but not your earlier runs.
+
+**Approve tasks yourself.** Tick **Ask me before this is merged** on a task, or **before each task is merged** under the plan, or just
+tell the orchestrator which ones you want to see. It waits with that task once it's tested and reviewed, shows you what changes, and
+goes on with the rest. Asking for changes sends it back to the agent. `approve = "all"` in the settings makes that the rule. With `--yes`
+only what you tick yourself counts.
+
 ### Show it what you mean
 
 Attach files with the paperclip next to the chat box: the hackathon brief, a mockup, a logo, some data. On a computer you can
@@ -386,6 +408,7 @@ instructions = "Keep the team small"  # how it should lead
 [run]
 max_agents = 8                        # the most the orchestrator may hire
 max_handovers = 4                     # fresh starts for a task that keeps failing
+approve = "all"                       # show me every task before it's merged
 conflicts = "auto"                    # don't ask me about resolved merge conflicts
 spend = "low"                         # the cheapest model that can do each task. Or "balanced", "best"
 
@@ -437,7 +460,9 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
 | `lend.py` | teammates working with their own agents, accounts and GitHub logins |
 | `docs/` | the phone app, a web page of its own. `.devcontainer/` is the cloud computer behind **Connect my agents** |
+| `notices.py` | what is worth a notification |
 | `push.py` | notifications to phones |
+| `history.py` | looking back: earlier runs, and searching them |
 | `sandbox.py` | containers for setup, checks and tests |
 | `files.py` | files attached to a message, and getting them to every agent |
 | `keys.py` | API keys, kept and given only to the CLI they are for |
@@ -454,4 +479,5 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `system.py` | what differs between Windows, macOS and Linux |
 | `prompts.py` | everything the models are told |
 | `server.py`, `ui.html` | the window (localhost only, token protected) |
+| `board.js`, `board.css` | the dashboard and the bell in it |
 | `cli.py`, `config.py` | commands and settings |

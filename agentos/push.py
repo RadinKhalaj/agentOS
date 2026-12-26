@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
+from .notices import news
+
 # The push services of Chrome, Safari, Firefox and Edge. A teammate names the address, so it can't be just any.
 SERVICES = ("fcm.googleapis.com", "web.push.apple.com", "push.services.mozilla.com", "notify.windows.com")
 EVERY = 3  # seconds between looks at the session
@@ -78,27 +80,8 @@ def allowed(address: str) -> bool:
         return False
 
 
-def news(was: dict, now: dict) -> tuple[str, str] | None:
-    """What someone who isn't looking wants to know, from two looks at a run."""
-    if was["id"] != now["id"]:
-        return None
-    if new := [a for a in now.get("asks", []) if a not in was.get("asks", [])]:
-        return "A merge needs your OK", f"Two agents changed the same lines of {', '.join(new[0]['files'])}. See how it was resolved."
-    if now["status"] != was["status"]:
-        if now["status"] == "approval":
-            return "The plan is ready", "Look at it and approve it, or ask for changes."
-        if now["status"] == "done":
-            return "The project is finished", now["result"]
-        if now["status"] == "partial":
-            return "The run is over, but not everything worked", now["result"]
-    said = now["chat"]
-    if len(said) > was["said"] and said and said[-1].get("who") == "orchestrator":
-        return "Orchestrator", said[-1].get("text", "")
-    return None
-
-
 class Push:
-    """`look()` gives the run as it is, `people()` those who are in."""
+    """`look()` gives the run's id and its events, `people()` those who are in."""
 
     def __init__(self, look, people, us: str):
         self.look, self.people, self.us = look, people, us
@@ -123,20 +106,17 @@ class Push:
                 self.watching = True
                 threading.Thread(target=self._watch, daemon=True).start()
 
-    def _now(self) -> dict:
-        s = self.look()
-        return {"id": s.get("id"), "status": s.get("status"), "result": s.get("result") or "", "chat": s.get("chat") or [], "said": len(s.get("chat") or []), "asks": s.get("asks") or []}
-
     def _watch(self) -> None:
-        was = self._now()
+        run, events = self.look()
+        was = run, len(events)
         while not self.over.wait(EVERY):
-            now = self._now()
-            if found := news(was, now):
+            run, events = self.look()
+            if found := news(events[was[1] if run == was[0] else 0:]):
                 for p in self.people():
                     if p.push and time.time() - p.looking > 5:
                         p.news = {"title": found[0], "text": found[1][:600]}
                         self.wake(p)
-            was = now
+            was = run, len(events)
 
     def wake(self, person) -> None:
         threading.Thread(target=self._send, args=(person, person.push), daemon=True).start()

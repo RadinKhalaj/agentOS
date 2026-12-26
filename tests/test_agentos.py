@@ -24,7 +24,7 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import audit, faults, files, lend, panes, push, sandbox, server, share, system
+from agentos import adapters, audit, faults, files, history, lend, notices, panes, push, sandbox, server, share, system
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -35,7 +35,7 @@ from agentos.server import Dashboard, Server
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
-STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
+STEER = {"reply": "ok", "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
 
@@ -1094,6 +1094,155 @@ class GitWorkTests(Base):
         self.assertEqual(g.stale_locks(self.root, [self.a, self.b], "agentos/x"), [lock])
 
 
+class BoardTests(Base):
+    """What the dashboard shows, and approving single tasks."""
+
+    drive = lambda self, *a: MainlineTests.drive(self, *a)
+    said = lambda self, kind: MainlineTests.said(self, kind)
+
+    def test_who_used_what(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "sonnet"), task("b", "SH: echo 1 > b.txt", "astra"))])
+        s = self.go(self.make())
+        used = {(u["who"], u["task"], u["agent"]): u for u in s["usage"]}
+        a, b = used[("a-dev", "a", "sonnet")], used[("b-dev", "b", "astra")]
+        self.assertEqual((a["turns"], a["tokens"], a["cost"], b["tokens"], b["cost"]), (1, 10, 0.01, 10, 0))  # codex names no price
+        self.assertTrue(any(who == "orchestrator" and t == "a" for who, t, _ in used))
+        self.assertEqual(sum(u["tokens"] for u in s["usage"]), s["tokens"])
+        self.assertAlmostEqual(sum(u["cost"] for u in s["usage"]), s["cost"])
+        r = Record().all()
+        self.assertEqual((r["sonnet"]["tokens"], r["sonnet"]["counted"], r["sonnet"]["priced"], r["astra"]["priced"]), (10, 1, 1, 0))
+        phases = self.by_id(s)["a"]["phases"]
+        self.assertEqual([p for p, _ in phases], ["running", "testing", "reviewing", "merging", "done"])
+        self.assertEqual([t for _, t in phases], sorted(t for _, t in phases))
+
+    def test_a_marked_task_waits_for_you(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))])
+        orch, seen = self.make(auto=False), []
+        answer = lambda **k: orch.submit("answer", json.dumps({"id": orch.s["asks"][0]["id"], **k}), k.get("by", ""))
+
+        def start():
+            for wrong in ("x", "[]", "{}", '{"task": "nope", "on": true}'):
+                orch.submit("hold", wrong)
+            self.assertFalse(orch.s["hold"] or any("hold" in t for t in orch.s["tasks"]))
+            orch.submit("hold", json.dumps({"task": "a", "on": True}), "Bo")
+            orch.submit("approve")
+
+        def no():
+            seen.append(orch.s["asks"][0])
+            self.assertFalse(any(c["task"] == "a" for c in orch.s["commits"]))
+            answer(ok=False, text="SH: echo 2 > more.txt")
+        s = self.drive(orch, (lambda: orch.s["status"] == "approval", start), (lambda: orch.s["asks"], no),
+                       (lambda: orch.s["asks"] and orch.s["asks"][0]["id"] != seen[0]["id"], lambda: answer(ok=True)))
+        self.assertEqual((s["status"], seen[0]["task"], seen[0]["files"], seen[0]["hold"]), ("done", "a", ["a.txt"], True))
+        self.assertIn("+1", seen[0]["diff"])
+        t = self.by_id(s)["a"]
+        self.assertEqual((t["revisions"], t["sent"]), (0, 0))  # changing your mind isn't their failure
+        self.assertTrue((self.root / "more.txt").exists())
+        self.assertIn("Bo will approve this before it's merged", self.said("team"))
+        self.assertEqual([e["tell"][0] for e in self.store.events if e["kind"] == "ask"], ["needs", "needs"])
+
+    def test_every_task_can_wait(self):
+        config_dir = self.root / ".agentos"
+        config_dir.mkdir(exist_ok=True)
+        (config_dir / "config.toml").write_text('[run]\napprove = "all"\n')
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))])
+        self.assertFalse(self.make().s["hold"])  # --yes: nobody is there to ask
+        orch = self.make(auto=False)
+        self.assertTrue(orch.s["hold"])
+
+        def go():
+            orch.submit("hold", json.dumps({"task": "b", "on": False}))
+            orch.submit("approve")
+        s = self.drive(orch, (lambda: orch.s["status"] == "approval", go),
+                       (lambda: orch.s["asks"], lambda: orch.submit("answer", json.dumps({"id": orch.s["asks"][0]["id"], "ok": True}))))
+        self.assertEqual((s["status"], len(self.said("ask"))), ("done", 1))
+
+    def test_the_orchestrator_can_mark_them(self):
+        self.replies(plan=[plan({**task("a", "SH: sleep 2; echo 1 > a.txt"), "ask_first": True}, task("b", "SH: sleep 2; echo 1 > b.txt"))], steer=[{**STEER, "ask_first": ["b", "zzz"]}])
+        orch = self.make(auto=False)
+        yes = lambda: orch.submit("answer", json.dumps({"id": orch.s["asks"][0]["id"], "ok": True}))
+        done = set()
+
+        def one():
+            done.add(orch.s["asks"][0]["id"])
+            yes()
+        s = self.drive(orch, (lambda: orch.s["status"] == "approval", lambda: orch.submit("approve")),
+                       (lambda: any(t["started"] for t in orch.s["tasks"]), lambda: orch.submit("message", "let me see b first")),
+                       (lambda: orch.s["asks"], one), (lambda: any(a["id"] not in done for a in orch.s["asks"]), lambda: [orch.submit("answer", json.dumps({"id": a["id"], "ok": True})) for a in orch.s["asks"]]))
+        self.assertEqual((s["status"], [t.get("hold") for t in s["tasks"]]), ("done", [True, True]))
+
+    def test_what_commands_print(self):
+        def heard(cli, *evs):
+            r, out = adapters.Result(), []
+            for ev in evs:
+                adapters.ADAPTERS[cli].parse(ev, r, lambda kind, text: out.append(text) if kind == "out" else None)
+            return out
+        call = lambda i, name, **k: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": k}]}}
+        back = lambda i, c: {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": c}]}}
+        self.assertEqual(heard("claude", call("1", "Bash", command="ls"), back("1", [{"type": "text", "text": "\x1b[31ma.txt\x1b[0m\n10%\r100%\n"}]),
+                               call("2", "Read", file_path="x"), back("2", "the whole file"), {"type": "user", "message": {"content": "hi"}}), ["a.txt\n100%"])
+        self.assertEqual(heard("codex", {"type": "item.completed", "item": {"type": "command_execution", "command": "x", "aggregated_output": "no", "exit_code": 2}}), ["no\n[exit code 2]"])
+        self.assertEqual(heard("gemini", {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "7", "parameters": {"command": "ls"}},
+                               {"type": "tool_result", "tool_id": "7", "status": "success", "output": "b.txt"}, {"type": "tool_result", "tool_id": "8", "output": "z"}), ["b.txt"])
+        self.assertEqual(heard("opencode", {"type": "tool_use", "part": {"tool": "bash", "state": {"input": {"command": "ls"}, "output": "c.txt"}}}), ["c.txt"])
+        long = adapters._screen("\n".join(map(str, range(5000))))
+        self.assertTrue(long.startswith("…\n") and long.endswith("4999") and len(long) < 2600)
+
+    def test_secrets_stay_off_the_screen(self):
+        (self.root / ".env").write_text("PORT=3000\nexport API_KEY='sk-very-secret-1'\nDATABASE_URL=postgres://me:hunter22@db/x\nNAME=Something long\n")
+        with mock.patch.dict(os.environ, {"MY_TOKEN": "tok-123456789", "SSH_KEY_FILE": str(self.root)}):
+            hide = adapters.secrets(self.root, {"X_API_KEY": "from-the-app"})
+        for s in ("sk-very-secret-1", "postgres://me:hunter22@db/x", "tok-123456789", "from-the-app"):
+            self.assertIn(s, hide)
+        for s in ("3000", "Something long", str(self.root)):
+            self.assertNotIn(s, hide)
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        with mock.patch.dict(os.environ, {"SOME_SECRET": "did it now"}), mock.patch.object(adapters, "secrets", lambda *a: ["Bash"]):
+            self.go(self.make())
+        self.assertTrue(any("[hidden]: ls" in e["text"] for e in self.store.events))
+
+    def test_searching_all_runs(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        first = self.go(self.make())
+        for f in self.fake.glob("plan.?"):
+            f.unlink()
+        self.replies(plan=[plan(task("a", "SH: echo 1 > b.txt"))])
+        self.go(self.make())
+        folder = self.store.path.parent
+        runs = history.runs(folder)
+        self.assertEqual([(r["merged"], r["tasks"], r["first"], r["status"]) for r in runs], [(1, 1, 1, "done")] * 2)
+        self.assertEqual(runs[1]["id"], first["id"])
+        hits = history.search(folder, "MERGED")["hits"]
+        self.assertEqual({h["run"] for h in hits}, {r["id"] for r in runs})
+        self.assertEqual(hits[0]["run"], runs[0]["id"])  # newest first
+        self.assertEqual({h["run"] for h in history.search(folder, "merged", run=first["id"])["hits"]}, {first["id"]})
+        self.assertEqual(history.search(folder, "merged nonsense-word")["hits"], [])
+        self.assertTrue(all(h["kind"] in history.GROUPS["work"] for h in history.search(folder, group="work")["hits"]))
+        self.assertFalse(any(h["kind"] == "tool" for h in history.search(folder)["hits"]))
+        self.assertTrue(any(h["kind"] == "tool" for h in history.search(folder, "bash")["hits"]))  # but it can be found
+        self.assertEqual(history._around("a" * 900 + "needle" + "b" * 900, ["needle"]).count("needle"), 1)
+        (folder / "broken").mkdir()
+        (folder / "broken" / "state.json").write_text("{")
+        self.assertEqual(len(history.runs(folder)), 2)
+        # Whoever joins a session sees that session only.
+        dash = Dashboard(self.store, 0, lambda *a: None, host="Ana")
+        self.addCleanup(dash.close)
+        dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"
+        dash.share.start("internet")
+        ask = lambda base, token, path: json.loads(urllib.request.urlopen(urllib.request.Request(base + path, headers={"X-Token": token}), timeout=10).read())
+        link, _, invite = dash.share.state["watch"].partition("#")
+        token = json.loads(urllib.request.urlopen(urllib.request.Request(link.rstrip("/") + "/api/join", b'{"name": "Bo"}', {"X-Token": invite}), timeout=10).read())["token"]
+        self.assertEqual({h["run"] for h in ask(link.rstrip("/"), token, "/api/search?q=merged")["hits"]}, {self.store.path.name})
+        self.assertEqual({h["run"] for h in ask(link.rstrip("/"), token, f"/api/search?q=merged&run={first['id']}")["hits"]}, {self.store.path.name})
+        self.assertEqual(ask(link.rstrip("/"), token, "/api/past")["runs"], [])
+        self.assertEqual(len(ask(dash.base, dash.token, "/api/past")["runs"]), 2)
+        self.assertEqual(len({h["run"] for h in ask(dash.base, dash.token, "/api/search?q=merged")["hits"]}), 2)
+        with self.assertRaises(urllib.error.HTTPError):
+            ask(dash.base, "wrong", "/api/search?q=merged")
+        for name in ("/board.js", "/board.css"):
+            self.assertEqual(urllib.request.urlopen(dash.base + name, timeout=10).status, 200)
+
+
 class MainlineTests(Base):
     """The merge queue, going back, and what has to stay true from one version to the next."""
 
@@ -1302,6 +1451,13 @@ class FileTests(Base):
         with mock.patch.object(files, "ALL", 16), self.assertRaises(files.Refused):
             self.keep("b.txt")
         self.assertEqual(sorted(p.name for p in place.iterdir()), ["a-2.txt", "a-3.txt", "a.txt"])  # and nothing half done
+
+    def test_the_dashboard_finds_its_parts(self):
+        here = Path(files.__file__).parent
+        page, code = ((here / f).read_text(encoding="utf-8") for f in ("ui.html", "board.js"))
+        ids = set(re.findall(r'\bid="([\w-]+)"', page)) | set(re.findall(r'\.id = "([\w-]+)"', code)) | {"hits"}
+        self.assertEqual(set(re.findall(r'\$\("([\w-]+)"\)', code)) - ids, set())
+        self.assertLess(page.index('src="board.js"'), page.index("boardStart()"))
 
     def test_in_a_message(self):
         for text in ("Use this", "two\n\nparts"):
@@ -1769,17 +1925,14 @@ class ShareTests(Base):
             key = self.call(bo, "/api/push", body={"address": phone})["key"]
             self.assertEqual(len(base64.urlsafe_b64decode(key + "=")), 65)
             self.call(bo, "/api/state", name="Bo")  # on their screen
-            self.store.state["status"] = "approval"
-            self.store.save()
+            self.store.event("plan", "s", tell=("needs", "The plan is ready"))
             time.sleep(0.3)
             self.assertEqual(woken, [])
             self.assertEqual(self.call(bo, "/api/news"), {})
             person = next(iter(dash.share.guests.values()))
             person.looking = 0
             self.call(bo, "/api/state", name="-")  # open, but not on their screen
-            self.store.state["status"] = "done"
-            self.store.state["result"] = "It works"
-            self.store.save()
+            self.store.event("result", "It works", tell=("good", "The project is finished"))
             until = time.time() + 10
             while not woken and time.time() < until:
                 time.sleep(0.02)
@@ -1790,13 +1943,14 @@ class ShareTests(Base):
         self.refused(403, bo, "/api/news")
 
     def test_what_is_news(self):
-        look = lambda status="running", chat=(), id="1": {"id": id, "status": status, "result": "r", "chat": list(chat), "said": len(chat)}
-        lead, me = {"who": "orchestrator", "text": "Hi"}, {"who": "you", "text": "x"}
-        self.assertIsNone(push.news(look(), look()))
-        self.assertIsNone(push.news(look(), look("done", id="2")))  # another run
-        self.assertIsNone(push.news(look(chat=[lead]), look(chat=[lead, me])))
-        self.assertEqual(push.news(look(), look(chat=[me, lead])), ("Orchestrator", "Hi"))
-        self.assertEqual(push.news(look(), look("partial"))[1], "r")
+        ev = lambda kind, text, state=None, **kw: {"kind": kind, "text": text, "tell": notices.about(kind, text, state or {}, **kw)}
+        lead, me, merged = ev("chat", "orchestrator: Hi"), ev("chat", "you: x"), ev("done", "merged: A", task={"title": "A"})
+        self.assertEqual((me["tell"], merged["tell"]), (None, ("info", "A is merged")))
+        self.assertIsNone(notices.news([]))
+        self.assertIsNone(notices.news([me, merged, {"kind": "tool", "text": "ls"}]))
+        self.assertEqual(notices.news([me, lead, merged]), ("The orchestrator answered", "Hi"))
+        self.assertEqual(notices.news([ev("ask", "x", task={"title": "A"}), lead])[0], "A needs your OK")
+        self.assertEqual(notices.news([ev("result", "r", {"status": "partial"})]), ("The run is over, but not everything worked", "r"))
 
     @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
     def test_the_signature_on_notifications(self):

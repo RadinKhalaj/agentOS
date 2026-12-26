@@ -69,6 +69,7 @@ DEFAULTS = {
         "max_cost_usd": 0,
         "autonomy": "guarded",
         "conflicts": "ask",
+        "approve": "marked",
         "land": "auto",
         "port": 7777,
     },
@@ -134,6 +135,7 @@ task_timeout_min = 30
 panes = false            # open a terminal pane per agent when run inside tmux, zellij or cmux
 max_cost_usd = 0        # stop launching tasks past this; 0 = no cap (see README: Costs)
 autonomy = "guarded"    # "guarded" keeps each CLI's own safety; "yolo" skips all permission checks
+approve = "marked"      # whose finished work waits for your OK before it's merged: "marked" = tasks you mark in the window, or ask for, "all" = every task
 conflicts = "ask"       # when two agents changed the same lines and one has worked it out: "ask" shows you before it's merged
                         # (not with --yes), "auto" merges it if the tests and the review pass
 land = "auto"           # "auto" merges a clean run into your branch; "manual" waits for `agentos land`
@@ -296,7 +298,7 @@ def load(root: Path | None) -> Config:
 
 
 CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
-           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"),
+           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"),
            "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
 LIMITS = {"run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),

@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentOS</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2215%22 fill=%22%230f1f24%22/><g transform=%22translate%285.8 2.6%29 scale%28.82%29%22><g stroke-width=%222.6%22 stroke-linejoin=%22round%22><path d=%22M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/></g><circle cx=%2232%22 cy=%2249.5%22 r=%226%22 fill=%22%23ffb651%22/></g></svg>">
+<script>{ const t = /(?:^|; )agentos-theme=(light|dark)/.exec((() => { try { return document.cookie || "agentos-theme=" + localStorage.getItem("agentos-theme") } catch { return "" } })())?.[1]; if (t) document.documentElement.dataset.theme = t }</script>
 <style>
 :root {
   color-scheme: light dark;
@@ -14,13 +15,21 @@
   --good: #14704a; --bad: #b1372a; --chat: #7b3fa6; --ongood: #fff; --onbad: #fff;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
-@media (prefers-color-scheme: dark) { :root {  /* not light-dark(): phones with an older browser engine don't know it */
+:root[data-theme=light] { color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {  /* not light-dark(): phones with an older browser engine don't know it */
   --bg: #0b1417; --floor: #15282d; --panel: #101c20;
   --raise: #1a2b30; --line: #25393f;
   --ink: #e9f0eb; --soft: #8fa5a3;
   --work: #ffb651; --check: #7fc6ff;
   --good: #67d8a0; --bad: #ff8672; --chat: #cfa3ff; --ongood: #06231a; --onbad: #2a0a05;
 } }
+:root[data-theme=dark] { color-scheme: dark;  /* chosen here, whatever the device says */
+  --bg: #0b1417; --floor: #15282d; --panel: #101c20;
+  --raise: #1a2b30; --line: #25393f;
+  --ink: #e9f0eb; --soft: #8fa5a3;
+  --work: #ffb651; --check: #7fc6ff;
+  --good: #67d8a0; --bad: #ff8672; --chat: #cfa3ff; --ongood: #06231a; --onbad: #2a0a05;
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 400px; background: var(--bg); color: var(--ink);
@@ -119,7 +128,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 #log { flex: 1; min-height: 0; overflow: auto; padding: 10px 18px 18px; font: 12.5px/1.5 var(--mono); }
 .ev { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; padding: 2px 0; } .ev time { color: var(--soft); } .ev div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.tool div { color: var(--soft); } .ev.text div { font: 13.5px/1.5 system-ui, sans-serif; }
-.ev:is(.test, .review, .verify) div { color: var(--check); } .ev:is(.warn, .revise) div { color: var(--work); } .ev.error div { color: var(--bad); } .ev.done div { color: var(--good); }
+.ev:is(.test, .review, .verify) div { color: var(--check); } .ev:is(.warn, .revise) div { color: var(--work); } .ev.out div { color: var(--soft); max-height: 190px; overflow: auto; border-left: 2px solid var(--line); padding-left: 9px; } .ev.error div { color: var(--bad); } .ev.done div { color: var(--good); }
 
 /* The only way in: a conversation with the orchestrator. */
 #talk { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
@@ -166,21 +175,24 @@ button.tick:hover { color: var(--ink); }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
 @media (max-width: 900px) {
-  body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; } header > h1 { flex-basis: 60%; }
+  body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; gap: 8px 10px; } header > h1 { flex-basis: 55%; } #cost { display: none; }
   #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
   #stage { flex: 0 1 45dvh; overflow: hidden; grid-template-rows: minmax(0, 1fr) auto auto; } #tools { position: static; flex-direction: row; padding: 0 10px 8px; background: var(--floor); } #tools:not(:has(button:not([hidden]))) { display: none; } #tools .btn { padding: 4px 10px; font-size: 13px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .player:not(#lead) { width: 122px; } .player:not(#lead) .now { display: none; } #look { position: fixed; z-index: 9; }
 }
 @media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }  /* an iPhone zooms in on anything smaller */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 </style>
+<link rel="stylesheet" href="board.css">
 <div id="alarm" role="alert" hidden></div>
 <header>
   <svg class="mark" viewBox="1 17 62 40" role="img" aria-label="AgentOS"><g stroke-width="2.6" stroke-linejoin="round"><path d="M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z" style="fill:var(--good);stroke:var(--good)"/><path d="M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z" style="fill:var(--check);stroke:var(--check)"/><path d="M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z" style="fill:var(--good);stroke:var(--good)"/><path d="M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z" style="fill:var(--good);stroke:var(--good)"/></g><circle cx="32" cy="49.5" r="6" style="fill:var(--work)"/></svg>
   <h1 id="goal">AgentOS</h1>
   <span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
   <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
-  <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="mineown" hidden>Use my accounts</button><button class="btn" id="share" hidden>Share</button><button class="btn" id="stop" hidden>Stop</button>
+  <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="mineown" hidden>Use my accounts</button><button class="btn" id="share" hidden>Share</button><button class="btn" id="dash" aria-expanded="false" hidden>Dashboard</button><button class="icon" id="bell" aria-label="Notifications" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg><span id="unread" hidden></span></button><button class="icon" id="theme"></button><button class="btn" id="stop" hidden>Stop</button>
 </header>
+<section id="bellbox" tabindex="-1" aria-label="Notifications" hidden><h2>Notifications</h2><div id="news"></div><label id="ringbox"><input type="checkbox" id="ring"> Also tell me when I'm in another window</label></section>
+<div id="tip" role="status" hidden></div>
 <div id="stage">
   <div id="hall"><svg id="wires" aria-hidden="true"></svg><svg id="links" aria-hidden="true"></svg>
     <div id="welcome" hidden><h2>What are we building?</h2><p>Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.</p></div>
@@ -193,6 +205,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
       <label class="wide">Brief<textarea id="ebrief" placeholder="What to focus on, what to avoid"></textarea></label>
       <div class="acts wide"><button class="btn go" id="esave">Save changes</button><button class="btn" type="button" id="eremove">Remove from the team</button></div></form>
     <div id="more"></div><div id="log"></div></aside>
+  <section id="board" aria-label="Dashboard" hidden><div id="boardtop"><div id="boardtabs" role="tablist" aria-label="Views"></div><button class="btn" id="boardclose">Close</button></div><div id="boardmain" role="tabpanel"></div></section>
 </div>
 <section id="talk" aria-label="Conversation with the orchestrator">
   <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
@@ -218,6 +231,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
 <dialog id="versions" aria-labelledby="vertitle"><div class="top"><h2 id="vertitle">Versions</h2><button class="btn" id="verdone">Close</button></div><p id="verabout"></p><div id="tree"></div></dialog>
 <dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
+<script src="board.js"></script>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
 const kept = (where, name, value) => { try { const s = window[where + "Storage"]; return value == null ? s.getItem(name) : s.setItem(name, value) } catch { return null } }  // inside the phone app, a browser may not allow it
@@ -251,7 +265,7 @@ const person = by => mine(by) ? "You" : by || host
 const active = t => t.status in DOING
 const undone = t => t.status === "cancelled" && t.error.startsWith("undone"), shade = t => undone(t) ? "" : TONE[t.status] || ""
 // Agents only ever talk and use tools. Everything else, and all testing and reviewing, is the orchestrator.
-const by = e => (e.kind === "text" || e.kind === "tool") && !e.lead && task(e.task)?.owner || "lead"
+const by = e => ["text", "tool", "out"].includes(e.kind) && !e.lead && task(e.task)?.owner || "lead"
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Token": token, "X-Name": document.hidden ? "-" : encodeURIComponent(role === "host" ? "" : me) }, body: body && JSON.stringify(body) })
@@ -376,7 +390,7 @@ function closer() {
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
   const p = text => text && el("p", "", text)
   const about = t => fold(t.title, (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status), shade(t), t.id === openTask || opened.has(t.title),
-    p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.difficulty && t.difficulty !== "normal" ? `The orchestrator thinks this is ${t.difficulty}.` : ""), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
+    p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.difficulty && t.difficulty !== "normal" ? `The orchestrator thinks this is ${t.difficulty}.` : ""), holdBox(t), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
   const proof = t => !t.tests ? [] : !t.tests.paths.length ? [p("No tests: " + t.tests.reason)] : [el("p", "", `The orchestrator's tests, ${t.tests.passed == null ? "not run yet" : t.tests.passed ? "all passing" : "failing"}:`), el("ul", "", ...t.tests.cases.map(c => el("li", "", el("b", "", c.name), ": " + c.checks)))]
   const opened = new Set([...$("more").querySelectorAll("details[open]")].map(d => d.dataset.key)), scroll = $("more").scrollTop
   const kids = adding ? [] : m ? [m.instructions && !able && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
@@ -437,7 +451,7 @@ function people() { return crew().map(m => el("li", "", m.role, el("span", "", `
 function plan() {
   const go = el("button", "btn go", "Start the team"); go.onclick = () => { go.disabled = true; post("approve") }
   return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)),
-    el("div", "ask", go, "or tell me what to change. Click an agent to edit it."))
+    el("div", "ask", go, "or tell me what to change. Click an agent to edit it.", holdAll()))
 }
 function says(t, text) {
   text = line(text); if (!t) return text[0].toUpperCase() + text.slice(1)
@@ -476,13 +490,13 @@ function asks() {
   if (stick) requestAnimationFrame(() => feed.scrollTop = feed.scrollHeight)
   box.replaceChildren(...list.map(a => {
     const old = [...box.children].find(d => d.dataset.id === a.id); if (old) return old
-    const t = task(a.task), yes = el("button", "btn go", "Merge it"), no = el("button", "btn", "Resolve it differently"), how = el("textarea"), send = el("button", "btn", "Send it back")
+    const t = task(a.task), yes = el("button", "btn go", "Merge it"), no = el("button", "btn", a.hold ? "Ask for changes" : "Resolve it differently"), how = el("textarea"), send = el("button", "btn", "Send it back")
     const reply = (ok, text = "") => { yes.disabled = no.disabled = send.disabled = true; post("answer", JSON.stringify({ id: a.id, ok, text })) }
-    how.placeholder = "What should it keep, and what should change?"; how.setAttribute("aria-label", how.placeholder); how.hidden = send.hidden = true
+    how.placeholder = a.hold ? "What should change?" : "What should it keep, and what should change?"; how.setAttribute("aria-label", how.placeholder); how.hidden = send.hidden = true
     yes.onclick = () => reply(true); send.onclick = () => reply(false, how.value); no.onclick = () => { no.hidden = true; how.hidden = send.hidden = false; how.focus() }
-    const diff = el("details", "", el("summary", "", "How it was resolved"), el("div", "diff", ...a.diff.split("\n").filter(l => l && !/^(---|\+\+\+) /.test(l)).map(l => el("div", l[0] === "+" ? "add" : l[0] === "-" ? "del" : l[0] === "@" ? "at" : "", l))))
+    const diff = el("details", "", el("summary", "", a.hold ? `What it changes: ${a.files.length} file${a.files.length === 1 ? "" : "s"}` : "How it was resolved"), el("div", "diff", ...a.diff.split("\n").filter(l => l && !/^(--- a\/|--- .*\(both|index |new file|deleted file|\\ No newline|\+\+\+ \/dev|--- \/dev|similarity|rename )/.test(l)).filter((l, i, all) => !l.startsWith("diff --git") || !all[i + 1]?.startsWith("+++ ")).map(l => /^(\+\+\+ |diff --git)/.test(l) ? el("div", "file", l.replace(/^\+\+\+ (b\/)?/, "").replace(/^diff --git a\/.* b\//, "")) : el("div", l[0] === "+" ? "add" : l[0] === "-" ? "del" : l[0] === "@" ? "at" : "", l))))
     diff.open = innerWidth > 900
-    const d = el("div", "", el("b", "", "Two agents changed the same lines"), el("p", "", `${t?.title || a.task} and ${a.with.join(" and ") || "earlier work"} both changed ${a.files.join(", ")}. The result passes its tests and the orchestrator's review.`), diff, how, yes, no, send)
+    const d = el("div", "", el("b", "", a.hold ? `${t?.title || a.task} is ready` : "Two agents changed the same lines"), el("p", "", a.hold ? "It passes its tests and the orchestrator's review. You wanted to see it before it's merged." : `${t?.title || a.task} and ${a.with.join(" and ") || "earlier work"} both changed ${a.files.join(", ")}. The result passes its tests and the orchestrator's review.`), diff, how, yes, no, send)
     d.dataset.id = a.id; return d
   }))
 }
@@ -526,7 +540,7 @@ function versions() {
 
 function draw() {
   if (!S) return
-  asks(); versions()
+  asks(); versions(); boardDraw()
   $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, or sharing was stopped. This page keeps trying.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
   set($("goal"), S.goal ? line(goal().text, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = goal().text
   document.title = (S.status === "approval" ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS")
@@ -534,7 +548,7 @@ function draw() {
   stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
   stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
-  stat("cost", "$" + S.cost.toFixed(2), `reported, ${S.tokens < 1000 ? S.tokens : (S.tokens / 1000).toFixed(0) + "k"} tokens`)
+  stat("cost", "$" + S.cost.toFixed(2), `reported, ${amount(S.tokens)} tokens`)
   $("home").hidden = !home && !(role && role !== "host" && inApp && !inPhone); set($("home"), home ? "Projects" : "Leave")
   $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API keys" : "Connect my agents"); $("phoneapp").href = `${app}#${encodeURIComponent(`${location.origin}/#${token}`)}`; $("phonewifi").hidden = $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
   $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
@@ -555,14 +569,14 @@ function draw() {
   feed(); mail()
   $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? "Orchestrator is designing the team" : "Orchestrator is thinking")
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
-  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests]), S.team, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, look, openTask, live, S.status, connected])
+  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, look, openTask, live, S.status, connected])
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
   stage(); log()
 }
 async function poll() {
   try {
     const d = await api("/api/state?since=" + events.length)
-    if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
+    if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
     S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
@@ -613,7 +627,7 @@ for (const b of document.querySelectorAll("[data-copy]")) b.onclick = async () =
 }
 $("stop").onclick = () => confirm("Stop all agents? You can continue later with: agentos resume") && post("stop")
 $("history").onclick = () => { $("tree").dataset.for = ""; $("versions").showModal(); versions() }; $("verdone").onclick = () => $("versions").close()
-$("close").onclick = shut; addEventListener("keydown", e => { if (e.key === "Escape" && look) shut() })
+$("close").onclick = shut; addEventListener("keydown", e => { if (e.key !== "Escape" || document.querySelector("dialog[open]")) return; if (!$("bellbox").hidden) { ring(false); $("bell").focus() } else if (board.open) { boardShut(); $("dash").focus() } else if (look) shut() })
 $("askabout").onclick = () => { $("text").value = `About the ${$("who").textContent}: `; $("text").focus() }
 $("welcome").prepend(document.querySelector(".mark").cloneNode(true)); $("welcome").querySelectorAll(".mark path").forEach((p, i) => p.style.setProperty("--i", i + 1))
 $("all").onclick = () => showAll($("mail").hidden); $("only").onchange = () => { mail(); $("mail").scrollTop = $("mail").scrollHeight }
@@ -687,6 +701,7 @@ const arrive = async () => {
   if (me) return enter()
   $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; kept("local", "agentos-name", me); enter() }
 }
+boardStart()
 arrive()
 </script>
 </html>

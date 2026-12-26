@@ -20,6 +20,15 @@ from .talks import OPEN
 
 UNDONE = "undone: the project went back to an earlier version"
 SHOWN = 12_000  # characters of a resolved conflict that you get to see
+WANTED = ("the user wants the conflict resolved differently", "the user wants it changed")  # reasons that don't count as failing
+
+
+def enter(t: dict, status: str) -> None:
+    """A task's status changes. When it did is kept, for the timeline."""
+    t["status"] = status
+    past = t.setdefault("phases", [])
+    if not past or past[-1][0] != status:
+        past.append([status, round(time.time(), 1)])
 
 
 class Mainline:
@@ -287,38 +296,83 @@ class Mainline:
         old = t.get("clash") or {"files": {}, "with": []}
         t["clash"] = {"files": {**new["files"], **old["files"]}, "with": [*dict.fromkeys([*old["with"], *new["with"]])]}
 
-    async def agree(self, t: dict, wt: Path):
-        """Show how a conflict was resolved, and wait for a yes. None if it can be merged."""
+    def held(self, t: dict) -> bool:
+        """Does the user want to see this one before it's merged?"""
+        return t.get("hold", self.s["hold"])
+
+    def hold(self, text: str, by: str = "") -> None:
+        """{"task", "on"} from the window. Without a task it is about all of them."""
+        try:
+            d = json.loads(text)
+            on, t = d["on"] is True, self.task(str(d["task"])) if d.get("task") else None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return
+        if d.get("task") and (not t or t["status"] not in OPEN):
+            return
+        if t:
+            t["hold"] = on
+        else:
+            self.s["hold"] = on
+            for x in self.s["tasks"]:
+                x.pop("hold", None)
+        who = by or "you"
+        self.log("team", f"{who} will approve {'this' if t else 'each task'} before it's merged" if on else f"{who} left {'this' if t else 'merging'} to the orchestrator", t["id"] if t else "", by=by)
+        self.store.save()
+
+    async def agree(self, t: dict, wt: Path, base: str):
+        """Show the work, or how a conflict was resolved, and wait for a yes. None if it can be merged."""
         clash, tid = t.get("clash"), t["id"]
         if not clash:
-            return None
+            return await self.permit(t, wt, base) if self.held(t) else None
         files = [*clash["files"]]
         if self.cfg.run["conflicts"] == "auto" or self.auto_approve:
             self.log("review", f"conflict in {', '.join(files)} resolved, and it passes its tests and the review", tid, lead=True)
             t.pop("clash")
-            return None
+            return await self.permit(t, wt, base) if self.held(t) else None
         changes = "".join("".join(line if line.endswith("\n") else line + "\n" for line in difflib.unified_diff(
             was.splitlines(True), (system.read(wt / f) if (wt / f).is_file() else "").splitlines(True), f"{f} (both versions)", f"{f} (resolved)")) for f, was in clash["files"].items())
-        ask = {"id": secrets.token_hex(4), "task": tid, "files": files, "with": clash["with"], "t": round(time.time(), 1),
-               "diff": changes[:SHOWN] + ("\n[cut here: see the files for the rest]" if len(changes) > SHOWN else "")}
-        self.answers[ask["id"]] = asyncio.get_running_loop().create_future()
-        self.s["asks"].append(ask)
-        self.set(t, "deciding")
-        self.log("ask", f"changed the same lines of {', '.join(files)} as {' and '.join(ask['with']) or 'work merged before it'}. It's resolved, and passes its tests and "
-                 "the review. Merge it?", tid, lead=True, ask=ask["id"])
-        try:
-            ok, text, by = await self.answers[ask["id"]]
-        finally:
-            del self.answers[ask["id"]]
-            self.s["asks"].remove(ask)
-            self.store.save()
+        if self.held(t):  # one question for both
+            changes += "\n" + await asyncio.to_thread(self.shown, wt, base)
+        ok, text, by = await self.question(t, {"files": files, "with": clash["with"], "diff": changes}, f"changed the same lines of {', '.join(files)} as {' and '.join(clash['with']) or 'work merged before it'}. It's resolved, and passes its tests and "
+                 "the review. Merge it?")
         self.log("review" if ok else "revise", f"{by or 'you'} {'approved how the conflict was resolved' if ok else 'want the conflict resolved differently'}"
                  + (f": {text}" if text else ""), tid, lead=True, by=by)
         if ok:
             t.pop("clash")
             return None
-        return "the user wants the conflict resolved differently", (text or "They didn't say how. Look at what both sides were meant to do, and find another way.") + \
+        return WANTED[0], (text or "They didn't say how. Look at what both sides were meant to do, and find another way.") + \
             f"\n\nThe conflict was in: {', '.join(files)}", files
+
+    @staticmethod
+    def shown(wt: Path, base: str) -> str:
+        return g.out(wt, "diff", "--no-color", "--no-ext-diff", base, "HEAD")
+
+    async def question(self, t: dict, ask: dict, says: str) -> tuple[bool, str, str]:
+        """Ask the user something about a task that is ready to be merged. (yes, what they said, who)"""
+        ask = {"id": secrets.token_hex(4), "task": t["id"], "t": round(time.time(), 1), **ask}
+        if len(ask["diff"]) > SHOWN:
+            ask["diff"] = ask["diff"][:SHOWN] + "\n[cut here: see the files for the rest]"
+        self.answers[ask["id"]] = asyncio.get_running_loop().create_future()
+        self.s["asks"].append(ask)
+        self.set(t, "deciding")
+        self.log("ask", says, t["id"], lead=True, ask=ask["id"])
+        try:
+            return await self.answers[ask["id"]]
+        finally:
+            del self.answers[ask["id"]]
+            self.s["asks"].remove(ask)
+            self.store.save()
+
+    async def permit(self, t: dict, wt: Path, base: str):
+        """The user wanted to see this before it's merged. None if they agree."""
+        files = await asyncio.to_thread(g.changed, wt, base)
+        diff = await asyncio.to_thread(self.shown, wt, base)
+        ok, text, by = await self.question(t, {"files": files, "with": [], "diff": diff, "hold": True},
+                                           f"is ready: it passes its tests and the review, and changes {len(files)} file{'s' * (len(files) != 1)}. Merge it?")
+        self.log("review" if ok else "revise", f"{by or 'you'} {'approved it' if ok else 'want it changed'}" + (f": {text}" if text else ""), t["id"], lead=True, by=by)
+        if ok:
+            return None
+        return WANTED[1], text or "They didn't say what. Look at it again with the goal in mind, and say in your note what you changed.", []
 
     def answer(self, text: str, by: str = "") -> None:
         """{"id", "ok", "text"}, from the window or the terminal."""
@@ -387,7 +441,8 @@ class Mainline:
         gone = {c["task"] for c in after}
         undone = [t for t in s["tasks"] if t["id"] in gone and t["status"] == "done"]
         for t in undone:
-            t.update(status="cancelled", error=UNDONE, kept_branch=keep, sha="", session=None, started=False, fix="", revisions=0, conflicts=0, handovers=0, tried=[])
+            enter(t, "cancelled")
+            t.update(error=UNDONE, kept_branch=keep, sha="", session=None, started=False, fix="", revisions=0, conflicts=0, handovers=0, tried=[])
         s.update(approved_sha="", integration=None, qa=None, clean={}, result="" if s["ended"] else s["result"])
         if s["status"] == "done":
             s["status"] = "partial"

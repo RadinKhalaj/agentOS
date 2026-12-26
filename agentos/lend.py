@@ -239,7 +239,7 @@ class Helpers:
                 return {"cancel": True}
             for e in d.get("events") or []:
                 kind, text = e
-                if kind in ("text", "tool", "warn", "session"):
+                if kind in ("text", "tool", "out", "warn", "session"):
                     job.emitted.append((kind, str(text)[:20_000]))
             if isinstance(d.get("result"), dict):
                 job.done = d["result"]

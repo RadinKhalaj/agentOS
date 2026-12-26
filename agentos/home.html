@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentOS</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2215%22 fill=%22%230f1f24%22/><g transform=%22translate%285.8 2.6%29 scale%28.82%29%22><g stroke-width=%222.6%22 stroke-linejoin=%22round%22><path d=%22M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/></g><circle cx=%2232%22 cy=%2249.5%22 r=%226%22 fill=%22%23ffb651%22/></g></svg>">
+<script>{ const t = /(?:^|; )agentos-theme=(light|dark)/.exec((() => { try { return document.cookie || "agentos-theme=" + localStorage.getItem("agentos-theme") } catch { return "" } })())?.[1]; if (t) document.documentElement.dataset.theme = t }</script>
 <style>
 :root {
   color-scheme: light dark;
@@ -14,13 +15,21 @@
   --good: #14704a; --bad: #b1372a; --chat: #7b3fa6; --ongood: #fff;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
-@media (prefers-color-scheme: dark) { :root {  /* not light-dark(): phones with an older browser engine don't know it */
+:root[data-theme=light] { color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {  /* not light-dark(): phones with an older browser engine don't know it */
   --bg: #0b1417; --floor: #15282d; --panel: #101c20;
   --raise: #1a2b30; --line: #25393f;
   --ink: #e9f0eb; --soft: #8fa5a3;
   --work: #ffb651; --check: #7fc6ff;
   --good: #67d8a0; --bad: #ff8672; --chat: #cfa3ff; --ongood: #06231a;
 } }
+:root[data-theme=dark] { color-scheme: dark;  /* chosen here, whatever the device says */
+  --bg: #0b1417; --floor: #15282d; --panel: #101c20;
+  --raise: #1a2b30; --line: #25393f;
+  --ink: #e9f0eb; --soft: #8fa5a3;
+  --work: #ffb651; --check: #7fc6ff;
+  --good: #67d8a0; --bad: #ff8672; --chat: #cfa3ff; --ongood: #06231a;
+}
 * { box-sizing: border-box; } [hidden] { display: none !important; }
 body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
 button, input { font: inherit; color: inherit; } button { cursor: pointer; } button:disabled { opacity: .6; cursor: default; }

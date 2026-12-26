@@ -40,6 +40,7 @@ class Result:
     error: str = ""
     finished: bool = False  # the CLI reported a proper end of turn
     chunks: list[str] = field(default_factory=list)
+    commands: set[str] = field(default_factory=set)  # calls whose output is worth showing
     fault: Fault | None = None  # set whenever `ok` is False
 
     def fail(self, message: str, cli: str, kind: str = "", code: int | None = None) -> "Result":
@@ -60,7 +61,31 @@ class Result:
         return self.fault.kind if self.fault else ""
 
 
-Emit = Callable[[str, str], None]  # (kind, text); kind is "text", "tool", "warn" or "session"
+Emit = Callable[[str, str], None]  # (kind, text); kind is "text", "tool", "out", "warn" or "session"
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE", re.I)
+
+
+def secrets(cwd: Path, env: dict[str, str]) -> list[str]:
+    """Values that must not show up on anyone's screen: keys in the environment and in the project's .env files."""
+    pairs = [*os.environ.items(), *env.items()]
+    for path in cwd.glob(".env*"):
+        try:
+            lines = system.read(path).splitlines() if path.is_file() and path.stat().st_size < 100_000 else []
+        except (OSError, ValueError):
+            continue
+        pairs += [(k.removeprefix("export ").strip(), v.strip().strip("'\"")) for k, eq, v in (x.partition("=") for x in lines) if eq]
+    found = {v for k, v in pairs if len(v) >= 8 and (SECRET.search(k) and not os.path.exists(v) or re.search(r"://[^/\s:]*:[^/\s@]+@", v))}
+    return sorted(found, key=len, reverse=True)
+
+
+def _screen(output) -> str:
+    """The end of what a command printed, without colours and progress bars."""
+    if isinstance(output, list):  # content blocks
+        output = "\n".join(str(b.get("text", "")) for b in output if isinstance(b, dict))
+    text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", str(output or ""))
+    lines = [x.rsplit("\r", 1)[-1].rstrip() for x in text.replace("\r\n", "\n").strip("\n").split("\n")]
+    cut = "\n".join(lines[-40:])[-2500:]
+    return ("…\n" if len(lines) > 40 or len(cut) == 2500 else "") + cut
 
 
 def _short(value, n=300) -> str:
@@ -117,6 +142,13 @@ class Claude(Adapter):
                     emit("text", block["text"])
                 elif block.get("type") == "tool_use" and block.get("name") != "StructuredOutput":
                     emit("tool", _tool_line(block.get("name", "tool"), block.get("input")))
+                    if (block.get("input") or {}).get("command"):
+                        r.commands.add(block.get("id"))
+        elif kind == "user":
+            content = ev.get("message", {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "tool_result" and block.get("tool_use_id") in r.commands and (out := _screen(block.get("content"))):
+                    emit("out", out)
         elif kind == "result":
             r.finished = True
             r.text = ev.get("result") or ""
@@ -188,6 +220,10 @@ class Codex(Adapter):
                 emit("text", r.text)
             elif item.get("type") == "file_change":
                 emit("tool", "edit: " + _short(", ".join(c.get("path", "") for c in item.get("changes") or [])))
+            elif item.get("type") == "command_execution":
+                out, code = _screen(item.get("aggregated_output")), item.get("exit_code")
+                if out or code:
+                    emit("out", "\n".join(filter(None, [out, f"[exit code {code}]" if code else ""])))
         elif kind == "turn.completed":
             r.finished = True
             u = ev.get("usage") or {}
@@ -218,6 +254,11 @@ class Gemini(Adapter):
         elif kind == "tool_use":
             self._flush(r, emit)
             emit("tool", _tool_line(ev.get("tool_name", "tool"), ev.get("parameters")))
+            if (ev.get("parameters") or {}).get("command"):
+                r.commands.add(ev.get("tool_id"))
+        elif kind == "tool_result":
+            if ev.get("tool_id") in r.commands and (out := _screen(ev.get("output") or (ev.get("error") or {}).get("message"))):
+                emit("out", out)
         elif kind == "error":
             emit("warn", _short(ev.get("message") or ev))
         elif kind == "result":
@@ -259,7 +300,10 @@ class OpenCode(Adapter):
             r.text = part.get("text", "")
             emit("text", r.text)
         elif kind == "tool_use":
-            emit("tool", _tool_line(part.get("tool", "tool"), (part.get("state") or {}).get("input")))
+            state = part.get("state") or {}
+            emit("tool", _tool_line(part.get("tool", "tool"), state.get("input")))
+            if (state.get("input") or {}).get("command") and (out := _screen(state.get("output") or state.get("error"))):
+                emit("out", out)
         elif kind == "step_finish":
             r.finished = True
             r.cost += part.get("cost") or 0
@@ -416,6 +460,14 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
                    + json.dumps(turn.schema))
         turn = Turn(**{**turn.__dict__, "prompt": prompt})
     r = Result()
+    hide, show = secrets(turn.cwd, keys.env(cli)), emit
+
+    def emit(kind: str, text: str) -> None:
+        if kind != "session":
+            for s in hide:
+                text = text.replace(s, "[hidden]")
+        show(kind, text)
+
     plain: list[str] = []
     odd: list[str] = []
 

@@ -15,13 +15,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import files, system
+from . import files, history, system
+from .memory import Record
 from .orchestrator import Store
 from .lend import LIMIT, Helpers
 from .push import Push
 from .share import People, Share
 
 UI = Path(__file__).with_name("ui.html")
+BOARD = {f"/board.{x}": (Path(__file__).with_name(f"board.{x}"), kind) for x, kind in (("js", "text/javascript"), ("css", "text/css"))}
 # The phone app: a page of its own (docs/, on GitHub Pages), so that no host ever serves the page where a teammate enters an API key.
 # It shows our page inside it, and works for us from there. No other site may do either.
 APP = os.environ.get("AGENTOS_APP", "https://radinkhalaj.github.io/agentOS/")
@@ -45,7 +47,7 @@ class Server(ThreadingHTTPServer):
 ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
-KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "answer": "approve", "rollback": "approve", "stop": HOST}
+KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
 
 
 class Dashboard:
@@ -59,6 +61,7 @@ class Dashboard:
     def __init__(self, store: Store, port: int, send=None, host: str = "", sharable: bool = True, again: Path | None = None):
         self.token, port = self.resume(again) or (secrets.token_urlsafe(16), port)
         self.store, self.send = store, send  # both change when one window goes from run to run
+        self.runs = again.parent / "runs" if again else store.path.parent if hasattr(store, "path") else None  # this project's
         self.files = again.parent / "files" if again else None  # where what people attach is kept
         self.lobby: dict | None = None  # set while waiting for a goal: who can lead, and who is going to
         self.host = host or "The host"
@@ -68,7 +71,7 @@ class Dashboard:
         self.people = People()
         self.helpers = Helpers()  # teammates' computers that lend their agents
         self.share = Share(lambda address, tls: self.serve(address, 0, guests=True, tls=tls), self.helpers.leave, self.out)
-        self.push = Push(lambda: json.loads(self.store.snapshot), lambda: list(self.share.guests.values()), APP if APP.startswith("https:") else "https://example.com")
+        self.push = Push(lambda: (str(getattr(self.store, "path", "")), self.store.events), lambda: list(self.share.guests.values()), APP if APP.startswith("https:") else "https://example.com")
         self.httpd = self.serve("127.0.0.1", port)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.url = f"{self.base}/#{self.token}"
@@ -197,12 +200,17 @@ class Dashboard:
                 url = urlparse(self.path)
                 if url.path == "/":
                     return self.reply(200, UI.read_bytes(), "text/html; charset=utf-8")
-                if url.path not in ("/api/state", "/api/news"):
+                if url.path in BOARD:
+                    path, kind = BOARD[url.path]
+                    return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
+                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search"):
                     return self.reply(404, b"{}")
                 if not self.who():
                     return
                 if url.path == "/api/news":  # a notification woke the app
                     return self.json(self.person.news if self.person else {})
+                if url.path in ("/api/past", "/api/search"):
+                    return self.past(url)
                 if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`
                     dash.people.saw(self.name or dash.host, self.role)
                     if self.person and self.headers["X-Name"] != "-":  # "-": the page is open, but not on the screen
@@ -263,6 +271,17 @@ class Dashboard:
                     text = files.attach(text, list(dict.fromkeys(names)), *(["Build what the attached files describe."] if dash.lobby else []))
                 send(kind, text, self.name)
                 self.reply(200, b"{}")
+
+            def past(self, url):
+                """How models did, and earlier runs. Those are the host's: who joins a session joins that one only."""
+                own = self.role == HOST
+                if url.path == "/api/past":
+                    return self.json({"models": Record().all(), "runs": history.runs(dash.runs) if own and dash.runs else []})
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                run = q.get("run", "") if own else getattr(getattr(dash.store, "path", None), "name", "")
+                if not dash.runs or not own and not run:
+                    return self.json({"hits": [], "more": False})
+                self.json(history.search(dash.runs, q.get("q", "")[:300], run, q.get("group", "")))
 
             def upload(self):
                 """A file, as it is. It belongs to a message that is sent later, which names it."""

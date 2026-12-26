@@ -27,6 +27,7 @@ TASK = _obj(
                 "ambiguous, or costly to get wrong"},
     minutes={"type": "integer", "description": "about how long an agent works on it"},
     model={"type": "string", "description": "only if another available model suits this task better than its owner's own. Else empty"},
+    ask_first={"type": "boolean", "description": "true only if the user said they want to approve this piece of work themselves before it's merged"},
 )
 _TASKS = {"type": "array", "items": TASK}
 MEMBER = _obj(
@@ -106,6 +107,7 @@ _CHANGE = {"type": "array", "description": "existing members to put on another m
 STEER = _obj(reply={"type": "string", "description": "short answer to the user"},
              ask={**_LIST, "description": "members who should answer the user themselves, because the user wants to hear from them"},
              cancel=_LIST, assign=_ASSIGN,
+             ask_first={**_LIST, "description": "ids of unfinished tasks the user wants to approve themselves before they're merged"},
              remove={**_LIST, "description": "members to take off the team; their open tasks go to the others"},
              change=_CHANGE, talks=_TALKS, decisions=_DECISIONS, team=_TEAM, tasks=_TASKS)
 

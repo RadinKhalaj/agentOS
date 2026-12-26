@@ -90,7 +90,7 @@ def print_message(ev: dict) -> None:
 
 
 def print_event(ev: dict, verbose: bool) -> None:
-    if ev["kind"] in ("text", "tool") and not verbose:
+    if ev["kind"] in ("text", "tool", "out") and not verbose:
         return
     if ev["kind"] == "msg":
         if verbose or ev["talk"] or "you" in ev["to"]:  # briefs and handoffs are long; what agents say to each other always shows

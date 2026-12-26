@@ -106,16 +106,17 @@ class Record:
     def all(self) -> dict[str, dict]:
         return {k: v for k, v in _load(self.path).items() if isinstance(v, dict)}
 
-    def add(self, model: str, t: dict, merged: bool) -> None:
-        """A task was merged, or taken away from the model because it didn't get it to pass."""
+    def add(self, model: str, t: dict, merged: bool, spent=(0, 0.0)) -> None:
+        """A task was merged, or taken away from the model because it didn't get it to pass.
+        `spent` is what the model itself used on it: (tokens, dollars), where 0 means that its CLI doesn't say."""
         if not model:
             return
         data = self.all()
         r = data.setdefault(model, {})
         first = merged and not t.get("sent") and not t.get("handovers")
-        spent = sum((x["end"] or time.time()) - x["start"] for x in t["spans"] if x["agent"] == t["agent"])
+        worked = sum((x["end"] or time.time()) - x["start"] for x in t["spans"] if x["agent"] == t["agent"])
         for k, n in {"merged": int(merged), "gave_up": int(not merged), "first_time": int(first), "sent_back": t.get("sent", 0),
-                     "minutes": spent / 60, f"{t.get('difficulty') or 'normal'}": 1, f"{t.get('difficulty') or 'normal'}_first": int(first)}.items():
+                     "minutes": worked / 60, "tokens": spent[0], "counted": int(spent[0] > 0), "cost": spent[1], "priced": int(spent[1] > 0), f"{t.get('difficulty') or 'normal'}": 1, f"{t.get('difficulty') or 'normal'}_first": int(first)}.items():
             r[k] = round(r.get(k, 0) + n, 4)
         try:
             _save(self.path, data)

@@ -1,0 +1,309 @@
+/* The dashboard, the bell and the colours. Loaded before the script in ui.html, whose helpers ($, el, svg, S, events, ...) it uses once it runs. */
+"use strict"
+const TABS = { now: "Overview", tasks: "Tasks", time: "Timeline", cost: "Cost", models: "Models", terms: "Terminals", past: "Activity" }
+const board = { open: false, tab: "now", key: "", tick: 0, node: "", zoom: 1, unit: "tokens", scope: "run", past: null, asked: 0, big: "", find: "", group: "", run: null, hits: null, more: false, at: null, seen: -1, wait: 0 }
+const PHASE = { running: "build", verifying: "check", testing: "check", reviewing: "check", deciding: "you", merging: "merge" }
+const PHASES = { build: "building", check: "tested and reviewed", you: "waiting for you", merge: "merging" }
+
+/* ---- small helpers ---- */
+const amount = n => n < 1e3 ? String(Math.round(n)) : n < 1e6 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0) + "K" : (n / 1e6).toFixed(n < 1e7 ? 2 : 1) + "M"
+const money = n => "$" + (n >= 100 ? Math.round(n) : n.toFixed(n && n < .1 ? 3 : 2))
+const at_ = t => new Date(t * 1000).toTimeString().slice(0, 5)
+const when_ = t => new Date(t * 1000).toTimeString().slice(0, (S.ended || now()) - S.created < 600 ? 8 : 5)  // seconds matter in a short run
+const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " " + at_(t)
+const card = (title, note, ...kids) => el("section", "card", title && el("h3", "", title, note && el("small", "", note)), ...kids)
+const empty = text => el("p", "empty", text)
+const state = t => t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || (t.status === "pending" ? "waiting" : t.status)
+const first = t => t.status === "done" && !t.sent && !t.handovers
+const tip = (e, text) => { e.dataset.tip = text; e.setAttribute("tabindex", "0"); e.setAttribute("role", "img"); e.setAttribute("aria-label", text.replaceAll("\n", ", ")); return e }
+const seg = (label, options, value, set_) => { const d = el("div", "seg", ...Object.entries(options).map(([k, text]) => { const b = el("button", "", text); b.setAttribute("aria-pressed", k === value); b.dataset.k = label + k; b.onclick = () => { set_(k); board.key = ""; boardDraw() }; return b })); d.setAttribute("role", "group"); d.setAttribute("aria-label", label); return d }
+const table = (heads, rows) => el("div", "wide-table", el("table", "", el("thead", "", el("tr", "", ...heads.map(([h, c]) => { const x = el("th", c, h); x.scope = "col"; return x }))), el("tbody", "", ...rows.map(r => el("tr", "", ...r.map((x, i) => { const c = el(i ? "td" : "th", heads[i][1] + (x === null ? " no" : ""), x === null ? "–" : x); if (!i) c.scope = "row"; return c }))))))
+/** Something you can switch on for a task: see it before it's merged. */
+function holdBox(t) {
+  if (!live || !connected || !may("approve") || S.ended || !["pending", "running", "verifying", "testing", "reviewing"].includes(t.status)) return null
+  const c = el("input"); c.type = "checkbox"; c.checked = t.hold ?? S.hold ?? false; c.dataset.k = "hold" + t.id; c.onchange = () => post("hold", JSON.stringify({ task: t.id, on: c.checked }))
+  return el("label", "hold", c, "Ask me before this is merged")
+}
+function holdAll() {
+  const c = el("input", "holdall"); c.type = "checkbox"; c.checked = !!S.hold; c.onchange = () => post("hold", JSON.stringify({ on: c.checked }))
+  return el("label", "hold", c, "Ask me before each task is merged")
+}
+
+/* ---- light or dark ---- */
+const LOOKS = { "": ["as this device", "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"], light: ["light", "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"], dark: ["dark", "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"] }
+function theme(next) {
+  const root = document.documentElement
+  if (next !== undefined) { next ? root.dataset.theme = next : delete root.dataset.theme; try { document.cookie = `agentos-theme=${next}; max-age=31536000; path=/; samesite=lax` } catch {} kept("local", "agentos-theme", next) }  // a cookie, because each project's window has its own port
+  const now_ = root.dataset.theme || "", b = $("theme"); b.replaceChildren(svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" })); b.firstChild.append(svg("path", { d: LOOKS[now_][1] }))
+  b.title = `Colours: ${LOOKS[now_][0]}`; b.setAttribute("aria-label", b.title + ". Change")
+}
+
+/* ---- the bell ---- */
+const LEVEL = { needs: "work", bad: "bad", good: "good", reply: "check", info: "" }, born = Date.now() / 1000
+let rung = 0, bellFor = ""
+const body = e => ["done", "rollback"].includes(e.kind) ? "" : e.kind === "plan" ? "Look at it and approve it, or ask for changes." : e.text.replace(/^(orchestrator|merged|failed): /, "")
+function bell() {
+  const news = events.filter(e => e.tell), where = "agentos-seen:" + S.id
+  $("bell").hidden = !S.id || S.status === "idle"
+  if (bellFor !== S.id) { bellFor = S.id; rung = 0 }
+  if (!$("bellbox").hidden && news.length) kept("local", where, news.at(-1).n)
+  const seen = Number(kept("local", where) ?? -1), fresh = news.filter(e => e.n > seen && e.tell[0] !== "info" && !(e.kind === "plan" && S.approved) && !(e.kind === "ask" && !(S.asks || []).some(a => a.id === e.ask)))
+  $("unread").hidden = !fresh.length; set($("unread"), fresh.length > 99 ? "99+" : String(fresh.length)); $("bell").setAttribute("aria-label", fresh.length ? `Notifications, ${fresh.length} new` : "Notifications")
+  for (const e of events.slice(rung)) if (e.tell && e.tell[0] !== "info" && e.t > born + skew && canRing() && kept("local", "agentos-ring") === "1" && (document.hidden || !document.hasFocus()))
+    try { const n = new Notification(e.tell[1], { body: line(body(e), 200), tag: "agentos" + S.id }); n.onclick = () => { window.focus(); n.close() } } catch {}  // some phones don't allow it this way
+  rung = events.length
+  if ($("bellbox").hidden) return
+  $("ringbox").hidden = !("Notification" in window) || !isSecureContext || inPhone; $("ring").checked = canRing() && kept("local", "agentos-ring") === "1"
+  const key = S.id + news.length + (S.asks || []).length; if ($("news").dataset.for === key) return
+  $("news").dataset.for = key
+  $("news").replaceChildren(...news.length ? news.slice(-100).reverse().map(e => {
+    const b = el("button", (LEVEL[e.tell[0]] || "") + (e.n > board.old ? " new" : ""), el("b", "", e.tell[1]), el("time", "", at_(e.t)), body(e) && el("span", "", line(body(e), 260)))
+    b.onclick = () => { ring(false); const t = task(e.task); if (t && !(S.asks || []).some(a => a.task === e.task)) { boardShut(); open(t.owner || "lead", t.id) } }; return b
+  }) : [el("p", "", "Nothing yet. You'll find it here when something needs you, fails or is finished.")])
+}
+const canRing = () => "Notification" in window && Notification.permission === "granted"
+function ring(on) { board.old = Number(kept("local", "agentos-seen:" + S.id) ?? -1); $("bellbox").hidden = !on; $("bell").setAttribute("aria-expanded", on); $("news").dataset.for = ""; bell(); if (on) $("bellbox").focus() }
+
+/* ---- opening and drawing ---- */
+function boardOpen(tab) { if (tab) board.tab = tab; board.open = true; board.key = ""; boardDraw(); $("boardtabs").querySelector("[aria-selected=true]")?.focus() }
+function boardShut() { if (!board.open) return; board.open = false; $("tip").hidden = true; boardDraw() }
+function boardStart() {
+  theme(); $("theme").onclick = () => theme({ "": "light", light: "dark", dark: "" }[document.documentElement.dataset.theme || ""])
+  $("bell").onclick = () => ring($("bellbox").hidden); addEventListener("pointerdown", e => { if (!$("bellbox").hidden && !e.target.closest("#bellbox, #bell")) ring(false) })
+  $("ring").onchange = async e => { if (e.target.checked && !canRing()) await Notification.requestPermission(); kept("local", "agentos-ring", e.target.checked && canRing() ? "1" : "0"); if (e.target.checked && !canRing()) tell("Your browser blocks notifications from this page. You can allow them in its settings for this address."); bell() }
+  $("dash").onclick = () => board.open ? boardShut() : boardOpen(); $("boardclose").onclick = () => { boardShut(); $("dash").focus() }
+  $("boardtabs").replaceChildren(...Object.entries(TABS).map(([k, text]) => { const b = el("button", "", text); b.setAttribute("role", "tab"); b.id = "tab-" + k; b.setAttribute("aria-controls", "boardmain"); b.onclick = () => { board.tab = k; board.key = ""; $("boardmain").scrollTop = 0; boardDraw() }; return b }))
+  $("boardtabs").onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const all = Object.keys(TABS), next = all[(all.indexOf(board.tab) + step + all.length) % all.length]; board.tab = next; board.key = ""; boardDraw(); $("tab-" + next).focus() }
+  const show = (e, x, y) => { const t = $("tip"), of = e.target.closest?.("[data-tip]"); t.hidden = !of; if (!of) return; set(t, of.dataset.tip); const r = of.getBoundingClientRect(); x ??= r.left + r.width / 2; y ??= r.top; t.style.left = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, x + 12)) + "px"; t.style.top = (y - t.offsetHeight - 12 > 8 ? y - t.offsetHeight - 12 : y + 18) + "px" }
+  $("boardmain").addEventListener("pointermove", e => show(e, e.clientX, e.clientY)); $("boardmain").addEventListener("focusin", e => show(e)); for (const k of ["pointerleave", "focusout"]) $("boardmain").addEventListener(k, () => $("tip").hidden = true)
+  $("boardmain").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("rect[data-tip]")) e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
+}
+function boardDraw() {
+  if (!S) return
+  document.querySelectorAll(".holdall").forEach(c => c.checked = !!S.hold); bell()
+  $("dash").hidden = S.status === "idle" && role !== "host"; $("dash").setAttribute("aria-expanded", board.open); $("board").hidden = !board.open
+  if (!board.open) return
+  for (const b of $("boardtabs").children) { const on = b.id === "tab-" + board.tab; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1 }
+  $("boardmain").setAttribute("aria-labelledby", "tab-" + board.tab)
+  if (board.tab === "terms") return terminals()
+  if (board.tab === "past") return activity()
+  if (board.tab === "models" && (!board.past || board.asked !== S.id + S.ended)) { board.asked = S.id + S.ended; api("/api/past").then(d => { board.past = d; board.key = ""; boardDraw() }).catch(() => { board.asked = 0 }) }
+  const main = $("boardmain"), facts = JSON.stringify([board.tab, S.id, S.status, S.tasks, S.team, S.usage, S.critical, S.asks, S.hold, S.landed, live, connected, main.clientWidth, S.integration?.tests])
+  const tick = S.ended || ["models", "cost", "tasks"].includes(board.tab) ? 0 : Math.floor(Date.now() / 3000)
+  if (facts === board.key && (tick === board.tick || !$("tip").hidden || main.contains(document.activeElement))) return  // don't pull anything away from under someone
+  board.key = facts; board.tick = tick
+  const focus = main.contains(document.activeElement) && document.activeElement.closest("[data-k]")?.dataset.k, top = main.scrollTop, sides = [...main.querySelectorAll("#graph, .lanes, .wide-table")].map(x => [x.scrollLeft, x.scrollWidth - x.clientWidth - x.scrollLeft < 4])
+  $("tip").hidden = true
+  main.replaceChildren(...{ now: overview, tasks: graph, time: timeline, cost: costs, models: compare }[board.tab]().filter(Boolean))
+  main.scrollTop = top; main.querySelectorAll("#graph, .lanes, .wide-table").forEach((x, i) => { if (sides[i]) x.scrollLeft = x.matches(".lanes") && sides[i][1] ? x.scrollWidth : sides[i][0] })
+  if (focus) main.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true })
+}
+const tiles = list => el("div", "tiles", ...list.filter(Boolean).map(([label, value, note]) => el("div", "tile", el("span", "", label), el("b", "", value), el("span", "", note || "\u00a0"))))
+const nothing = () => [card("", "", empty(S.status === "planning" ? "The orchestrator is still planning. There is more to see once the team starts." : "Nothing to show yet. Tell the orchestrator what to build, and it fills up." + (role === "host" && lobby ? " Earlier runs of this project are under Models and Activity." : "")))]
+
+/* ---- how it's going ---- */
+function overview() {
+  if (!S.tasks.length) return nothing()
+  const T = S.tasks, done = T.filter(t => t.status === "done"), busy = T.filter(active), bad = T.filter(t => shade(t) === "bad"), tried = T.filter(t => t.started && !undone(t) && (t.status === "done" || t.sent || t.handovers || bad.includes(t)))
+  const cases = [...T, S.integration].filter(t => t?.tests).flatMap(t => t.tests.cases.map(() => t.tests.passed)), good = cases.filter(Boolean).length
+  const row = m => {
+    const mine = T.filter(t => t.owner === m.id), t = mine.find(active), next = mine.find(t => t.status === "pending"), talk = talks().find(k => k.members.includes(m.id))
+    const last = t && events.findLast(e => e.task === t.id && by(e) === m.id && e.kind !== "out")
+    const b = el("button", "who " + (talk ? "chat" : t ? TONE[t.status] : mine.length && mine.every(t => t.status === "done") ? "good" : mine.some(t => shade(t) === "bad") && !next ? "bad" : ""), el("b", "", m.role),
+      el("i", "", talk ? "talking" : t ? `${doing(t)}, ${span(now() - (t.phases?.at(-1)?.[1] || t.spans.at(-1)?.start || now()))}` : next ? "waiting" : mine.length ? mine.every(t => t.status === "done") ? "merged" : "stopped" : "free"),
+      el("span", "", talk ? "about " + line(talk.topic, 90) : t ? t.title + (t.status === "running" && last ? ": " + line(last.text, 90) : "") : next ? "next: " + next.title : mine.map(t => t.title).join(", ") || "no work yet"))
+    if (talk) b.style.setProperty("--tone", "var(--chat)")
+    b.dataset.k = "who" + m.id; b.onclick = () => { boardShut(); open(m.id) }; return b
+  }
+  const latest = events.filter(e => e.tell && e.tell[0] !== "reply").slice(-7).reverse()
+  return [tiles([["Merged", `${done.length} of ${T.length}`, busy.length ? `${busy.length} in progress` : S.ended ? SAYS[S.status] : "none in progress"],
+    ["Right the first time", tried.length ? `${done.filter(first).length} of ${tried.length}` : "–", bad.length ? `${bad.length} failed or stopped` : "none failed"],
+    ["Test cases passing", cases.length ? `${good} of ${cases.length}` : "–", "written by the orchestrator"],
+    S.deadline && !S.ended ? ["Time left", span(S.deadline - now()), `${span(now() - S.created)} so far`] : [S.ended ? "Took" : "Running for", span(now() - S.created), `since ${at_(S.created)}`],
+    ["Tokens", amount(S.tokens), S.cost ? money(S.cost) + " reported" : "no cost reported"]]),
+  el("div", "cols", card("The team", "", ...crew().map(row)), el("div", "", card("Activity", "", pulse()), el("div", "", "\u00a0"), card("Latest", "", ...latest.length ? latest.map(e => { const t = task(e.task), b = el(t ? "button" : "div", "who " + LEVEL[e.tell[0]], el("b", "", e.tell[1]), el("i", "", at_(e.t))); if (t) b.onclick = () => { boardShut(); open(t.owner || "lead", t.id) }; return b }) : [empty("Nothing notable yet.")])))]
+}
+const STEPS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 43200, 86400]
+/** Steps the agents take, over the whole run. */
+function pulse() {
+  const from = S.created, long = Math.max(60, now() - from), size = STEPS.find(s => long / s <= 40) || 86400, n = Math.ceil(long / size), counts = new Array(n).fill(0)
+  for (const e of events) if (e.kind === "tool" || e.kind === "text") { const i = Math.floor((e.t - from) / size); if (i >= 0 && i < n) counts[i]++ }
+  const most = Math.max(4, ...counts), W = 400, H = 120, up = 14, left = 26, w = (W - left) / n, s = svg("svg", { viewBox: `0 0 ${W} ${H + 18}`, class: "plot" }), y = v => H - v / most * (H - up)
+  const each = size < 60 ? `${size} seconds` : size < 3600 ? size === 60 ? "minute" : `${size / 60} minutes` : size === 3600 ? "hour" : `${size / 3600} hours`
+  for (const v of [0, most]) { s.append(svg("line", { class: "grid", x1: left, x2: W, y1: y(v), y2: y(v) })); const t = svg("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v; s.append(t) }
+  counts.forEach((c, i) => { const bw = Math.min(24, Math.max(1.5, w - 2)), x = left + i * w + (w - bw) / 2, r = Math.min(4, bw / 2, H - y(c))
+    s.append(tip(svg("rect", { class: "hit", x: left + i * w, y: 0, width: w, height: H }), `${when_(from + i * size)}\n${c} step${c === 1 ? "" : "s"}`)); if (i) s.lastChild.setAttribute("tabindex", "-1")
+    if (c) s.append(svg("path", { class: "bar", d: `M${x} ${H}V${y(c) + r}Q${x} ${y(c)} ${x + r} ${y(c)}H${x + bw - r}Q${x + bw} ${y(c)} ${x + bw} ${y(c) + r}V${H}Z` })) })
+  for (const [x, t, a] of [[left, from, "start"], [W, now(), "end"]]) { const l = svg("text", { x, y: H + 15, "text-anchor": a }); l.textContent = when_(t); s.append(l) }
+  return el("div", "", s, el("p", "facts", `What the agents and the orchestrator say and do, per ${each}.`))
+}
+
+/* ---- which task needs which ---- */
+function graph() {
+  const T = S.tasks; if (!T.length) return nothing()
+  const by_ = new Map(T.map(t => [t.id, t])), needs = t => t.depends_on.filter(d => by_.has(d)), level = {}
+  const depth = (t, seen = []) => level[t.id] ??= seen.includes(t.id) ? 0 : Math.max(-1, ...needs(t).map(d => depth(by_.get(d), [...seen, t.id]))) + 1
+  T.forEach(t => depth(t)); const layers = []; T.forEach(t => (layers[level[t.id]] ||= []).push(t.id))
+  const links = T.flatMap(t => [...needs(t).map(d => [d, t.id, false]), ...(t.status !== "done" ? t.after || [] : []).filter(d => by_.has(d) && !needs(t).includes(d)).map(d => [d, t.id, true])])
+  const before = {}, via = links.map(([a, b]) => { const way = [a]; for (let i = level[a] + 1; i < level[b]; i++) { const gap = `${a}>${b}>${i}`; if (!layers[i].includes(gap)) layers[i].push(gap); way.push(gap) } way.push(b); way.forEach((x, i) => { if (i) (before[x] ||= []).push(way[i - 1]) }); return way })  // an arrow past a column gets a lane of its own there, so it never runs behind a task
+  const W = 196, H = 66, GX = 64, GY = 18, deep = id => by_.has(id) ? H : 6, size = l => l.reduce((s, id) => s + deep(id) + GY, -GY), high = Math.max(...layers.map(size)), mid = {}
+  layers.forEach((l, i) => { const m = id => (before[id] || []).reduce((s, d) => s + mid[d], 0) / Math.max(1, (before[id] || []).length); if (i) l.sort((a, b) => m(a) - m(b)); let y = (high - size(l)) / 2 + 3; for (const id of l) { mid[id] = y + deep(id) / 2; y += deep(id) + GY } })
+  const X = t => level[t.id] * (W + GX) + 3, Y = t => mid[t.id] - H / 2
+  const s = svg("svg", { width: layers.length * (W + GX) - GX + 6, height: high + 6, "aria-hidden": "true" }), one = by_.get(board.node), kin = new Set()
+  if (one) { const walk = (t, next) => next(t).forEach(o => { if (!kin.has(o.id)) { kin.add(o.id); walk(o, next) } }); walk(one, t => needs(t).map(d => by_.get(d))); const up_ = new Set(kin); kin.clear(); walk(one, t => T.filter(o => needs(o).includes(t.id))); up_.forEach(i => kin.add(i)); kin.add(one.id) }
+  const crit = S.ended ? [] : S.critical || []
+  links.forEach(([d, id, wait], n) => {
+    let x = X(by_.get(d)) + W, y = mid[d], path = `M${x} ${y}`
+    for (const stop of via[n].slice(1)) { const i = layers.findIndex(l => l.includes(stop)), x2 = i * (W + GX) + 3, y2 = mid[stop], k = (x2 - x) / 2; path += `C${x + k} ${y} ${x2 - k} ${y2} ${x2} ${y2}`; x = x2; y = y2; if (!by_.has(stop)) path += `H${x += W}` }
+    s.append(svg("path", { d: path, class: [crit.length > 1 && crit.includes(d) && crit.includes(id) ? "crit" : by_.get(d).status === "done" ? "met" : "", wait && "wait", one && !(kin.has(d) && kin.has(id)) && "dim"].filter(Boolean).join(" ") }))
+  })
+  const box = el("div", "", s, ...T.map(t => { const m = S.team.find(m => m.id === t.owner), b = el("button", "node " + shade(t) + (one && !kin.has(t.id) ? " dim" : ""), el("b", "", t.title), el("i", "", state(t) + ((t.hold ?? S.hold) && t.status !== "done" && t.status !== "cancelled" ? ", then asks you" : "")), el("i", "", m?.role || ""))
+    b.style.cssText = `left:${X(t)}px;top:${Y(t)}px`; b.title = t.title; b.dataset.k = "node" + t.id; b.setAttribute("aria-pressed", t === one); b.onclick = () => { board.node = t === one ? "" : t.id; board.key = ""; boardDraw() }; return b }))
+  box.style.cssText = `width:${s.getAttribute("width")}px;height:${s.getAttribute("height")}px`; const g = el("div", "", box); g.id = "graph"
+  const key = el("div", "key", ...[crit.length > 1 && ["line", "--work", "longest chain: it decides when everything is done"], ["line", "--soft", "needs work that is merged"], ["line", "--line", "needs work that isn't merged yet"], T.some(t => t.status !== "done" && t.after?.length) && ["line dash", "--line", "waits, because it failed alone"]].filter(Boolean).map(([c, v, text]) => { const k = el("s", c); k.style.setProperty("--c", `var(${v})`); return el("span", "", k, text) }))
+  return [card("What needs what", "from left to right", g, el("p", "", ""), key), one ? detail(one) : card("", "", empty("Choose a task to see what it needs and what is waiting for it."), live && !S.ended && may("approve") && S.status !== "idle" && holdAll())]
+}
+function detail(t) {
+  const go = el("button", "btn", "Open"), used = (S.usage || []).filter(u => u.task === t.id), names = ids => ids.map(i => task(i)?.title || i).join(", "), waits = S.tasks.filter(o => o.depends_on.includes(t.id)).map(o => o.id); go.onclick = () => { boardShut(); open(t.owner, t.id) }
+  return card(t.title, state(t), t.error && t.status !== "done" ? el("p", "facts", t.error) : null, el("p", "facts", [`${name(t.owner)} on ${t.agent}`, t.sent && `sent back ${t.sent}×`, t.handovers && `handed over ${t.handovers}×`, used.length && amount(used.reduce((s, u) => s + u.tokens, 0)) + " tokens"].filter(Boolean).join(", ")),
+    t.depends_on.length ? el("p", "facts", "Needs: " + names(t.depends_on)) : null, waits.length ? el("p", "facts", "Waiting for it: " + names(waits)) : null, holdBox(t), el("div", "prompt", t.prompt), go)
+}
+
+/* ---- who did what when ---- */
+function timeline() {
+  const T = S.tasks.filter(t => t.phases?.length || t.spans.length); if (!T.length) return nothing()
+  const start = t => t.phases?.[0]?.[1] || t.spans[0].start, from = S.created, to = Math.max(now(), from + 30), order = [...T].sort((a, b) => start(a) - start(b)), ROW_ = 40, top = 30
+  const room = Math.max(260, $("boardmain").clientWidth - (innerWidth > 900 ? 262 : 166)), W = Math.round(room * board.zoom), x = t => (t - from) / (to - from) * (W - 12) + 2, h = top + order.length * ROW_
+  const s = svg("svg", { width: W, height: h, class: "plot" }); s.style.width = W + "px"
+  const size = STEPS.find(z => (to - from) / z * 70 < W) || 86400
+  for (let t = Math.ceil(from / size) * size; t < to; t += size) { s.append(svg("line", { class: "grid", x1: x(t), x2: x(t), y1: top - 6, y2: h })); if (x(t) > 18 && x(t) < W - 24) { const l = svg("text", { x: x(t), y: 12, "text-anchor": "middle" }); l.textContent = new Date(t * 1000).toTimeString().slice(0, size < 60 ? 8 : 5); s.append(l) } }
+  order.forEach((t, i) => {
+    const y = top + i * ROW_ + 8, past = t.phases?.length ? t.phases : t.spans.flatMap(z => [["running", z.start], ["pending", z.end || to]]), go = () => { boardShut(); open(t.owner, t.id) }
+    past.forEach(([what, a], j) => { const kind = PHASE[what], b = Math.min(past[j + 1]?.[1] ?? to, to); if (!kind) return
+      const same = PHASE[past[j - 1]?.[0]] === kind; if (same) return; let end = b, k = j + 1; while (PHASE[past[k]?.[0]] === kind) { end = Math.min(past[k + 1]?.[1] ?? to, to); k++ }
+      const w = Math.max(2, x(end) - x(a) - 2), r = tip(svg("rect", { x: x(a), y, width: w, height: 20, rx: Math.min(4, w / 2), fill: `var(--b-${kind})` }), `${t.title}\n${PHASES[kind]}: ${span(end - a)}\n${when_(a)} to ${end === to && !S.ended ? "now" : when_(end)}`); r.dataset.k = `${t.id}.${j}`; r.onclick = go; s.append(r) })
+    const last = past.at(-1); if (["done", "failed", "cancelled", "blocked"].includes(t.status) && last) s.append(tip(svg("circle", { class: "end" + (t.status === "done" ? "" : " lost"), cx: Math.min(W - 7, x(last[1]) + 5), cy: y + 10, r: 6 }), `${t.title}\n${state(t)} at ${when_(last[1])}${t.status !== "done" && t.error ? "\n" + line(t.error, 120) : ""}`))
+  })
+  const marks = events.filter(e => ["plan", "ask", "rollback", "result"].includes(e.kind) || e.kind === "team" && /approved the plan/.test(e.text))
+  for (const e of marks) { const c = Math.max(6, Math.min(W - 8, x(e.t))); s.append(tip(svg("path", { class: "mark", d: `M${c} ${top - 13}l6 6l-6 6l-6 -6Z` }), `${e.tell?.[1] || line(e.text, 80)}\n${when_(e.t)}`)) }
+  if (!S.ended) s.append(svg("line", { class: "now", x1: x(to), x2: x(to), y1: top - 6, y2: h }))
+  const names = el("div", "names", el("div", "", ""), ...order.map(t => { const b = el("button", "", el("b", "", t.title), el("i", "", name(t.owner))); b.title = t.title; b.onclick = () => { boardShut(); open(t.owner, t.id) }; return b }))
+  const zoom = (text, label, z) => { const b = el("button", "", text); b.setAttribute("aria-label", label); b.dataset.k = "zoom" + label; b.disabled = z < 1 || z > 32; b.onclick = () => { board.zoom = z; board.key = ""; boardDraw() }; return b }
+  return [card("Timeline", "", el("div", "pick", el("div", "key", ...Object.entries(PHASES).map(([k, text]) => { const c = el("s"); c.style.setProperty("--c", `var(--b-${k})`); return el("span", "", c, text) })), el("div", "seg", zoom("–", "Zoom out", board.zoom / 2), zoom("Fit", "Show everything", 1), zoom("+", "Zoom in", board.zoom * 2))), el("p", "", ""),
+    el("div", "gantt", names, el("div", "lanes", s)), el("p", "facts", "A dot is where work was merged or stopped, a diamond something about the whole run. Choose a bar to open the task.")),
+    card("In numbers", "", table([["Task", "t"], ["Started", ""], ...Object.values(PHASES).map(x => [x[0].toUpperCase() + x.slice(1), ""]), ["Now", "l"]], order.map(t => [el("span", "", t.title, el("small", "", name(t.owner))), when_(start(t)), ...Object.keys(PHASES).map(k => { const s = stretch(t, k, to); return s >= .5 ? span(s) : null }), state(t)])))]
+}
+
+/** How long a task spent being built, checked and so on. */
+const stretch = (t, kind, to) => { const p = t.phases?.length ? t.phases : t.spans.flatMap(z => [["running", z.start], ["pending", z.end || to]]); return p.reduce((s, [what, a], i) => s + (PHASE[what] === kind ? (p[i + 1]?.[1] ?? to) - a : 0), 0) }
+
+/* ---- what it takes ---- */
+const doer = w => w === "orchestrator" ? "Orchestrator" : w === "opinion" ? "Second opinions" : w === "qa" ? "Trying it out" : S.team.find(m => m.id === w)?.role || w || "Other"
+function costs() {
+  const U = S.usage || []; if (!U.length) return nothing()
+  const sum = (list, k) => list.reduce((s, u) => s + u[k], 0), unit = board.unit, show = v => unit === "cost" ? money(v) : amount(v)
+  const group = (key, label) => { const m = new Map(); for (const u of U) m.set(key(u), [...m.get(key(u)) || [], u]); return [...m].map(([k, list]) => [label(k), sum(list, unit), list]).filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]) }
+  const bars = rows => { const most = rows[0]?.[1] || 1; return rows.length ? el("div", "bars", ...rows.map(([label, v, list]) => { const s = el("s"); s.style.width = v / most * 100 + "%"; const r = el("div", "", el("b", "", label), el("i", "", show(v)), s); return tip(r, `${label}\n${amount(sum(list, "tokens"))} tokens\n${sum(list, "cost") ? money(sum(list, "cost")) : "no cost"} reported\n${sum(list, "turns")} turns`) })) : empty("None of these agents' tools report a cost.") }
+  const silent = [...new Set(U.filter(u => !u.cost && u.tokens).map(u => u.agent))], lent = sum(U.filter(u => u.lender), "cost")
+  return [tiles([["Tokens", amount(sum(U, "tokens")), "in and out"], ["Reported cost", money(sum(U, "cost")), lent ? `${money(lent)} of it teammates'` : silent.length ? "not the whole bill" : ""], ["Per merged task", S.tasks.some(t => t.status === "done") ? show(sum(U, unit) / S.tasks.filter(t => t.status === "done").length) : "–", unit === "cost" ? "reported" : "tokens"], ["Turns", String(sum(U, "turns")), sum(U, "failed") ? `${sum(U, "failed")} failed` : "none failed"]]),
+    el("div", "pick", seg("Show", { tokens: "Tokens", cost: "Cost" }, unit, k => board.unit = k), silent.length ? el("span", "facts", `${silent.join(", ")}: no cost reported, so it only counts in tokens.`) : null),
+    el("div", "cols", card("By agent", "", bars(group(u => u.who, doer))), card("By task", "with its tests and reviews", bars(group(u => u.task, k => k ? task(k)?.title || k : "The whole project")))),
+    card("Every part", "", table([["Agent", "l"], ["Task", "t"], ["Runs on", "l"], ["Turns", ""], ["Time", ""], ["Tokens", ""], ["Cost", ""]], [...U].sort((a, b) => b.tokens - a.tokens).map(u => [doer(u.who), u.task ? task(u.task)?.title || u.task : "The whole project", u.agent + (u.lender ? ` (${u.lender})` : ""), String(u.turns), span(u.seconds), u.tokens ? u.tokens.toLocaleString() : null, u.cost ? money(u.cost) : null])))]
+}
+
+/* ---- how models do ---- */
+const VENDOR = { claude: "Anthropic", codex: "OpenAI", gemini: "Google", agy: "Google", grok: "xAI" }
+function here_() {
+  const out = {}
+  for (const t of S.tasks) for (const m of new Set(t.spans.map(x => x.agent))) {
+    const mine = (S.usage || []).filter(u => u.task === t.id && u.agent === m && !["orchestrator", "opinion", "qa"].includes(u.who)), tokens = mine.reduce((s, u) => s + u.tokens, 0), cost = mine.reduce((s, u) => s + u.cost, 0), merged = t.status === "done" && t.agent === m, over = merged || shade(t) === "bad" || t.agent !== m
+    const r = out[m] ||= { merged: 0, gave_up: 0, first_time: 0, sent_back: 0, minutes: 0, tokens: 0, counted: 0, cost: 0, priced: 0 }; if (!over) continue
+    r.merged += merged; r.gave_up += !merged; r.first_time += merged && first(t); r.sent_back += t.agent === m ? t.sent || 0 : 0; r.minutes += t.spans.filter(x => x.agent === m).reduce((s, x) => s + (x.end || now()) - x.start, 0) / 60; r.tokens += tokens; r.counted += tokens > 0; r.cost += cost; r.priced += cost > 0
+  }
+  return out
+}
+function compare() {
+  const all = board.scope === "all" || !S.tasks.length, data = all ? board.past?.models || {} : here_(), n = r => (r.merged || 0) + (r.gave_up || 0)
+  const rows = Object.entries(data).filter(([, r]) => n(r)).sort((a, b) => n(b[1]) - n(a[1])), cli = m => S.agents?.[m]?.cli
+  const meter = (a, b) => { const s = el("s"); s.style.width = a / b * 100 + "%"; return el("span", "", el("span", "meter", s), `${a} of ${b}`) }
+  const runs = board.past?.runs || []
+  return [S.tasks.length ? el("div", "pick", seg("Which work", { run: "This run", all: "All projects on this computer" }, all ? "all" : "run", k => board.scope = k)) : null,
+    card("Models compared", all ? "every task so far" : "tasks that are over", rows.length ? table([["Model", "l"], ["Right the first time", "l"], ["Taken away", ""], ["Sent back per task", ""], ["Time per task", ""], ["Tokens per task", ""], ["Cost per task", ""]],
+      rows.map(([m, r]) => [el("span", "", m, el("small", "", [VENDOR[cli(m)], S.agents?.[m]?.model !== m && S.agents?.[m]?.model].filter(Boolean).join(", "))), meter(r.first_time || 0, n(r)), String(r.gave_up || 0), ((r.sent_back || 0) / n(r)).toFixed(1), span((r.minutes || 0) / n(r) * 60), r.counted ? amount(r.tokens / r.counted) : null, r.priced ? money(r.cost / r.priced) : null])) : empty(all && !board.past ? "Looking." : "No task is finished yet."),
+      rows.length ? el("p", "facts", "Harder tasks need more tries, and the orchestrator gives them to stronger models, so a lower number doesn't make a model worse. A dash means its tool doesn't report that.") : null),
+    runs.length ? card("Runs of this project", "newest first", table([["What was asked", "t"], ["When", "l"], ["How it ended", "l"], ["Merged", ""], ["Right the first time", ""], ["Took", ""], ["Tokens", ""], ["Cost", ""]], runs.slice(0, 50).map(r => { const b = el("button", "all", r.goal || r.id); b.style.cssText = "border:0;background:none;padding:0;text-align:left;font-weight:600;text-decoration:underline;text-underline-offset:3px"; b.onclick = () => { board.run = r.id; board.find = ""; board.group = ""; board.hits = null; board.tab = "past"; boardDraw() }
+      return [b, day(r.created), r.id === S.id && !S.ended ? "running" : (SAYS[r.status] || r.status) + (r.landed ? ", landed" : ""), `${r.merged} of ${r.tasks}`, r.merged ? `${r.first} of ${r.merged}` : null, r.ended ? span(r.ended - r.created) : null, r.tokens ? amount(r.tokens) : null, r.cost ? money(r.cost) : null] }))) : null]
+}
+
+/* ---- a terminal for each agent ---- */
+const SHELL = /^(?:\w*(?:bash|shell|terminal|exec)\w*): /i
+function terminals() {
+  const main = $("boardmain"); let box = $("terms"); board.key = ""
+  if (!box) { box = el("div"); box.id = "terms"; main.replaceChildren(box) }
+  const who = [...crew().map(m => m.id), "lead"]
+  for (const x of [...box.children]) if (!who.includes(x.dataset.who)) x.remove()
+  if (!who.includes(board.big)) board.big = ""
+  box.className = board.big ? "one" : ""
+  for (const id of who) {
+    let x = [...box.children].find(c => c.dataset.who === id)
+    if (!x) { const b = el("button", "", "Enlarge"); x = el("section", "term", el("header", "", el("h3"), b), el("pre")); x.dataset.who = id; x.dataset.at = 0; x.dataset.run = S.id; b.onclick = () => { board.big = board.big === id ? "" : id; terminals(); const p = x.querySelector("pre"); p.scrollTop = p.scrollHeight }; x.querySelector("pre").tabIndex = 0; box.append(x) }
+    if (x.dataset.run !== S.id) { x.dataset.run = S.id; x.dataset.at = 0; x.querySelector("pre").replaceChildren() }
+    const m = S.team.find(m => m.id === id), t = m && S.tasks.find(t => t.owner === id && active(t)), h = x.querySelector("h3"), pre = x.querySelector("pre"), says = m ? `${m.role}|${t?.agent || m.agent}, ${t ? doing(t) : "idle"}` : `Orchestrator|${S.orchestrator}`
+    x.classList.toggle("big", board.big === id); set(x.querySelector("button"), board.big === id ? "Show all" : "Enlarge"); x.querySelector("button").setAttribute("aria-label", `${board.big === id ? "Show all" : "Enlarge"}: ${m?.role || "Orchestrator"}`)
+    if (h.dataset.for !== says) { h.dataset.for = says; h.replaceChildren(says.split("|")[0] + " ", el("i", "", says.split("|")[1])); pre.setAttribute("aria-label", says.split("|")[0]) }
+    x.style.setProperty("--lamp", t ? { work: "#ffb651", check: "#7fc6ff", merge: "#67d8a0" }[TONE[t.status]] : id === "lead" && !S.ended && S.status !== "idle" ? "#7fc6ff" : "#4a6068")
+    const from = Math.max(Number(x.dataset.at), 0), stick = !from || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40, own = new Set(S.tasks.filter(t => t.owner === id).map(t => t.id))
+    const add = events.slice(from).filter(e => ["text", "tool", "out", "warn", "error"].includes(e.kind) && (id === "lead" ? e.lead || !e.task : own.has(e.task) && !e.lead)); x.dataset.at = events.length
+    if (add.length || !from) pre.querySelector(".off")?.remove()
+    pre.append(...add.slice(-400).map(e => e.kind === "tool" && SHELL.test(e.text) ? el("div", "cmd", "$ " + e.text.replace(SHELL, "")) : el("div", e.kind, e.kind === "tool" ? "> " + e.text : e.text)))
+    while (pre.childElementCount > 400) pre.firstChild.remove()
+    if (!pre.childElementCount) pre.append(el("div", "off", m ? "Nothing yet." : "It hasn't run anything yet."))
+    if (stick) pre.scrollTop = pre.scrollHeight
+  }
+}
+
+/* ---- everything that happened, and finding it again ---- */
+const GROUPS = { "": "Everything", talk: "What was said", work: "Work", checks: "Tests and reviews", problems: "Problems" }
+const KIND = { goal: "You asked", plan: "The plan", result: "The result", talk: "Conversation", decision: "Decided", step: "Step", team: "Team", done: "Merged", rollback: "Went back", test: "Tests", verify: "Check", review: "Review", revise: "Sent back", opinion: "Second opinion", qa: "Tried out", audit: "Dependencies", ask: "Asked you", warn: "Warning", error: "Failed", text: "Said while working", tool: "Did" }
+function activity() {
+  const main = $("boardmain"); board.key = ""
+  if (board.run === null) board.run = S.goal ? S.id : ""
+  if (!$("find")) {
+    const find = el("input"), group = el("select"), runs = el("select"), list = el("section", "card"); find.id = "find"; find.type = "search"; find.placeholder = "Search what was said and done"; find.setAttribute("aria-label", find.placeholder); find.value = board.find; group.setAttribute("aria-label", "Kind"); runs.setAttribute("aria-label", "Runs"); runs.id = "runs"; group.id = "group"; list.append(Object.assign(el("div"), { id: "hits" }))
+    group.append(...Object.entries(GROUPS).map(([k, t]) => new Option(t, k))); group.value = board.group
+    let later; find.oninput = () => { board.find = find.value; clearTimeout(later); later = setTimeout(look_, 250) }; group.onchange = () => { board.group = group.value; look_() }; runs.onchange = () => { board.run = runs.value; look_() }
+    main.replaceChildren(el("div", "pick", find, group, runs), list); board.hits = null
+    if (role === "host") api("/api/past").then(d => { board.past = d; choose() }).catch(() => {})
+  }
+  choose()
+  if (!board.hits || board.run === S.id && board.seen !== events.length && Date.now() - board.wait > 3000) look_()
+}
+function choose() {
+  const runs = $("runs"); if (!runs) return
+  runs.hidden = role !== "host"; const list = [["", "All runs"], ...(S.goal ? [[S.id, "This run"]] : []), ...(board.past?.runs || []).filter(r => r.id !== S.id).map(r => [r.id, `${day(r.created)}: ${line(r.goal, 50)}`])], key = JSON.stringify(list)
+  if (runs.dataset.for !== key) { runs.dataset.for = key; runs.replaceChildren(...list.map(([k, t]) => new Option(t, k))) } runs.value = board.run
+}
+let asking = 0
+async function look_() {
+  const mine = ++asking, q = new URLSearchParams({ q: board.find, group: board.group, run: board.run || "" }); board.wait = Date.now(); board.seen = events.length; board.hits ||= []
+  try { const d = await api("/api/search?" + q); if (mine !== asking) return; board.hits = d.hits; board.more = d.more; found() } catch (e) { if (mine === asking && $("hits")) $("hits").replaceChildren(empty("The search didn't work: " + e.message)) }
+}
+function lit(text) {
+  const words = board.find.trim().split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")); if (!words.length) return [text]
+  return text.split(new RegExp(`(${words.join("|")})`, "gi")).map((x, i) => i % 2 ? el("mark", "", x) : x)
+}
+function found() {
+  const box = $("hits"); if (!box) return
+  if (!board.hits.length) return box.replaceChildren(empty(board.find ? "Nothing found. Every word has to appear in the same message." : "Nothing has happened yet."))
+  let run = "", when = ""; const out = []
+  for (const h of board.hits) {
+    if (!board.run && h.run !== run) { run = h.run; out.push(el("h3", "", h.run === S.id ? "This run: " : "", h.goal)) }
+    const you = h.kind === "chat" && h.text.startsWith("you: "), who = h.kind === "msg" ? `${h.from} to ${h.to.join(", ")}` : h.kind === "chat" ? you ? person(h.by || "") : "Orchestrator" : KIND[h.kind] || h.kind
+    const text = h.kind === "chat" ? h.text.replace(/^(you|orchestrator): /, "") : h.text, own = h.run === S.id, t = own && task(h.task), d = new Date(h.t * 1000).toDateString()
+    const b = el(t || !own || board.find ? "button" : "div", "hit" + (board.at === h.run + h.n ? " here" : ""), el("time", "", d !== new Date().toDateString() && d !== when ? day(h.t) : at_(h.t)), el("div", "", el("b", "", who), h.title ? el("small", "", " " + h.title) : null, el("p", "", ...lit(text)))); when = d
+    b.onclick = t && !board.find ? () => { boardShut(); open(t.owner || "lead", t.id) } : b.tagName === "BUTTON" ? () => { if (!board.find && board.run) return; board.at = h.run + h.n; board.run = h.run; board.find = $("find").value = ""; board.group = $("group").value = ["text", "tool"].includes(h.kind) ? "" : board.group; choose(); look_().then(() => box.querySelector(".here")?.scrollIntoView({ block: "center" })) } : null
+    out.push(b)
+  }
+  if (board.more) out.push(el("p", "facts", "Only the newest 200 are shown. Search for something more specific to see older ones."))
+  box.replaceChildren(...out)
+}
