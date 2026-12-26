@@ -146,6 +146,7 @@ jobs:
           "$RUNNER_TEMP/lender" check | tee said.txt; [ "$(grep -c ' auth: ' said.txt)" = 8 ]
           cd tests && AGENTOS_PHONE_APP="$RUNNER_TEMP/lender" PYTHONPATH=.. python -m unittest -v test_agentos.PhoneTests
       - name: The app
+        if: '!cancelled()'
         run: python tests/real_iphone.py shots
       - uses: actions/upload-artifact@v4
         if: always()

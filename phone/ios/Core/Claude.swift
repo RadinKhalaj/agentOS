@@ -45,7 +45,8 @@ final class Claude: Brain {
             case "content_block_delta":
                 let d = e["delta"] as? JSON
                 for (type, field) in [("text_delta", "text"), ("thinking_delta", "thinking"), ("signature_delta", "signature")] where str(d, "type") == type {
-                    blocks[at]?[field] = str(blocks[at], field) + str(d, field)
+                    let all = str(blocks[at], field) + str(d, field)
+                    blocks[at]?[field] = all
                 }
                 if str(d, "type") == "input_json_delta" { inputs[at, default: ""] += str(d, "partial_json") }
             case "message_delta":
