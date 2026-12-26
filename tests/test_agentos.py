@@ -1453,7 +1453,7 @@ class PhoneTests(Base):
         cls.host = "127.0.0.1"
         if on_phone := os.environ.get("AGENTOS_PHONE_DEX"):  # already on an emulator, where Android's own Java runs it
             cls.host = "10.0.2.2"  # this computer, seen from there
-            cls.java = ["adb", "shell", f"CLASSPATH={on_phone}", "app_process", "/", "io.github.radinkhalaj.agentos.PhoneLender"]
+            cls.java = [shutil.which("adb"), "shell", f"CLASSPATH={on_phone}", "app_process", "/", "io.github.radinkhalaj.agentos.PhoneLender"]
             return
         jar = os.environ.get("AGENTOS_JSON_JAR", "")  # org.json, which Android has built in
         if not jar or not shutil.which("javac"):
