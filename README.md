@@ -158,7 +158,8 @@ By default everything runs on the host's logins. Teammates who have AgentOS and 
 agentos join "the link"
 ```
 
-**Use my accounts** on their page shows the full command. While it keeps running:
+**Connect my Claude** on their page shows the full command. On a new computer, `agentos connect "the link"` does the same step by
+step, signing in to Claude, Codex and GitHub first. While it keeps running:
 
 - **What someone asks for is done by their own agents**, on their own computer, with their own plan or API key. Where they
   don't have an agent, or it has hit its limit, the host's is used. Where the host can't either, another teammate's.
@@ -172,6 +173,36 @@ agentos join "the link"
 
 Planning, tests and reviews run on the host's account, because they decide what gets merged. Only if the host's can't be used does a
 teammate's take over. The host needs at least one agent CLI of their own to start. If someone's computer drops out, another account goes on with their tasks.
+
+#### From a phone or tablet
+
+Everything works in the phone's browser. To also bring your own Claude, there are two ways:
+
+| You have | Do this | Works with |
+|---|---|---|
+| a Claude or ChatGPT **subscription** | **Connect my Claude** in the browser, on iPhone and Android. It opens a cloud computer on your own GitHub account ([Codespaces](https://github.com/features/codespaces)) with Claude Code, Codex and AgentOS installed. Paste your link there and sign in. | links that work **From anywhere** |
+| an Anthropic **API key** | the Android app, below. Claude then works from the phone itself. | any link |
+
+GitHub accounts include free hours for the cloud computer each month. It stops 30 minutes after you last used it and nothing ran,
+which you can [change](https://github.com/settings/codespaces). Open it again there to go on, and delete it there when you're done. Its login to Claude is on that computer, so treat it like your own.
+
+**The Android app** (Android 10 or later) opens sessions, keeps you connected, and notifies you when the plan is ready, the
+orchestrator writes or the project is finished. Share the session's link to it from any chat app, or paste it. If you add an
+Anthropic API key:
+
+- What you ask for is done by Claude from your phone, on your key's account. The key is kept encrypted on the phone and only sent to
+  Anthropic. The session's page, which comes from the host's computer, never gets it.
+- Claude can read and change the project's files there, but not run commands. The host's computer runs the tests, as always.
+- Your phone doesn't push to GitHub, so finished work goes out from the host's computer, unless you're also connected from a computer.
+
+To get the app, open the newest successful run under [Actions](https://github.com/RadinKhalaj/agentOS/actions/workflows/test.yml),
+download **agentos-android**, unzip it and open `agentos.apk` on the phone. Android asks you to allow installing it. Or build it with
+`python phone/build.py`, which needs a JDK and the Android SDK. Android only updates an app that is signed with the same key, so to
+offer updates, add a signing key as the repository secrets `ANDROID_KEY` (a PKCS12 file in base64) and `ANDROID_KEY_PASSWORD`. Without
+them each build has a new key, and you have to uninstall the old app first.
+
+There is no iPhone app. Apple only lets an app reach other people's iPhones through a paid developer account. The browser does
+everything else the app does, except notifications and working with an API key from the phone.
 
 ### Until it passes
 
@@ -336,6 +367,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `talks.py` | conversations between agents |
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
 | `lend.py` | teammates working with their own agents, accounts and GitHub logins |
+| `phone/` | the Android app. `.devcontainer/` is the cloud computer behind **Connect my Claude** |
 | `sandbox.py` | containers for setup, checks and tests |
 | `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |

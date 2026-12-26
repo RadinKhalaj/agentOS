@@ -5,6 +5,9 @@ done by their own agents, with their own login or API key. Where they lack an ag
 host lacks it too, another teammate's. Keys never travel: only the task, the project's files and the result do. Files
 git ignores, like .env, don't travel either.
 
+A phone can lend too: the Android app (see phone/) does the work itself through an API, without git or a shell. It gets the
+files as they are and sends back the ones it changed.
+
 If they agree, the finished result of what they asked for is also pushed to GitHub from their computer, as them.
 
 The host never says what to execute, only which of the offered agents to ask and what. And what comes back is
@@ -77,6 +80,54 @@ def unpack(wt: Path, data: str) -> None:
     _git(wt, "index-pack", "--stdin", "--fix-thin", "--strict", data=base64.b64decode(data, validate=True))
 
 
+def files_of(wt: Path, commit: str) -> list[dict]:
+    """A commit's files for a helper without git. Big ones are only named."""
+    out, total = [], 0
+    for line in _git(wt, "ls-tree", "-r", "-l", "-z", commit).decode("utf-8", "replace").split("\0")[:-1]:
+        about, path = line.split("\t", 1)
+        mode, kind, sha, size = about.split()
+        size = int(size) if size.isdigit() else 0
+        if kind != "blob" or mode == "120000":
+            continue
+        f = {"path": path, "size": size}
+        if size <= 400_000 and total + size <= 12_000_000:
+            total += size
+            f["sha"] = sha
+        out.append(f)
+    wanted = [f["sha"] for f in out if "sha" in f]
+    data, at, texts = _git(wt, "cat-file", "--batch", data="".join(f"{s}\n" for s in wanted).encode()), 0, []
+    for _ in wanted:
+        end = data.index(b"\n", at)
+        size = int(data[at:end].split()[2])
+        texts.append(base64.b64encode(data[end + 1:end + 1 + size]).decode())
+        at = end + size + 2
+    for f in out:
+        if "sha" in f:
+            del f["sha"]
+            f["data"] = texts.pop(0)
+    return out
+
+
+def with_changes(wt: Path, base: str, changes: list) -> str:
+    """`base` with the files a helper changed ({path, data}, or no data if deleted), as a commit. Git itself refuses
+    paths that lead out of the project or into .git."""
+    modes = {p: m.split()[0] for m, _, p in (x.partition("\t") for x in _git(wt, "ls-tree", "-r", "-z", base).decode("utf-8", "surrogateescape").split("\0") if x)}
+    with tempfile.TemporaryDirectory(prefix="agentos-") as tmp:
+        env = {**ME, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        _git(wt, "read-tree", base, env=env)
+        for c in changes:
+            path, data = str(c["path"]), c.get("data")
+            if modes.get(path, "100644") not in ("100644", "100755"):
+                raise g.GitError(f"{path} isn't a normal file")
+            if data is None:
+                _git(wt, "update-index", "--force-remove", "--", path, env=env)
+            else:
+                sha = _git(wt, "hash-object", "-w", "--stdin", data=base64.b64decode(data, validate=True)).decode().strip()
+                _git(wt, "update-index", "--add", "--cacheinfo", f"{modes.get(path, '100644')},{sha},{path}", env=env)
+        tree = _git(wt, "write-tree", env=env).decode().strip()
+        return _git(wt, "commit-tree", tree, "-p", base, "-m", "snapshot", env=env).decode().strip()
+
+
 def bring_in(wt: Path, base: str, result: str) -> None:
     """Make a checkout that still looks like `base` look like `result`."""
     if not re.fullmatch(r"[0-9a-f]{40,64}", result):
@@ -111,6 +162,7 @@ class Helper:
     more: set[str]  # those of `agents` that are only used when someone picks them
     author: dict | None = None  # who their commits are by
     pushes: str = ""  # the branch they agreed to push to
+    plain: bool = False  # it has no git, so it gets plain files
     queue: list[Job] = field(default_factory=list)
     jobs: dict[str, Job] = field(default_factory=dict)
     seen: float = 0
@@ -144,7 +196,7 @@ class Helpers:
         with self.lock:
             if old := self.all.get(name):  # it was restarted, so it knows nothing of what it was doing
                 self._drop(old)
-            self.all[name] = Helper(name, agents, more, author if all(author.values()) else None, str(d.get("pushes") or ""), seen=time.time())
+            self.all[name] = Helper(name, agents, more, author if all(author.values()) else None, str(d.get("pushes") or ""), bool(d.get("plain")), seen=time.time())
 
     def _drop(self, h: Helper) -> None:
         h.left = True
@@ -230,7 +282,7 @@ class Helpers:
             return Result().fail(f"{agent.lender}'s computer isn't connected", cli, faults.AWAY)
         try:
             base = await asyncio.to_thread(snapshot, turn.cwd)
-            files = await asyncio.to_thread(pack, turn.cwd, base)
+            files = await asyncio.to_thread(files_of if h.plain else pack, turn.cwd, base)
         except g.GitError as e:
             return Result().fail(str(e), cli, faults.CRASH)
         done = await self._do(h, {
@@ -262,9 +314,13 @@ class Helpers:
         r.data = d.get("data") if isinstance(d.get("data"), dict) else None
         if d.get("files") and not turn.readonly:  # also when it failed: half the work is better than none
             try:
-                unpack(turn.cwd, d["files"])
-                bring_in(turn.cwd, base, str(d.get("commit")))
-            except (g.GitError, ValueError, OSError) as e:
+                if isinstance(d["files"], list):
+                    result = with_changes(turn.cwd, base, d["files"])
+                else:
+                    unpack(turn.cwd, d["files"])
+                    result = str(d.get("commit"))
+                bring_in(turn.cwd, base, result)
+            except (g.GitError, ValueError, OSError, KeyError, TypeError, AttributeError) as e:
                 return r.fail(f"its files couldn't be used: {e}", cli, faults.CRASH)
         if not d.get("ok"):
             return r.fail(str(d.get("error") or "it failed")[:2000], cli, d["kind"] if d.get("kind") in faults.ADVICE else "")
@@ -301,6 +357,7 @@ class Link:
         if not m:
             raise Refused("that isn't a link from AgentOS's Share button. Put it in quotes")
         self.base, self.token, pin = m[1], m[2], m[3]
+        self.nearby = bool(pin)  # only works on the host's own network
         if not self.base.startswith("https://") and not re.match(r"http://(127\.0\.0\.1|localhost):", self.base):
             raise Refused("that link isn't encrypted")
         handlers = []
@@ -429,8 +486,12 @@ class Lender:
 
         async def tell():
             nonlocal stopped
+            since = said = time.time()
             while True:
                 await asyncio.sleep(1)
+                if time.time() - said > 300:  # a cloud computer that prints nothing for long is taken for idle and stopped
+                    said = time.time()
+                    self.say(f"{d.get('agent', 'push')}: still working ({(said - since) / 60:.0f} min)")
                 new, events[:] = events[:], []
                 if (await self._post("/api/lend/report", {"job": d["id"], "events": new}))["cancel"]:
                     stopped = True

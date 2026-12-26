@@ -5,3 +5,4 @@ dist/
 .venv/
 .agentos/
 .env
+*.apk

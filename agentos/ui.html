@@ -32,7 +32,7 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 #here { display: flex; gap: 4px; } #here span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--raise); } #here .watch { color: var(--soft); background: none; border: 1px dashed var(--line); }
 dialog { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 20px 22px; } dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin: 0 0 6px; font-size: 19px; } dialog p { margin: 0 0 14px; color: var(--soft); } dialog .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } dialog .acts .last { margin-left: auto; }
-dialog .guest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 12px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } dialog .guest label { display: inline; margin: 0; font-weight: 400; } dialog .guest input { flex: none; } dialog .guest .btn { margin-left: auto; } #print { overflow-wrap: anywhere; font-size: 12px; } dialog { max-height: 90vh; overflow: auto; }
+dialog h3 { font-size: 14px; margin: 18px 0 2px; } dialog ol { margin: 6px 0; padding-left: 20px; } dialog a.btn { text-decoration: none; color: inherit; } #cloudyes .dim { margin-top: 10px; } dialog .guest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 12px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } dialog .guest label { display: inline; margin: 0; font-weight: 400; } dialog .guest input { flex: none; } dialog .guest .btn { margin-left: auto; } #print { overflow-wrap: anywhere; font-size: 12px; } dialog { max-height: 90vh; overflow: auto; }
 dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad { color: var(--bad); }
 .said.you b { color: var(--soft); }
 .stat { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -182,8 +182,13 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
     <div id="guests"></div><p id="print" class="dim"></p></div>
   <p id="sharebad" role="alert" hidden></p><div class="acts"><button class="btn" id="unshare" data-share="off">Stop sharing</button><button class="btn last" id="sharedone">Close</button></div></dialog>
 <dialog id="join" aria-labelledby="jointitle"><form method="dialog"><h2 id="jointitle">Join the session</h2><p>Your name shows next to what you say and change.</p><div class="row"><input id="myname" required maxlength="40" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="btn go">Join</button></div></form></dialog>
-<dialog id="own" aria-labelledby="owntitle"><h2 id="owntitle">Use your own accounts</h2><p>Run this in a terminal on your computer. What you ask for is then done by your own Claude, Codex, Gemini or Grok, and pushed with your own GitHub login if you agree. Your logins and keys stay on your computer.</p>
-  <div class="row"><input id="owncmd" readonly aria-label="Command"><button class="btn go" data-copy="owncmd">Copy</button></div><p>You need AgentOS and at least one agent CLI installed. For any agent you don't have, the host's is used, or another teammate's.</p><div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
+<dialog id="own" aria-labelledby="owntitle"><h2 id="owntitle">Connect your own Claude</h2><p>What you ask for is then done by your own Claude, Codex or Gemini, and pushed with your own GitHub login if you agree. Your logins stay on the computer you sign in on. For any agent you don't have, the host's is used, or another teammate's.</p>
+  <h3>On your computer</h3><p>With AgentOS and an agent CLI installed, run this and keep it open:</p>
+  <div class="row"><input id="owncmd" readonly aria-label="Command"><button class="btn" data-copy="owncmd">Copy</button></div>
+  <h3>Only a phone or tablet</h3><p id="cloudno">This needs a link that works from anywhere. Ask the host to press Share, then From anywhere.</p>
+  <div id="cloudyes"><p>Use a small cloud computer on your own GitHub account. It has everything installed and asks you to sign in to Claude.</p><ol><li>Copy your link. It's yours alone, so don't send it to anyone.</li><li>Open the cloud computer and wait until its terminal asks for the link.</li><li>Paste it, then sign in.</li></ol>
+  <div class="acts"><button class="btn go" id="ownlink">Copy my link</button><a class="btn" id="cloud" target="_blank" rel="noopener noreferrer" href="https://codespaces.new/RadinKhalaj/agentOS?quickstart=1">Open the cloud computer</a></div><p class="dim">GitHub includes some free hours each month and stops it when it's idle. Delete it when you're done.</p></div>
+  <div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
 let token = sessionStorage.getItem("agentos-key:" + invite) || invite
@@ -431,7 +436,7 @@ function draw() {
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${S.tokens < 1000 ? S.tokens : (S.tokens / 1000).toFixed(0) + "k"} tokens`)
   $("home").hidden = !home && !(role && role !== "host" && inApp); set($("home"), home ? "Projects" : "Leave")
-  $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Using your accounts" : "Use my accounts"); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
+  $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API key" : "Connect my Claude"); $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
   $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
@@ -475,6 +480,7 @@ $("home").onclick = () => { leaving = true; if (home) location.href = home; else
 addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.status !== "idle" && !leaving) e.preventDefault() })
 
 /* ---- working together ---- */
+const inPhone = navigator.userAgent.includes("AgentOSPhone")  // our Android app, which has its own screen for keys
 const guest = () => role ? role !== "host" : location.protocol === "https:" || !["127.0.0.1", "localhost"].includes(location.hostname)
 let sharebusy = false
 function sharing() {
@@ -491,7 +497,10 @@ function sharing() {
       row.append(out); return row })) }
   for (const k of ["team", "watch"]) if ($(k + "link").value !== share[k]) $(k + "link").value = share[k]
 }
-$("mineown").onclick = () => $("own").showModal(); $("owndone").onclick = () => $("own").close()
+const copy = async (text, b) => { const was = b.textContent; try { await navigator.clipboard.writeText(text) } catch { const t = el("textarea"); t.value = text; b.after(t); t.select(); document.execCommand("copy"); t.remove() }
+  b.textContent = "Copied"; setTimeout(() => b.textContent = was, 1500) }
+$("ownlink").onclick = e => copy(`${location.origin}/#${token}`, e.target)
+$("mineown").onclick = () => { if (inPhone) location.href = "agentos://keys"; else $("own").showModal() }; $("owndone").onclick = () => $("own").close()
 $("share").onclick = () => $("sharing").showModal(); $("sharedone").onclick = () => $("sharing").close()
 for (const b of document.querySelectorAll("[data-share]")) b.onclick = async () => {
   const label = b.textContent; sharebusy = true; b.textContent = b.dataset.share === "off" ? "Stopping" : "Opening"; for (const x of document.querySelectorAll("[data-share]")) x.disabled = true
@@ -519,8 +528,8 @@ $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").valu
   const to = $("from").hidden ? "" : $("from").value
   try { await api("/api/message", { text: to ? `@${to}: ${text}` : text }); $("text").value = ""; $("from").value = ""; waiting = true; draw() } catch (err) { alert("Not sent: " + err.message) } }
 addEventListener("resize", () => S && stage())
-// The link only lets us in. What we get for it is a key of our own.
-const enter = async () => { try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; sessionStorage.setItem("agentos-key:" + invite, token) } catch {} poll() }
+// The link only lets us in. What we get for it is a key of our own. Only our app sees it in the address: people copy that to invite others.
+const enter = async () => { try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; sessionStorage.setItem("agentos-key:" + invite, token); if (inPhone) history.replaceState(null, "", "#" + token) } catch {} poll() }
 const arrive = async () => {
   if (!guest()) return poll()
   try { me = (await api("/api/state?since=0")).me; return poll() } catch (e) { if (e.status !== 403) return poll() }  // it was our own key, or nobody is there

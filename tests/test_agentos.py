@@ -1,7 +1,9 @@
 import asyncio
+import http.server
 import json
 import os
 import re
+import shutil
 import signal
 import ssl
 import subprocess
@@ -1386,6 +1388,216 @@ class LendTests(Base):
 
 
 IMAGE = os.environ.get("AGENTOS_TEST_IMAGE", "")  # any small Linux image, or "default" to build ours
+
+
+class ConnectTests(Base):
+    """`agentos connect`, which is all someone sees who comes from a phone."""
+
+    def connect(self, link, answers, signed_in=(), can_sign_in=(), **env):
+        from agentos import cli
+        done, ready = [], set(signed_in)
+
+        def run(argv, **kw):
+            done.append([Path(argv[0]).stem, *argv[1:]])
+            name, rest = done[-1][0], done[-1][1:]
+            if rest[:2] in (["auth", "login"], ["login", "--device-auth"]):
+                ready.update({name} & set(can_sign_in))
+            asks = rest[:2] in (["auth", "status"], ["login", "status"], ["has-session", "-t"])
+            return subprocess.CompletedProcess(argv, int(asks and name not in ready))
+        with mock.patch.dict(os.environ, env), mock.patch("builtins.input", side_effect=answers), mock.patch("subprocess.run", run), \
+                mock.patch("shutil.which", lambda n, **k: f"/bin/{n}" if n in ("claude", "codex", "gh", "tmux") else None), \
+                mock.patch.object(system, "resolve", lambda argv: argv), \
+                mock.patch.object(sys, "argv", ["agentos", "connect", *([link] if link else [])]):
+            try:
+                code = cli.main()
+            except SystemExit as e:
+                code = e.code
+        return code, done
+
+    LINK = "https://quiet-river.trycloudflare.com/#abc123"
+
+    def test_signs_in_and_joins_with_what_is_signed_in(self):
+        code, done = self.connect("", [f" {self.LINK} ", "", "n", ""], can_sign_in=["claude", "gh"], CODESPACES="true", GITHUB_TOKEN="only-this-repo")
+        self.assertEqual(code, 0, done)
+        self.assertIn(["claude", "auth", "login"], done)
+        self.assertNotIn(["codex", "login", "--device-auth"], done)
+        self.assertIn(["gh", "auth", "setup-git"], done)
+        last = done[-1]
+        self.assertEqual((last[0], last[1]), ("tmux", "new-session"))
+        self.assertIn(self.LINK, last)
+        offered = last[last.index("--agents") + 1].split(",")
+        self.assertIn("opus", offered)
+        self.assertNotIn("astra", offered)
+        self.assertNotIn("--no-push", last)
+
+    def test_without_github_nothing_is_pushed_and_without_an_agent_it_stops(self):
+        code, done = self.connect(self.LINK, ["n"], signed_in=["claude", "codex"], CODESPACES="true")
+        self.assertEqual((code, "--no-push" in done[-1]), (0, True))
+        code, done = self.connect(self.LINK, ["n", "n"], CODESPACES="true")
+        self.assertTrue(code)
+        self.assertFalse([d for d in done if "join" in d])
+
+    def test_a_link_for_the_wifi_cant_work_in_the_cloud(self):
+        code, done = self.connect("https://192.168.1.5:8000/#abc." + "0" * 32, [], CODESPACES="true")
+        self.assertTrue(code)
+        self.assertFalse([d for d in done if d[0] != "tmux"])
+
+
+class PhoneTests(Base):
+    """The Android app's own code, working for a real session. Its screens are tried in an emulator, by CI."""
+    shared = LendTests.shared
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.host = "127.0.0.1"
+        if on_phone := os.environ.get("AGENTOS_PHONE_DEX"):  # already on an emulator, where Android's own Java runs it
+            cls.host = "10.0.2.2"  # this computer, seen from there
+            cls.java = ["adb", "shell", f"CLASSPATH={on_phone}", "app_process", "/", "io.github.radinkhalaj.agentos.PhoneLender"]
+            return
+        jar = os.environ.get("AGENTOS_JSON_JAR", "")  # org.json, which Android has built in
+        if not jar or not shutil.which("javac"):
+            raise unittest.SkipTest("needs a JDK, and org.json's jar in AGENTOS_JSON_JAR")
+        cls.classes = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.classes.cleanup)
+        here = Path(__file__).parent
+        app = here.parent / "phone/src/main/java/io/github/radinkhalaj/agentos"
+        sources = [str(app / f"{n}.java") for n in ("Host", "Project", "Claude", "Lender")] + [str(here / "PhoneLender.java")]
+        subprocess.run(["javac", "-cp", jar, "-d", cls.classes.name, *sources], check=True, capture_output=True)
+        cls.java = ["java", "-cp", os.pathsep.join([jar, cls.classes.name]), "io.github.radinkhalaj.agentos.PhoneLender"]
+
+    def claude(self, answer):
+        """A stand-in for Claude's API. `answer(request)` gives an HTTP status, or a stop reason and content blocks."""
+        test = self
+        self.asked = []
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def send(self, code, body, ctype="application/json"):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                ok = self.headers["x-api-key"] == "sk-ant-mine"
+                self.send(200 if ok else 401, b'{"data":[]}' if ok else b'{"error":{"type":"authentication_error","message":"invalid x-api-key"}}')
+
+            def do_POST(self):
+                ask = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.asked.append((ask, dict(self.headers.items())))
+                got = answer(ask)
+                if isinstance(got, int):
+                    return self.send(got, b'{"error":{"type":"overloaded_error","message":"Overloaded"}}')
+                stop, blocks = got
+                events = [{"type": "message_start", "message": {"usage": {"input_tokens": 1000, "output_tokens": 1}}}, {"type": "ping"}]
+                for i, b in enumerate(blocks):
+                    empty, parts = dict(b), []
+                    if b["type"] == "text":
+                        empty["text"], parts = "", [{"type": "text_delta", "text": x} for x in (b["text"][:3], b["text"][3:])]
+                    elif b["type"] == "thinking":
+                        empty["signature"], parts = "", [{"type": "signature_delta", "signature": b["signature"]}]
+                    elif b["type"] == "tool_use":
+                        raw = b["input"] if isinstance(b["input"], str) else json.dumps(b["input"])
+                        empty["input"], parts = {}, [{"type": "input_json_delta", "partial_json": x} for x in (raw[:5], raw[5:])]
+                    events += [{"type": "content_block_start", "index": i, "content_block": empty}, *({"type": "content_block_delta", "index": i, "delta": d} for d in parts),
+                               {"type": "content_block_stop", "index": i}]
+                events += [{"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 100}}, {"type": "message_stop"}]
+                self.send(200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode(), "text/event-stream")
+
+        api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        threading.Thread(target=api.serve_forever, daemon=True).start()
+        self.addCleanup(api.server_close)
+        self.addCleanup(api.shutdown)
+        return f"http://{self.host}:{api.server_port}"
+
+    def phone(self, link, api, key="sk-ant-mine", models="opus"):
+        p = subprocess.Popen([*self.java, link, api, key, models], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p
+
+    def with_phone(self, orch, dash, api, models="opus"):
+        link = lend.Link(dash.share.state["team"].replace("localhost", "127.0.0.1"))
+        me = link.post("/api/join", {"name": "Bo"})["token"]
+        self.phone(f"{link.base}/#{me}".replace("127.0.0.1", self.host), api, models=models)
+
+        async def go():
+            until = time.time() + 20
+            while not dash.helpers.summary() and time.time() < until:
+                await asyncio.sleep(0.02)
+            await asyncio.wait_for(orch.execute(), 60)
+        asyncio.run(go())
+        return orch.s
+
+    def test_a_phone_does_the_work_with_its_own_key(self):
+        for name, text in (("run.sh", "echo old\n"), ("gone.txt", "x"), (".gitattributes", "* -text\n")):
+            (self.root / name).write_bytes(text.encode())
+        self.git("add", "-A")
+        self.git("update-index", "--chmod=+x", "run.sh")
+        (self.root / "run.sh").chmod(0o755)
+        self.git("commit", "-qm", "start")
+        use = lambda i, name, **input: {"type": "tool_use", "id": f"t{i}", "name": name, "input": input}
+        steps = [
+            529, 529,  # it is asked again
+            ("tool_use", [{"type": "thinking", "thinking": "", "signature": "abc"}, {"type": "text", "text": "Looking."}, use(1, "list_files"), use(2, "read_file", path="run.sh")]),
+            ("tool_use", [use(3, "edit_file", path="run.sh", old="nothing", new="x"), {"type": "tool_use", "id": "t4", "name": "write_file", "input": '{"path": "half'},
+                          use(5, "write_file", path="../out.txt", content="x"), use(6, "write_file", path=".git/hooks/pre-commit", content="x")]),
+            ("max_tokens", [use(7, "write_file", path="cut.txt", content="x")]),
+            ("tool_use", [use(8, "edit_file", path="run.sh", old="old", new="n\u00fc"), use(9, "write_file", path="src/new.py", content="print(1)\n"), use(10, "delete_file", path="gone.txt")]),
+            ("end_turn", [{"type": "text", "text": "Done. Test it with sh run.sh"}])]
+        api = self.claude(lambda ask: steps.pop(0))
+        self.replies(plan=[plan(task("a", "change it", "opus"))], tests=[tests("t.sh", "grep -q print src/new.py")])
+        orch, dash = self.shared("Bo")
+        s = self.with_phone(orch, dash, api)
+        self.assertEqual(s["status"], "done", [e["text"] for e in self.store.events])
+        self.assertEqual(self.by_id(s)["a"]["on"], "Bo")
+        self.assertEqual((self.root / "run.sh").read_text(encoding="utf-8"), "echo n\u00fc\n")
+        self.assertIn("100755", self.git("ls-files", "-s", "run.sh"))
+        self.assertTrue((self.root / "src/new.py").exists())
+        self.assertFalse((self.root / "gone.txt").exists() or (self.root / "cut.txt").exists())
+        asks = [a for a, _ in self.asked]
+        for a, b in zip(asks, asks[1:]):  # what was said is never changed, or Claude refuses its own thinking
+            self.assertEqual(b["messages"][:len(a["messages"])], a["messages"])
+        self.assertEqual(asks[3]["messages"][1]["content"][0], {"type": "thinking", "thinking": "", "signature": "abc"})
+        self.assertIn("run.sh (9 bytes)", asks[3]["messages"][2]["content"][0]["content"])
+        self.assertEqual([r.get("is_error") for r in asks[4]["messages"][-1]["content"]], [True] * 4)
+        self.assertTrue(asks[5]["messages"][-1]["content"][0]["is_error"])
+        head = {k.lower(): v for k, v in self.asked[0][1].items()}
+        self.assertEqual((head["x-api-key"], head["anthropic-version"], head["anthropic-beta"]), ("sk-ant-mine", "2026-10-21", "server-side-fallback-2026-07-01"))
+        self.assertEqual((asks[0]["model"], asks[0]["fallbacks"]), ("claude-opus-5-6", "default"))
+        self.assertGreater(s["lent"]["Bo"], 0)
+        self.assertNotIn("sk-ant-mine", json.dumps(s) + json.dumps(self.store.events))
+
+    def test_a_limited_key_falls_back_to_the_host(self):
+        api = self.claude(lambda ask: 529)
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))])
+        orch, dash = self.shared("Bo")
+        s = self.with_phone(orch, dash, api)
+        self.assertEqual((s["status"], self.by_id(s)["a"]["on"]), ("done", ""), s["error"])
+
+    def test_what_a_phone_refuses(self):
+        api = self.claude(lambda ask: 500)
+        _, dash = self.shared("Bo")
+        link = dash.share.state["team"].replace("localhost", self.host)
+        said = lambda *a, **k: self.phone(*a, **k).stdout.readline()
+        self.assertIn("invalid x-api-key", said(link, api, "wrong"))
+        self.assertIn("isn't encrypted", said("http://192.168.1.2:1/#abc", api))
+        wrong = link[:-4] + ("0000" if link[-4:] != "0000" else "1111")
+        self.assertIn("Reconnecting", said(wrong, api))  # nothing is said to a computer with another certificate
+        self.assertEqual(dash.helpers.summary(), {})
+        self.assertIn("the link is old", said(link.replace("/#", "/#x"), api))
+
+    def test_changes_only_touch_the_projects_files(self):
+        g.ensure_commit(self.root)
+        base = lend.snapshot(self.root)
+        for path in ("../x", ".git/config", "a/../../x", "/etc/x"):
+            with self.assertRaises(g.GitError, msg=path):
+                lend.with_changes(self.root, base, [{"path": path, "data": "eA=="}])
 
 
 class SandboxTests(Base):

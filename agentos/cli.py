@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -636,7 +637,7 @@ def cmd_join(args) -> int:
         return args.yes or input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 
     def mine(key: str) -> str:
-        return g.git(Path.home(), "config", "--global", key, check=False).stdout.strip()
+        return g.git(Path.home(), "config", key, check=False).stdout.strip()
     try:
         link = Link(args.link)
         print((f"What you ask for in this session will be done by your own agents: {', '.join(agents)}\n"
@@ -678,6 +679,55 @@ def cmd_join(args) -> int:
     except OSError as e:
         raise Fail(f"can't reach the host: {e}") from None
     return 0
+
+
+# How to see whether a CLI is signed in, and how to sign in where there is no browser: with a link or a code.
+SIGN_IN = {"claude": ("Claude", ["claude", "auth", "status"], ["claude", "auth", "login"]),
+           "codex": ("Codex (ChatGPT)", ["codex", "login", "status"], ["codex", "login", "--device-auth"])}
+
+
+def cmd_connect(args) -> int:
+    """`agentos join`, for a computer that is new: signs in to the CLIs first. Made for a cloud computer opened from a phone."""
+    cloud = os.environ.get("CODESPACES") == "true"
+    tmux = shutil.which("tmux") if cloud and not os.environ.get("TMUX") else None  # so it goes on when the phone's screen is off
+    if tmux and subprocess.run([tmux, "has-session", "-t", "agentos"], capture_output=True).returncode == 0:
+        return subprocess.run([tmux, "attach", "-t", "agentos"]).returncode
+
+    def yes(question: str) -> bool:
+        return input(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
+    print(paint("Bring your own agents into a teammate's session", "bold"))
+    text = args.link or input("Paste the session link (press \"Copy my link\" on the session page): ").strip().strip('"')
+    try:
+        link = Link(text)
+    except Refused as e:
+        raise Fail(str(e)) from None
+    if cloud and link.nearby:
+        raise Fail("that link only works on the host's Wi-Fi, and this computer is in the cloud. Ask the host to share with \"From anywhere\"")
+    ready = []
+    for cli, (name, status, login) in SIGN_IN.items():
+        if not shutil.which(cli):
+            continue
+        signed_in = subprocess.run(system.resolve(status), capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
+        if not signed_in and yes(f"Sign in to {name} with your own account?"):
+            subprocess.run(system.resolve(login))
+            signed_in = subprocess.run(system.resolve(status), capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
+        print(f"{name}: {paint('signed in', 'green') if signed_in else 'not used'}")
+        ready += [cli] * signed_in
+    names = [n for n, a in config.load(None).installed().items() if a.resolve_cli() in ready]
+    if not names:
+        raise Fail("no agent is signed in on this computer. Run `agentos connect` again when you're ready")
+    more = []
+    if cloud and shutil.which("gh"):
+        # What a codespace starts with can only push to the repository it was made from.
+        for key in ("GITHUB_TOKEN", "GH_TOKEN"):
+            os.environ.pop(key, None)
+        if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode and \
+                yes("Sign in to GitHub, so finished work you asked for is pushed with your account?"):
+            subprocess.run(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w"])
+        if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode or subprocess.run(["gh", "auth", "setup-git"]).returncode:
+            more = ["--no-push"]
+    argv = [sys.executable, "-m", "agentos", "join", text, "--agents", ",".join(names), "--no-open", *more]
+    return subprocess.run([tmux, "new-session", "-s", "agentos", *argv] if tmux else argv).returncode
 
 
 def cmd_talk(args) -> int:
@@ -915,6 +965,8 @@ def main() -> None:
     sp.add_argument("-y", "--yes", action="store_true", help="don't ask first")
     sp.add_argument("--no-push", action="store_true", help="never push to GitHub from this computer")
     sp.add_argument("--no-open", action="store_true", help="don't open the browser")
+    sp = sub.add_parser("connect", help="sign in to your agents and join a teammate's session, step by step")
+    sp.add_argument("link", nargs="?", default="", help="the link they shared, in quotes")
     sp = sub.add_parser("clean", help="delete leftover agent branches and worktrees")
     sp.add_argument("-y", "--yes", action="store_true")
 
@@ -922,7 +974,7 @@ def main() -> None:
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
-    commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "join": cmd_join, "ui": cmd_ui,
+    commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "join": cmd_join, "connect": cmd_connect, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
