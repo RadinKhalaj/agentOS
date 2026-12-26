@@ -116,7 +116,8 @@ from your last commit.
 ## Nothing gets through unchecked
 
 - **Every task** gets edge-case tests written by the orchestrator, from what was asked for and not just from what was
-  built. A failing test can't be overruled by a good review. The agents can't change these tests: the originals are put
+  built. Code without tests is
+  never merged, and a failing test can't be overruled by a good review. The agents can't change these tests: the originals are put
   back before every run. They are committed with the work, so you keep them.
 - **The whole project** gets tests of how the pieces work together, and every task's tests run again on the merged result.
 - **Every push** goes through a git `pre-push` hook. Commits from a completed run pass straight through. Anything else, such

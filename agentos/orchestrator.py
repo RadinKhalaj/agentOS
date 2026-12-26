@@ -21,6 +21,8 @@ from .config import Agent, Config
 OPEN = ("pending", "running", "verifying", "testing", "reviewing", "merging")
 DROPPED = "dropped by the orchestrator"
 COOLDOWN = 600  # seconds to leave a rate-limited agent alone
+CODE = frozenset(""".py .js .jsx .ts .tsx .mjs .cjs .vue .svelte .go .rs .java .kt .swift .m .rb .php .c .cc .cpp .h .hpp .cs
+    .fs .sh .bash .ps1 .sql .lua .dart .scala .ex .exs .erl .clj .hs .ml .r .jl .zig .sol .ipynb""".split())
 TEST_FIXES = 2  # times the orchestrator may correct its own tests before the work goes back instead
 
 
@@ -484,12 +486,14 @@ class Orchestrator:
             path.parent.mkdir(parents=True, exist_ok=True)
             system.write(path, f["content"])
 
-    async def design_tests(self, t: dict, wt: Path, stat: str, patch: str, verified: str, feedback: str = "") -> None:
-        """Have the orchestrator write tests for this work and put them in the worktree."""
+    async def design_tests(self, t: dict, wt: Path, base: str, verified: str, feedback: str = "") -> None:
+        """Have the orchestrator write tests for this work and put them in the worktree. Code always needs them."""
         self.set(t, "testing")
         taken = {p for o in [*self.s["tasks"], self.s["integration"] or {}] if o.get("tests") and o["id"] != t["id"]
                  for p in o["tests"]["paths"]}
         mine = t["tests"]["paths"] if t["tests"] else []
+        stat, patch = g.diff(wt, base, mine)
+        code = [f for f in g.changed(wt, base) if f not in mine and Path(f).suffix.lower() in CODE]
         for _ in range(3):
             previous = json.dumps({**t["tests"], "files": self.test_files(t)}, indent=1) if t["tests"] else None
             d = await self.think(P.design_tests(self.s["goal"], self.s["plan"]["conventions"], t["title"], t["prompt"],
@@ -502,6 +506,11 @@ class Orchestrator:
                         raise ValueError(f"{f['path']} is already used by another task's tests")
                 if files and not d["command"].strip():
                     raise ValueError("there is no command to run the tests")
+                if files and not d["cases"]:
+                    raise ValueError("the cases they cover aren't listed")
+                if not files and code:
+                    raise ValueError(f"there are none, but this work contains code ({', '.join(code[:5])}). Code is never "
+                                     "merged untested. At the very least, test that it loads and does its main job")
                 if not files and not d["reason"].strip():
                     raise ValueError("there are no tests and no reason why")
                 break
@@ -542,8 +551,7 @@ class Orchestrator:
         feedback = ""
         for attempt in range(TEST_FIXES + 1):
             if feedback or not t["tests"]:
-                stat, patch = g.diff(wt, base, t["tests"]["paths"] if t["tests"] else ())
-                await self.design_tests(t, wt, stat, patch, verified, feedback)
+                await self.design_tests(t, wt, base, verified, feedback)
                 save()
             stat, patch = g.diff(wt, base, t["tests"]["paths"])
             ok, report = await self.run_tests(t, wt)
@@ -713,8 +721,7 @@ class Orchestrator:
                     "one part to another. The goal and conventions are the spec.\n\nParts:\n" +
                     "\n".join(f"- {m['title']}: {', '.join(m['files'])}" for m in merged))
             if not t["tests"] or t["fix"]:
-                stat, patch = g.diff(wt, self.s["base_sha"])
-                await self.design_tests(t, wt, stat, patch, "\n".join(report) or "Nothing has run yet.", t["fix"])
+                await self.design_tests(t, wt, self.s["base_sha"], "\n".join(report) or "Nothing has run yet.", t["fix"])
                 t["fix"] = ""
             ok, text = await self.run_tests(t, wt)
             good &= ok

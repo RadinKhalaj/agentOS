@@ -277,6 +277,11 @@ def unchecked_base(root: Path, sha: str) -> str | None:
     return EMPTY_TREE
 
 
+def changed(wt: Path, base: str) -> list[str]:
+    """Files the worktree's commit adds or changes against base."""
+    return [f for f in git(wt, "diff", "--name-only", "--diff-filter=d", "-z", base, "HEAD").stdout.split("\0") if f]
+
+
 def tidy(name: str) -> str:
     """A path as git writes it, whatever slashes the model used."""
     return posixpath.normpath(name.strip().replace("\\", "/")) if name.strip() else ""

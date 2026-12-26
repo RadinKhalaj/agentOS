@@ -366,6 +366,19 @@ class ReviewGateTests(Base):
         self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 1))
         self.assertIn("edge", self.git("ls-files"))
 
+    def test_code_is_never_merged_untested(self):
+        self.replies(plan=[plan(task("a", "SH: echo 'x = 1' > a.py"))], tests=[NO_TESTS])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
+        self.assertIn("never merged untested", s["tasks"][0]["error"])
+        for f in self.fake.iterdir():
+            f.unlink()
+        time.sleep(1)
+        self.replies(plan=[plan(task("a", "SH: echo 'x = 1' > a.py"))], tests=[NO_TESTS, tests("t.sh", "test -s a.py")],
+                     review=[OK], final=[DONE])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", s["tasks"][0]["error"])
+
     def test_worker_cannot_weaken_the_tests(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
                      tests=[tests("t.sh", "echo 'SH: echo true > t.sh'; false")])
