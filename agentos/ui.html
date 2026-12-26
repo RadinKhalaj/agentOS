@@ -13,7 +13,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto auto auto 1fr; background: var(--bg); color: var(--ink);
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto auto auto 1fr / minmax(0, 1fr); background: var(--bg); color: var(--ink);
   font: 14px/1.45 system-ui, sans-serif; }
 [hidden] { display: none !important; }
 button, input { font: inherit; color: inherit; }
@@ -37,7 +37,7 @@ h1 { font-size: 16px; margin: 0; flex: 1 1 260px; min-width: 0; overflow: hidden
   overflow: hidden; white-space: nowrap; background: light-dark(#bcd9c8, #2f5a46); color: var(--ink); min-width: 3px; }
 .bar.live { background: var(--accent); color: var(--on-accent); }
 .bar.bad { background: light-dark(#f0c9c5, #63332f); }
-main { display: grid; grid-template-columns: minmax(280px, 380px) 1fr minmax(240px, 320px); min-height: 0; }
+main { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr) minmax(240px, 320px); min-height: 0; }
 main > section { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 main > section:last-child { border: 0; }
 h2 { font-size: 13px; margin: 0; padding: 10px 14px; color: var(--soft); font-weight: 600; }
