@@ -56,6 +56,8 @@ def wait(what: str, ready, seconds: int = 60):
     shot("failed")
     print("\n".join(str(s) for s in screen()))
     print(adb("logcat", "-d", "-b", "crash")[-8000:])
+    log = [x for x in adb("logcat", "-d", "-b", "main,system,events", check=False).splitlines() if re.search(r"agentos|chromium|webview|lowmemory|am_(kill|proc_died|crash|anr)|sandboxed", x, re.I)]
+    print("\n".join(log[-150:]))
     sys.exit(f"FAILED: {what}")
 
 
@@ -106,6 +108,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     noted("Connected to Ana")
     time.sleep(3)
     shot("3-session")
+
+    # Low on memory, Android ends the page's process. The app starts it again, as the same person.
+    adb("root", check=False)
+    adb("wait-for-device")
+    page = lambda: adb("shell", "pgrep", "-f", "'webview.*sandboxed_proces[s]'", check=False).split()
+    if "uid=0" in adb("shell", "id") and (before := wait("the page has a process", page)):
+        app = adb("shell", "pidof", APP).split()
+        adb("shell", "kill", "-9", *before, check=False)
+        wait("the page is started again", lambda: (p := page()) and not set(p) & set(before))
+        see("Use my API keys")
+        assert adb("shell", "pidof", APP).split() == app, "the app was ended too"
+        assert [p.name for p in dash.share.guests.values()] == ["Bo"], dash.share.guests
 
     # Keys are entered in the app, not on the host's page. A wrong one is turned down by the real services.
     tap("Use my API keys")

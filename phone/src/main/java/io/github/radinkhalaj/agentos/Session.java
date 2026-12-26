@@ -10,7 +10,9 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.ViewGroup;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -28,6 +30,8 @@ import java.security.cert.X509Certificate;
 public final class Session extends Activity {
     private WebView web;
     private Host host;
+    private boolean gone;  // the page's process, and with it `web`
+    private static long lastGone = -60_000;
     static volatile boolean visible;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -120,6 +124,18 @@ public final class Session extends Activity {
             sorry("This isn't the computer the link is for. Someone on the network may be listening in, or the session was shared again. Ask for a new link.");
         }
 
+        /** Android ends the page's process when memory runs low, and the whole app with it if nobody minds. So start the page again. */
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            long now = SystemClock.elapsedRealtime();
+            boolean again = now - lastGone < 30_000;
+            lastGone = now;
+            gone = true;
+            setIntent(getIntent().putExtra("link", host.url()));
+            if (again) sorry("This phone keeps closing the page, probably because it's short of memory. Closing other apps may help.");
+            else recreate();
+            return true;
+        }
+
         @Override public void onReceivedError(WebView view, WebResourceRequest r, WebResourceError error) {
             if (r.isForMainFrame() && ours(r.getUrl())) {
                 sorry(host.pin.isEmpty() ? "The host can't be reached. Their session may have ended."
@@ -134,6 +150,10 @@ public final class Session extends Activity {
         Look.add(page, Look.text(this, "No connection", 24, false), 24);
         Look.add(page, Look.text(this, why, 16, true), 8);
         Look.add(page, Look.button(this, "Try again", true, () -> {
+            if (gone) {
+                recreate();
+                return;
+            }
             setContentView(web);
             web.loadUrl("about:blank");
             web.loadUrl(host.url());
