@@ -24,9 +24,9 @@ from agentos.orchestrator import Orchestrator, Store, edit_team, new_state, runs
 from agentos.server import Dashboard
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
-OK = {"verdict": "approve", "feedback": "fine"}
+OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "fix_tests": "", "fix_check": "", "team": [], "tasks": []}
-STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "team": [], "tasks": []}
+STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "talks": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
 
@@ -51,7 +51,7 @@ def staffed(tasks, team=None):
 
 
 def plan(*tasks, verify="", setup="", team=None):
-    return {"summary": "s", "conventions": "c", "setup": setup, "verify": verify, **staffed(tasks, team)}
+    return {"summary": "s", "conventions": "c", "talks": [], "setup": setup, "verify": verify, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
@@ -160,7 +160,7 @@ class RunTests(Base):
 
     def test_failed_check_and_review_are_sent_back_in_the_same_session(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify="test -f fixed || (echo 'SH: touch fixed'; false)"))],
-                     review=[{"verdict": "revise", "feedback": "SH: touch reviewed"}, OK])
+                     review=[{"verdict": "revise", "feedback": "SH: touch reviewed", "talk_with": [], "fixer": ""}, OK])
         s = self.go(self.make())
         self.assertEqual(s["status"], "done")
         self.assertEqual(self.by_id(s)["a"]["revisions"], 2)
@@ -201,7 +201,7 @@ class RunTests(Base):
         self.replies(plan=[plan(task("good", "SH: echo 1 > good.txt"),
                                 task("bad", "SH: echo 1 > bad.txt", verify="false"), task("child", "x", deps=["bad"]))],
                      final=[{**DONE, "done": False, "summary": "gaps"}])
-        s = self.go(self.make(max_revisions=0))
+        s = self.go(self.make(max_revisions=0, max_handovers=0))
         t = self.by_id(s)
         self.assertEqual((s["status"], t["bad"]["status"], t["child"]["status"]), ("partial", "failed", "blocked"))
         self.assertFalse((self.root / "good.txt").exists())
@@ -477,6 +477,143 @@ class EditedTeamTests(Base):
         self.assertIn("exactly 2", prompt)
 
 
+class TalkTests(Base):
+    """Agents talk to each other when the user or the orchestrator wants it, and all of it is on the record."""
+    go_and = EditedTeamTests.go_and
+
+    def said(self):
+        return [(e["sender"], e["to"], e["text"]) for e in self.store.events if e["kind"] == "msg" and e["talk"]]
+
+    def say(self, text, settled=False):
+        return {"message": text, "settled": settled}
+
+    def conclude(self, outcome, **changes):
+        return {"outcome": outcome, "changes": [{"member": f"{m}-dev", "what": w} for m, w in changes.items()], "team": [], "tasks": []}
+
+    def test_planned_conversation_comes_first_and_binds_everyone(self):
+        p = plan(task("a", "SH: echo 1 > a.txt", "opus"), task("b", "SH: echo 1 > b.txt", "astra"))
+        p["talks"] = [{"members": ["a-dev", "b-dev"], "topic": "the date format"}]
+        self.replies(plan=[p], talk=[self.say("ISO dates?"), self.say("ISO is fine", True), self.say("good", True)],
+                     conclude=[self.conclude("Dates are ISO 8601.")])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["talks"][0]["status"]), ("done", "done"))
+        self.assertEqual(self.said(), [
+            ("orchestrator", ["a-dev", "b-dev"], "the date format"), ("a-dev", ["b-dev"], "ISO dates?"),
+            ("b-dev", ["a-dev"], "ISO is fine"), ("a-dev", ["b-dev"], "good"),
+            ("orchestrator", ["a-dev", "b-dev"], "Dates are ISO 8601.")])
+        prompts = [c["prompt"] for c in self.calls()]
+        self.assertIn("ISO dates?", next(p for p in prompts if "(id b-dev)" in p))
+        for start in ("You are the a-dev expert on", "You are the orchestrator reviewing"):  # built and reviewed against it
+            self.assertTrue(all("Dates are ISO 8601." in p for p in prompts if p.startswith(start) and "Your turn" not in p), start)
+
+    def test_user_starts_one_mid_task_and_the_work_carries_on_in_its_session(self):
+        slow = "[ -f $FAKE/x ] || { touch $FAKE/x; sleep 30; }; echo 1 > a.txt"
+        self.replies(plan=[plan(task("a", f"SH: {slow}", "opus"), task("b", "SH: sleep 1; echo 1 > b.txt", "astra"))],
+                     talk=[self.say("call it id", True)], conclude=[self.conclude("The field is `id`.", a=f"SH: {slow}")])
+        s = self.go_and(self.make(), ("talk", json.dumps({"members": ["a-dev", "b-dev"], "topic": "field names"})),
+                        when=lambda s: (self.fake / "x").exists())
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual(self.said()[0], ("you", ["a-dev", "b-dev"], "field names"))
+        mine = [c for c in self.calls() if c["cli"] == "claude" and c["cwd"].endswith("/a".replace("/", os.sep)) and "--resume" in c["args"]]
+        self.assertGreaterEqual(len(mine), 2)  # it spoke, and then carried on, in the session it was building in
+        self.assertIn("What you have to change", mine[-1]["prompt"])
+
+    def test_they_cannot_agree_so_the_orchestrator_decides(self):
+        p = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
+        p["talks"] = [{"members": ["a-dev", "b-dev"], "topic": "tabs or spaces"}]
+        self.replies(plan=[p], talk=[self.say("no")], conclude=[self.conclude("Spaces.")])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], len(s["talks"][0]["messages"]), s["talks"][0]["outcome"]), ("done", 8, "Spaces."))
+        self.assertTrue(any("They did not settle it" in c["prompt"] for c in self.calls()))
+
+    def test_review_and_chat_can_start_one(self):
+        self.replies(plan=[plan(task("a", "SH: echo x >> a.txt"), task("b", "SH: sleep 4; echo 1 > b.txt"))],
+                     review=[{"verdict": "revise", "feedback": "SH: echo y >> a.txt", "talk_with": ["b-dev"], "fixer": ""}, OK],
+                     talk=[self.say("ok", True)], conclude=[self.conclude("Settled.")],
+                     steer=[{**STEER, "talks": [{"members": ["a-dev", "b-dev"], "topic": "from the chat"}]}])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["talks"][0]["by"], s["talks"][0]["members"]), ("done", "orchestrator", ["a-dev", "b-dev"]))
+        for n in self.fake.glob("*.[0-9]*"):
+            n.unlink()
+        (self.root / "a.txt").unlink()
+        self.git("commit", "-qam", "again")
+        self.replies(review=[OK], plan=[plan(task("a", "SH: sleep 2; echo 2 > a2.txt"), task("b", "SH: sleep 2; echo 2 > b2.txt"))])
+        s = self.go_and(self.make(), ("message", "have them talk"))
+        self.assertEqual((s["status"], s["talks"][0]["topic"]), ("done", "from the chat"))
+
+    def test_the_user_picks_who_replies(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 2; echo 1 > a.txt", "opus"), task("b", "SH: echo 1 > b.txt", "astra"))],
+                     answer=[{"message": "because", "change": ""}], steer=[{**STEER, "ask": ["b-dev"]}])
+        s = self.go_and(self.make(), ("message", "@a-dev: why?"), ("message", "@nobody: hm"), ("message", "let b explain"))
+        self.assertEqual(s["status"], "done")
+        told = [(e["sender"], e["to"], e["text"]) for e in self.store.events if e["kind"] == "msg" and "you" in (e["sender"], *e["to"])]
+        self.assertIn(("you", ["a-dev"], "why?"), told)
+        self.assertEqual(sorted(x[0] for x in told if x[1] == ["you"])[0], "a-dev")
+        self.assertIn(("b-dev", ["you"], "because"), told)
+        self.assertEqual(sum("mid-project. The user has sent" in c["prompt"] for c in self.calls()), 2)  # not for "@a-dev"
+
+    def test_an_answer_that_needs_a_change_reaches_the_orchestrator(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 2; echo 1 > a.txt"))], answer=[{"message": "passed on", "change": "make it blue"}],
+                     steer=[{**STEER, **staffed([task("blue", "SH: echo 1 > blue.txt", owner="a-dev")], [member("a-dev")])}])
+        s = self.go_and(self.make(), ("message", "@a-dev make it blue"))
+        self.assertEqual((s["status"], [t["id"] for t in s["tasks"]]), ("done", ["a", "blue"]))
+
+    def test_bad_requests_are_explained(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 1; echo 1 > a.txt"))])
+        s = self.go_and(self.make(), *(("talk", json.dumps(x)) for x in (
+            {"members": ["a-dev", "ghost"], "topic": "x"}, {"members": ["a-dev"], "topic": "x"}, {"topic": "x"}, 7)))
+        self.assertEqual((s["status"], s["talks"]), ("done", []))
+        self.assertEqual(sum("no conversation was started" in e["text"] for e in self.store.events), 4)
+
+    def test_briefs_handoffs_and_send_backs_are_on_the_record(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
+                     review=[{"verdict": "revise", "feedback": "SH: echo 2 > a.txt", "talk_with": [], "fixer": ""}, OK])
+        self.go(self.make())
+        self.assertEqual([(e["sender"], e["to"]) for e in self.store.events if e["kind"] == "msg"], [
+            ("orchestrator", ["everyone"]), ("orchestrator", ["a-dev"]), ("a-dev", ["orchestrator"]),
+            ("orchestrator", ["a-dev"]), ("a-dev", ["orchestrator"])])
+
+
+class HandoverTests(Base):
+    """A failing task goes back to its agent, or on to another one, until it passes."""
+    go_and = EditedTeamTests.go_and
+
+    def test_orchestrator_gives_a_stuck_task_to_someone_else(self):
+        self.replies(plan=[plan(task("a", "SH: echo bad > a.txt", "opus"), task("b", "SH: echo 1 > b.txt", "astra"))],
+                     tests=[NO_TESTS], handover=[{"finished": False, "owner": "b-dev", "model": "grok", "advice": "SH: echo good > a.txt"}])
+        p = json.loads((self.fake / "plan.json").read_text())
+        p[0]["tasks"][0]["verify"] = "grep good a.txt"
+        self.replies(plan=p)
+        s = self.go(self.make(max_revisions=1))
+        t = s["tasks"][0]
+        self.assertEqual((s["status"], t["owner"], t["agent"], t["handovers"]), ("done", "b-dev", "grok", 1))
+        built = [c for c in self.calls() if "--json-schema" not in c["args"] and c["cwd"].endswith(os.sep + "a")]
+        self.assertEqual(({c["cli"] for c in built[:-1]}, built[-1]["cli"]), ({"claude"}, "grok"))
+        self.assertIn("--resume", built[1]["args"])  # the same agent first, with its memory
+        self.assertIn("Advice from the orchestrator", built[-1]["prompt"])
+
+    def test_reviewer_names_the_fixer(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"), task("b", "SH: echo 1 > b.txt", "astra", deps=["a"]))],
+                     review=[{"verdict": "revise", "feedback": "SH: echo 2 > a.txt", "talk_with": [], "fixer": "b-dev"}, OK])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["tasks"][0]["owner"], s["tasks"][0]["agent"]), ("done", "b-dev", "astra"))
+        self.assertEqual((self.root / "a.txt").read_text().strip(), "2")
+
+    def test_nothing_left_to_do_is_not_a_failure(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: true", deps=["a"]))],
+                     steer=[{**STEER, "tasks": [{k: v for k, v in task("a", "SH: echo 1 > a.txt").items() if k != "_model"}]}],
+                     handover=[{"finished": True, "owner": "b-dev", "model": "sonnet", "advice": "a has it all"}])
+        s = self.go_and(self.make(), ("message", "hello"))  # and a repeated task is not done twice
+        self.assertEqual((s["status"], [(t["id"], t["status"]) for t in s["tasks"]]), ("done", [("a", "done"), ("b", "done")]))
+
+    def test_it_gives_up_only_after_every_handover(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify="false"))],
+                     handover=[{"finished": False, "owner": "a-dev", "model": m, "advice": "try harder"} for m in ("astra", "grok")])
+        s = self.go(self.make(max_revisions=0, max_handovers=2))
+        self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
+        self.assertEqual([x["agent"] for x in s["tasks"][0]["spans"]], ["sonnet", "astra", "grok"])
+
+
 class ReviewGateTests(Base):
     def test_orchestrators_tests_are_run_and_committed_with_the_work(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("tests/a.sh", "echo junk > left.tmp; test -s a.txt")])
@@ -507,12 +644,12 @@ class ReviewGateTests(Base):
     def test_worker_cannot_weaken_the_tests(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
                      tests=[tests("t.sh", "echo 'SH: echo true > t.sh'; false")])
-        s = self.go(self.make(max_revisions=1))
+        s = self.go(self.make(max_revisions=1, max_handovers=0))
         self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
 
     def test_wrong_tests_are_corrected_without_blaming_the_worker(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("bad.sh", "false"), tests("good.sh", "true")],
-                     review=[{"verdict": "fix_tests", "feedback": "too strict"}, OK])
+                     review=[{"verdict": "fix_tests", "feedback": "too strict", "talk_with": [], "fixer": ""}, OK])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0))
         self.assertEqual(self.git("ls-files").split(), ["a.txt", "good.sh"])
@@ -598,7 +735,7 @@ class ReviewGateTests(Base):
         (self.root / "mine.txt").write_text("x")
         self.git("add", "-A")
         self.git("commit", "-qm", "By hand")
-        self.replies(review=[{"verdict": "revise", "feedback": "it leaks a key"}], tests=[tests("t.sh", "test -f mine.txt")])
+        self.replies(review=[{"verdict": "revise", "feedback": "it leaks a key", "talk_with": [], "fixer": ""}], tests=[tests("t.sh", "test -f mine.txt")])
         ok, text = push()
         self.assertFalse(ok)
         self.assertIn("it leaks a key", text)

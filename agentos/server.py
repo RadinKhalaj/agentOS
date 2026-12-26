@@ -75,7 +75,7 @@ class Dashboard:
                 if not self.allowed():
                     return
                 kind = {"/api/message": "message", "/api/approve": "approve", "/api/stop": "stop",
-                        "/api/lead": "lead", "/api/team": "team", "/api/size": "size"}.get(self.path)
+                        "/api/lead": "lead", "/api/team": "team", "/api/talk": "talk", "/api/size": "size"}.get(self.path)
                 if not kind or (kind in ("lead", "size") and not dash.lobby):
                     return self.reply(404, b"{}")
                 if dash.send is None:

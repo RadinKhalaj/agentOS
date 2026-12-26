@@ -11,7 +11,7 @@
   --raise: light-dark(#e6ece8, #1a2b30); --line: light-dark(#ccd6d0, #25393f);
   --ink: light-dark(#17231f, #e9f0eb); --soft: light-dark(#54645d, #8fa5a3);
   --work: light-dark(#9a5a00, #ffb651); --check: light-dark(#1b67a5, #7fc6ff);
-  --good: light-dark(#14704a, #67d8a0); --bad: light-dark(#b1372a, #ff8672);
+  --good: light-dark(#14704a, #67d8a0); --bad: light-dark(#b1372a, #ff8672); --chat: light-dark(#7b3fa6, #cfa3ff);
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
@@ -66,6 +66,9 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 .on { display: block; font-size: 12px; color: var(--soft); }
 .now { display: block; font: 11.5px/1.5 var(--mono); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 17px; }
 #lead .name { font-size: 16px; }
+#links { position: absolute; left: 0; top: 0; pointer-events: none; }
+#links path { fill: none; stroke: var(--chat); stroke-width: 1.5; opacity: .6; } #links .flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 16; opacity: 1; animation: in 1s linear infinite; }
+.chat > .dial { color: var(--chat); --tone: var(--chat); } .chat > .dial .face { stroke: currentColor; } .chat > .now { color: var(--ink); font: 13px/1.4 system-ui, sans-serif; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 #welcome { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); width: min(520px, 86%); text-align: center; text-wrap: balance; }
 #welcome h2 { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; } #welcome p { margin: 0; color: var(--soft); font-size: 15px; }
 
@@ -89,17 +92,17 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 @keyframes slide { from { transform: translateX(-24px); opacity: 0; } }
 #look header { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 16px 18px 12px; }
 #look h2 { margin: 0; font-size: 18px; line-height: 1.25; } #look .sub { color: var(--soft); }
-#look .sub, #askabout { grid-column: 1; } #askabout { justify-self: start; margin-top: 8px; }
-#add { position: absolute; left: 16px; top: 14px; z-index: 2; }
+#look .sub { grid-column: 1; } #look header .btn:not(#close) { margin-top: 8px; color: var(--ink); }
+#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 #edit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
-#edit label { display: grid; gap: 3px; font-size: 12.5px; color: var(--soft); } #edit .wide { grid-column: 1 / -1; }
+#edit label { display: grid; gap: 3px; font-size: 12.5px; color: var(--soft); } .wide { grid-column: 1 / -1; }
 #edit :is(input, select, textarea) { width: 100%; color: var(--ink); font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
 #edit textarea { resize: vertical; min-height: 62px; } #edit .acts { display: flex; gap: 8px; align-items: center; } #edit .acts .btn:last-child { margin-left: auto; color: var(--bad); }
 #more { overflow: auto; max-height: 48%; flex: none; border-bottom: 1px solid var(--line); padding: 0 18px; }
 #more details { border-top: 1px solid var(--line); padding: 9px 0; } #more details:first-child { border: 0; }
 #more summary { cursor: pointer; font-weight: 600; } #more summary i { font-style: normal; font-weight: 400; color: var(--tone, var(--soft)); }
 #more p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); } #more ul { margin: 4px 0 6px; padding-left: 18px; } #more li b { font-weight: 600; }
-.good { --tone: var(--good); } .bad { --tone: var(--bad); } .work { --tone: var(--work); } .check { --tone: var(--check); } .merge { --tone: var(--good); }
+.tick.talk { --tone: var(--chat); } .good { --tone: var(--good); } .bad { --tone: var(--bad); } .work { --tone: var(--work); } .check { --tone: var(--check); } .merge { --tone: var(--good); }
 #log { flex: 1; min-height: 0; overflow: auto; padding: 10px 18px 18px; font: 12.5px/1.5 var(--mono); }
 .ev { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; padding: 2px 0; } .ev time { color: var(--soft); } .ev div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.tool div { color: var(--soft); } .ev.text div { font: 13.5px/1.5 system-ui, sans-serif; }
@@ -107,8 +110,14 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 
 /* The only way in: a conversation with the orchestrator. */
 #talk { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
-#feed { flex: 1; min-height: 0; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
-#feed > * { flex-shrink: 0; } #feed > :first-child { margin-top: auto; }
+#all { border: 0; background: none; padding: 0; margin-left: auto; color: var(--soft); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; } #all:hover { color: var(--ink); }
+#allbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--line); font-weight: 650; } #allbar select { max-width: 170px; font-weight: 400; border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; font-size: 12.5px; }
+.mail { font-size: 14px; border-left: 2px solid var(--line); padding: 0 0 0 11px; } .mail.talk { border-color: var(--chat); }
+.mail .head { display: flex; gap: 5px 8px; font-size: 12.5px; color: var(--soft); } .mail .head b { color: var(--ink); font-weight: 650; } .mail .head time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.mail p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; } .mail p.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.mail .all { border: 0; background: none; padding: 2px 0; color: var(--check); font-size: 12.5px; }
+:is(#feed, #mail) { flex: 1; min-height: 0; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+#mail { gap: 16px; } :is(#feed, #mail) > * { flex-shrink: 0; } :is(#feed, #mail) > :first-child { margin-top: auto; }
 .said { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; }
 .said b { display: block; font-size: 12.5px; color: var(--soft); font-weight: 600; }
 .said.you { align-self: flex-end; max-width: 86%; background: var(--raise); padding: 8px 13px; border-radius: 14px 14px 4px 14px; max-height: 260px; overflow: auto; }
@@ -123,7 +132,7 @@ button.tick:hover { color: var(--ink); }
 #say .box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); padding: 6px 6px 6px 12px; }
 #say .box:focus-within { border-color: var(--check); }
 #say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
-#say small { display: flex; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
+#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #say small { display: flex; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: light-dark(#fff, #2a0a05); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
@@ -143,11 +152,11 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <button class="btn" id="stop" hidden>Stop</button>
 </header>
 <div id="stage">
-  <div id="hall"><svg id="wires" aria-hidden="true"></svg>
+  <div id="hall"><svg id="wires" aria-hidden="true"></svg><svg id="links" aria-hidden="true"></svg>
     <div id="welcome" hidden><h2>What are we building?</h2><p>Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.</p></div>
-    <div id="players"></div><button class="btn" id="add" hidden>Add an agent</button></div>
+    <div id="players"></div><div id="tools"><button class="btn" id="add" hidden>Add an agent</button></div></div>
   <div id="rail" hidden></div>
-  <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><button class="btn" id="askabout">Ask the orchestrator about this</button></header>
+  <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><div class="sub"><button class="btn" id="askabout">Ask the orchestrator about this</button> <button class="btn" id="introduce">Have them talk it over</button></div></header>
     <form id="edit" hidden><label class="wide" id="rolebox">Role<input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
       <label>Runs on<select id="emodel"></select></label><label>Thinks<select id="eeffort"><option value="">as usual</option><option value="low">quickly</option><option value="medium">normally</option><option value="high">hard</option></select></label>
       <label class="wide">Brief<textarea id="ebrief" placeholder="What to focus on, what to avoid"></textarea></label>
@@ -155,16 +164,17 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
     <div id="more"></div><div id="log"></div></aside>
 </div>
 <section id="talk" aria-label="Conversation with the orchestrator">
-  <div id="feed" role="log"></div><div id="busy" hidden></div>
+  <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
+  <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div>
   <form id="say"><div class="box"><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button class="btn go" id="send">Send</button></div>
-    <small><span id="hint"></span><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select></small></form>
+    <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
 </section>
 <script>
 const $ = id => document.getElementById(id), token = location.hash.slice(1)
 const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", merging: "merging" }
 const SAYS = { idle: "ready", planning: "planning", approval: "waiting for you", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -178,6 +188,8 @@ const crew = () => S.team.filter(m => !m.gone)
 // Who can be hired, and whether the team can be changed right now.
 const models = () => lobby ? lobby.models : Object.fromEntries(Object.entries(S.agents).filter(([, a]) => a.state !== "offline").map(([n, a]) => [n, a.model]))
 const editable = () => live && connected && (S.status === "idle" || !S.ended && ["approval", "running"].includes(S.status))
+const talks = () => S.ended ? [] : (S.talks || []).filter(t => t.status === "open")
+const name = id => id === "orchestrator" ? "Orchestrator" : id === "you" ? "You" : id === "everyone" ? "everyone" : S.team.find(m => m.id === id)?.role || id
 const active = t => t.status in DOING
 // Agents only ever talk and use tools. Everything else, and all testing and reviewing, is the orchestrator.
 const by = e => (e.kind === "text" || e.kind === "tool") && !e.lead && task(e.task)?.owner || "lead"
@@ -227,7 +239,7 @@ function stage() {
   lead.style.cssText = `left:${P.lead[0]}px;top:${P.lead[1]}px;--d:138px;width:280px`
   lead.className = "player " + (S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" ? "work" : thinking || S.status === "running" ? "check" : "")
   const wholeCheck = S.status === "running" && S.tasks.length && S.tasks.every(t => !active(t) && t.status !== "pending")
-  const [big, small] = S.status === "running" ? wholeCheck ? ["", "testing it all together"] : leadTasks.length ? [leadTasks.length, leadTasks.every(t => t.status === "testing") ? "in testing" : "in review"] : [S.tasks.filter(active).length, "at work"] : ["", SAYS[S.status]]
+  const [big, small] = S.status === "running" ? wholeCheck ? ["", "testing it all together"] : leadTasks.length ? [leadTasks.length, leadTasks.every(t => t.status === "testing") ? "in testing" : "in review"] : talks().length && !S.tasks.some(active) ? [new Set(talks().flatMap(k => k.members)).size, "talking"] : [S.tasks.filter(active).length, "at work"] : ["", SAYS[S.status]]
   face(lead, big, small, "Orchestrator", S.orchestrator ? `${S.orchestrator}${S.agents[S.orchestrator] ? ", " + S.agents[S.orchestrator].model : ""}` : "", last && !S.ended ? line(last.text, 80) : "")
   beats(lead, "lead")
   const ids = new Set(["lead", ...team.map(m => m.id)])
@@ -237,17 +249,27 @@ function stage() {
     const doneAll = mine.length && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => TONE[t.status] === "bad")
     const tone = t ? TONE[t.status] : broke ? "bad" : doneAll ? "good" : ""
     b.style.cssText = `left:${x}px;top:${y}px;--d:${P.d}px;animation-delay:${i * 90}ms`; b.className = "player " + tone
+    const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id)
     const s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
     face(b, s ? span(now() - s.start) : doneAll ? "✓" : "", t ? DOING[t.status] : broke ? "stuck" : doneAll ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free", m.role, model + (a && a.state !== "ready" ? `, ${a.state}` : ""),
       t ? t.status === "running" ? line(events.findLast(e => e.task === t.id && by(e) === m.id)?.text || t.title, 60) : t.title : next.length && next[0].depends_on.length ? "after " + next[0].depends_on.join(", ") : next.length ? "next: " + next[0].title : "")
+    if (talk) { b.className = "player chat"; face(b, "", "talking", m.role, model, spoke ? line(spoke.text, 110) : "about: " + line(talk.topic, 60)) }
     b.title = m.instructions; beats(b, m.id)
     // From under the agent's name to the orchestrator, whose dial covers the end.
     const from = [x, y + b.offsetHeight + 5], to = [P.lead[0], P.lead[1] + 69], bend = [(from[0] + to[0]) / 2 + (from[0] - to[0]) * .2, Math.max((from[1] + to[1]) / 2 + 24, from[1])]
     const d = `M${from}Q${bend} ${to}`, back = (sentBack[m.id] || 0) > Date.now()
     let g = wires.children[i]; if (g?.tagName === "circle") { wires.replaceChildren(); g = null } if (!g) { g = svg("g", {}); g.append(svg("path", {}), svg("path", {})); wires.append(g) }
-    const cls = back ? "back" : t ? tone : doneAll ? "fin" : ""
+    const cls = talk ? "" : back ? "back" : t ? tone : doneAll ? "fin" : ""
     g.children[0].setAttribute("d", d); g.children[1].setAttribute("d", d); g.children[0].setAttribute("class", cls); g.children[1].setAttribute("class", "flow " + cls)
   })
+  // Whoever is talking is joined up, dial to dial.
+  const links = $("links"), at = id => { const i = team.findIndex(m => m.id === id); return i < 0 ? null : P.at(i) }, arcs = []
+  links.setAttribute("width", W); links.setAttribute("height", P.h)
+  for (const k of talks()) { const who = k.members.map(at).filter(Boolean).sort((a, b) => a[0] - b[0]); who.slice(1).forEach((b, i) => { const a = who[i], y = P.d / 2, r = P.d * .36
+    // Level: over the top. Otherwise up from the lower dial and in at the side of the higher one, clear of its name.
+    const [lo, hi] = a[1] > b[1] ? [a, b] : [b, a], side = Math.sign(lo[0] - hi[0]) || 1
+    arcs.push(lo[1] - hi[1] < 40 ? `M${a[0] + r * .7} ${a[1] + y - r * .7}Q${(a[0] + b[0]) / 2} ${Math.max(4, hi[1] - 20)} ${b[0] - r * .7} ${b[1] + y - r * .7}` : `M${lo[0]} ${lo[1] + y - r}Q${lo[0]} ${hi[1] + y} ${hi[0] + side * r} ${hi[1] + y}`) }) }
+  if (links.dataset.d !== arcs.join()) { links.dataset.d = arcs.join(); links.replaceChildren(...arcs.flatMap(d => [svg("path", { d }), svg("path", { d, class: "flow" })])) }
   while (wires.children.length > (team.length || 7)) wires.lastChild.remove()
   // Nobody hired yet: empty seats.
   wires.classList.toggle("busy", S.status === "planning")
@@ -288,7 +310,7 @@ function closer() {
   $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = boss || adding || crew().length < 2 && S.status !== "idle"; $("log").hidden = adding || S.status === "idle"
   set($("who"), adding ? "Add an agent" : m ? m.role : "Orchestrator")
   set($("what"), adding ? "The orchestrator finds work for them and checks everything they do." : m ? [m.agent, m.effort && m.effort + " effort", "takes orders only from the orchestrator"].filter(Boolean).join(", ") : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything`)
-  $("askabout").hidden = !m || !live || S.status === "idle"
+  $("introduce").hidden = !m || m.gone || !canTalk(); $("askabout").hidden = !m || !live || S.status === "idle"
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
   const p = text => text && el("p", "", text)
   const about = t => fold(t.title, (t.status === "done" ? "merged" : DOING[t.status] || t.status), TONE[t.status] || "", t.id === openTask || opened.has(t.title),
@@ -303,10 +325,39 @@ function closer() {
 function log() {
   if (!look) return
   const box = $("log"), stick = !logged || box.scrollHeight - box.scrollTop - box.clientHeight < 40, own = new Set(S.tasks.filter(t => t.owner === look).map(t => t.id))
-  const add = events.slice(logged).filter(e => look === "lead" ? by(e) === "lead" && e.kind !== "chat" : own.has(e.task)); logged = events.length
+  const add = events.slice(logged).filter(e => e.kind !== "msg" && (look === "lead" ? by(e) === "lead" && e.kind !== "chat" : own.has(e.task))); logged = events.length
   box.append(...add.map(e => el("div", "ev " + e.kind, el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 8)), el("div", "", (look === "lead" && e.task ? e.task + ": " : look !== "lead" && e.lead ? "orchestrator: " : "") + e.text))))
   while (box.childElementCount > 1500) box.firstChild.remove()
   if (stick && add.length) box.scrollTop = box.scrollHeight
+}
+
+/* ---- everything anyone says ---- */
+const canAsk = () => S.status !== "idle" && editable() && crew().length > 0
+const canTalk = () => S.status !== "idle" && editable() && crew().length > 1
+function letter(e) {
+  const body = el("p", "", e.text), long = e.text.length > 340 || e.text.split("\n").length > 6, kids = [body]
+  if (long) { body.className = "cut"; const b = el("button", "all", "Show all"); b.onclick = () => { b.textContent = body.classList.toggle("cut") ? "Show all" : "Show less" }; kids.push(b) }
+  const d = el("div", "mail" + (e.talk ? " talk" : ""), el("div", "head", el("span", "", el("b", "", name(e.sender)), " to " + e.to.map(name).join(", ")), el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 5))), ...kids)
+  d.dataset.who = [e.sender, ...e.to].join(" "); return d
+}
+function mail() {
+  const box = $("mail"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, add = [], only = $("only")
+  if (!mailed && S.goal) add.push(letter({ sender: "you", to: ["orchestrator"], text: S.goal.split("\n\nLater request from the user:")[0], t: S.created }))
+  for (const e of events.slice(mailed)) {
+    if (e.kind === "msg") add.push(letter(e))
+    else if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(letter({ sender: you ? "you" : "orchestrator", to: [you ? "orchestrator" : "you"], text: e.text.slice(you ? 5 : 14), t: e.t })) }
+    else if (e.kind === "plan" || e.kind === "result") add.push(letter({ sender: "orchestrator", to: ["you"], text: e.text, t: e.t }))
+  }
+  if (S.goal) mailed = events.length || (add.length ? .5 : 0)
+  box.append(...add); while (box.childElementCount > 1000) box.firstChild.remove()
+  const who = ["", "orchestrator", ...S.team.map(m => m.id)]
+  if (only.dataset.for !== who.join()) { const v = only.value; only.dataset.for = who.join(); only.replaceChildren(...who.map(w => new Option(w ? name(w) : "all messages", w))); only.value = who.includes(v) ? v : "" }
+  for (const d of box.children) d.hidden = !!only.value && !d.dataset.who.split(" ").some(w => w === only.value || w === "everyone")
+  if (add.length && stick) box.scrollTop = box.scrollHeight
+}
+function showAll(on) {
+  $("mail").hidden = $("allbar").hidden = !on; $("feed").hidden = on; $("all").setAttribute("aria-pressed", on); set($("all"), on ? "Back to the orchestrator" : "Show all messages")
+  mail(); const box = $(on ? "mail" : "feed"); box.scrollTop = box.scrollHeight
 }
 
 /* ---- the conversation ---- */
@@ -314,7 +365,7 @@ const said = (who, ...kids) => el("div", "said " + (who === "you" ? "you" : "the
 function people() { return crew().map(m => el("li", "", m.role, el("span", "", `${m.agent}: ${S.tasks.filter(t => t.owner === m.id).map(t => t.title).join("; ") || "nothing yet"}`))) }
 function plan() {
   const go = el("button", "btn go", "Start the team"); go.onclick = () => { go.disabled = true; post("approve") }
-  return said("orchestrator", S.plan.summary, el("ul", "team", ...people()),
+  return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)),
     el("div", "ask", go, "or tell me what to change. Click an agent to edit it."))
 }
 function says(t, text) {
@@ -326,12 +377,14 @@ function feed() {
   if (!greeted && S.goal) add.push(said("you", S.goal.split("\n\nLater request from the user:")[0]))
   if (!greeted && lobby && !S.goal) add.push(said("orchestrator", `Hi. I'll lead the work in ${lobby.repo}. Describe what you want: what it does, who it's for, how long we have. I'll come back with a team and a plan before anything starts.`))
   for (const e of events.slice(fed)) {
-    if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(said(you ? "you" : "orchestrator", e.text.slice(you ? 5 : 14))); waiting = you }
+    if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(said(you ? "you" : "orchestrator", e.text.slice(you ? 5 : 14).replace(/^@([\w-]+):? /, (all, id) => you && name(id) !== id ? `To ${name(id)}: ` : all))); waiting = you }
+    else if (e.kind === "msg") { if (e.to.includes("you")) { const d = said("orchestrator", e.text); set(d.querySelector("b"), name(e.sender)); add.push(d); waiting = false } }
     else if (e.kind === "plan" && S.plan) { add.push(plan()); waiting = false }
     else if (e.kind === "result") add.push(said("orchestrator", e.text))
-    else if (["step", "team", "test", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
+    else if (["step", "team", "talk", "test", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
       const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", team: "check", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.text))
       if (t) b.onclick = () => open(t.owner || "lead", t.id)
+      if (e.kind === "talk") { const go = el("button", "tick talk", says(t, e.text)); go.onclick = () => showAll(true); add.push(go); continue }
       if (e.kind === "revise" && t && Date.now() / 1000 - e.t < 5) sentBack[t.owner] = Date.now() + 4000
       add.push(b)
     }
@@ -356,14 +409,16 @@ function draw() {
   $("stop").hidden = !live || !connected || !!S.ended || !!lobby; $("welcome").hidden = !idle || lobby?.team.length
   $("text").disabled = $("send").disabled = !listening
   $("text").placeholder = !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
-  set($("hint"), lobby ? "Led by" : live && !S.ended ? "Goes to the orchestrator, which directs the team." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
+  set($("hint"), lobby ? "Led by" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
+  const from = $("from"), able = ["", ...crew().map(m => m.id)]; from.hidden = !canAsk()
+  if (from.dataset.for !== able.join()) { const v = from.value; from.dataset.for = able.join(); from.replaceChildren(...able.map(w => new Option(w ? name(w) : "the orchestrator", w))); from.value = able.includes(v) ? v : "" }
   const leads = $("leads"); leads.hidden = !lobby
   if (lobby && document.activeElement !== leads) { if (leads.length !== lobby.leaders.length) leads.replaceChildren(...lobby.leaders.map(n => new Option(n, n))); leads.value = lobby.lead }
   const size = $("size"); size.hidden = !lobby; if (size.length < 2) for (let n = 1; n <= 12; n++) size.add(new Option(n === 1 ? "1 agent" : n + " agents", n))
   if (lobby && document.activeElement !== size) size.value = lobby.size
   if (lobby && idle) { S.orchestrator = lobby.lead; S.team = lobby.team }
-  $("add").hidden = !editable()
-  feed()
+  $("all").hidden = idle; $("add").hidden = !editable()
+  feed(); mail()
   $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? "Orchestrator is designing the team" : "Orchestrator is thinking")
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
   const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests]), S.team, S.landed, S.integration?.tests, look, openTask, live, S.status, connected])
@@ -373,7 +428,7 @@ function draw() {
 async function poll() {
   try {
     const d = await api("/api/state?since=" + events.length)
-    if (S && d.state.id !== S.id) { events = []; fed = logged = 0; greeted = false; look = null; waiting = false; sentBack = {}; $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; return poll() }
+    if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; return poll() }
     S = d.state; live = d.live; lobby = d.lobby; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
@@ -388,6 +443,8 @@ $("stop").onclick = () => confirm("Stop all agents? You can continue later with:
 $("close").onclick = shut; addEventListener("keydown", e => { if (e.key === "Escape" && look) shut() })
 $("askabout").onclick = () => { $("text").value = `About the ${$("who").textContent}: `; $("text").focus() }
 $("welcome").prepend(document.querySelector(".mark").cloneNode(true)); $("welcome").querySelectorAll(".mark path").forEach((p, i) => p.style.setProperty("--i", i + 1))
+$("all").onclick = () => showAll($("mail").hidden); $("only").onchange = () => { mail(); $("mail").scrollTop = $("mail").scrollHeight }
+$("introduce").onclick = () => { $("text").value = `Have the ${$("who").textContent} talk it over with whoever they need to: `; $("text").focus() }
 $("add").onclick = () => { open("+"); $("erole").focus() }
 $("edit").onsubmit = async e => { e.preventDefault(); const adding = look === "+"
   await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : look === "lead" ? "orchestrator" : look, role: $("erole").value, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
@@ -396,7 +453,8 @@ $("size").onchange = e => post("size", e.target.value)
 $("leads").onchange = e => post("lead", e.target.value)
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit() } }
 $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").value.trim(); if (!text) return
-  try { await api("/api/message", { text }); $("text").value = ""; waiting = true; draw() } catch (err) { alert("Not sent: " + err.message) } }
+  const to = $("from").hidden ? "" : $("from").value
+  try { await api("/api/message", { text: to ? `@${to}: ${text}` : text }); $("text").value = ""; $("from").value = ""; waiting = true; draw() } catch (err) { alert("Not sent: " + err.message) } }
 addEventListener("resize", () => S && stage())
 poll()
 </script>

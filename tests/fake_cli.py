@@ -63,7 +63,7 @@ else:
 
 data, text = None, "handoff: did it"
 if schema:
-    kind = next(k for k, key in (("plan", "conventions"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"))
+    kind = next(k for k, key in (("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"))
                 if key in schema["required"])
     data = next_reply(kind)
     text = json.dumps(data)

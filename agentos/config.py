@@ -47,6 +47,7 @@ DEFAULTS = {
     "run": {
         "max_agents": 8,
         "max_revisions": 2,
+        "max_handovers": 4,
         "max_rounds": 2,
         "check_pushes": True,
         "panes": False,
@@ -102,7 +103,8 @@ instructions = ""       # how you want it to lead, e.g. "Keep the team small. Be
 
 [run]
 max_agents = 8          # ceiling on team size; the orchestrator decides how many it actually needs
-max_revisions = 2       # times a task is sent back after failing verify or review
+max_revisions = 2       # times a failing task goes back to its agent before the orchestrator reconsiders who does it
+max_handovers = 4       # times it may then give the task a fresh start, with the same agent or another one
 max_rounds = 2          # follow-up rounds the orchestrator may add at the end
 check_pushes = true     # git pre-push hook: nothing leaves this machine without the orchestrator's approval
 task_timeout_min = 30

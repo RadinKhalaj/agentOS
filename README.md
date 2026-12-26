@@ -90,6 +90,31 @@ in the middle of the run.
 From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
 `agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`.
 
+### Agents that talk to each other
+
+Agents work on their own, from conventions the orchestrator writes. When some of them need to work something out together,
+they get a conversation. The orchestrator decides when that is and who takes part: in its plan, or when a review shows that
+two agents' work doesn't fit together. You can also ask it to: "let them agree on the error format first". Say who if you want to; otherwise it picks.
+
+**Reply from**, under the chat box, lets a particular agent answer you itself. So does starting a message with `@ID:`, or just
+saying "let the backend engineer explain". If the answer calls for a change, the orchestrator still makes it.
+
+The agents pause and take turns. Each sees everything said so far and can look at its own unfinished work. When they agree,
+the orchestrator writes down the outcome; if they can't, it decides. From then on everyone builds, and is tested and
+reviewed, against that outcome.
+
+**You can read everything.** **Show all messages**, under the chat box, shows every message between the orchestrator, the agents and you: briefs,
+handoff notes, work sent back, conversations and decisions. Filter it by agent. In a terminal, `agentos talk` prints the
+same. If you want to pick who talks yourself, use `agentos talk ID ID "topic"`.
+
+### Until it passes
+
+An agent stays on its task and keeps its memory of it. If the tests or the review fail, the work goes back with the reasons,
+to the same agent or to one the orchestrator thinks is a better fit. If it still fails after `max_revisions` tries, the
+orchestrator reads the code, works out what is going wrong and gives the task a fresh start: with the same agent, another
+one, or another model. Only after `max_handovers` of those does a task count as failed, so that one impossible task can't
+use up all of your time and money.
+
 ### From the terminal
 
 ```bash
@@ -190,6 +215,7 @@ instructions = "Keep the team small"  # how it should lead
 
 [run]
 max_agents = 8                        # the most the orchestrator may hire
+max_handovers = 4                     # fresh starts for a task that keeps failing
 
 [agents.sonnet]
 max_parallel = 4
@@ -232,6 +258,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 
 | File | |
 |---|---|
+| `talks.py` | conversations between agents |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
 | `gate.py` | the check before a push |
 | `adapters.py` | launching each CLI and reading its output. New CLIs go here |

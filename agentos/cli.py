@@ -78,8 +78,17 @@ def print(*args, **kw) -> None:
         pass
 
 
+def print_message(ev: dict) -> None:
+    stamp = time.strftime("%H:%M:%S", time.localtime(ev["t"]))
+    print(paint(stamp, "dim"), paint(f"{ev['sender']} to {', '.join(ev['to'])}:", "bold"), plain(ev["text"]), flush=True)
+
+
 def print_event(ev: dict, verbose: bool) -> None:
     if ev["kind"] in ("text", "tool") and not verbose:
+        return
+    if ev["kind"] == "msg":
+        if verbose or ev["talk"] or "you" in ev["to"]:  # briefs and handoffs are long; what agents say to each other always shows
+            print_message(ev)
         return
     text = plain(ev["text"])
     if ev["kind"] not in ("result", "plan", "chat", "error"):
@@ -104,6 +113,8 @@ def print_plan(s: dict) -> None:
         print(f"  {paint(t['owner'].ljust(14), 'cyan')} {paint(t['id'], 'bold')}  {plain(t['title'])}{paint(after, 'dim')}")
         if t["verify"]:
             print(paint(f"                 check: {plain(t['verify'])}", "dim"))
+    for talk in plan.get("talks", []):
+        print(f"  {paint('first', 'bold')}  {', '.join(talk['members'])} talk about: {plain(talk['topic'])}")
     for key in ("setup", "verify"):
         if plan[key]:
             print(paint(f"  project {key}: {plain(plan[key])}", "dim"))
@@ -386,7 +397,7 @@ def cmd_resume(args) -> int:
         raise Fail("that run's time is up. Give it more with `agentos resume --time 1h`.")
     for t in s["tasks"]:  # give everything unfinished another go
         if t["status"] != "done" and t["error"] != DROPPED:
-            t.update(status="pending", tried=[], revisions=0, conflicts=0, kept_branch="")
+            t.update(status="pending", tried=[], revisions=0, conflicts=0, handovers=0, kept_branch="")
     if args.orchestrator and "lead" in s:
         s["lead"]["agent"] = ""  # what they ask for now wins over what they chose during the run
     s["status"] = "running" if s["approved"] else "approval" if s["tasks"] else "planning"
@@ -495,6 +506,21 @@ def cmd_team(args) -> int:
     return 0
 
 
+def cmd_talk(args) -> int:
+    if args.words:
+        *members, topic = args.words
+        if len(members) < 2:
+            raise Fail('name at least two agents and a topic: agentos talk api frontend "agree on the error format"')
+        return cmd_send("talk", json.dumps({"members": members, "topic": topic}))
+    for line in system.read(pick_run(repo(), None) / "events.jsonl").splitlines():
+        ev = json.loads(line)
+        if ev["kind"] == "msg":
+            print_message(ev)
+        elif ev["kind"] == "chat":
+            print_event(ev, True)
+    return 0
+
+
 def cmd_watch(args) -> int:
     """Follow one team member, or everyone, until the run ends."""
     path = pick_run(repo(), args.run)
@@ -518,7 +544,7 @@ def cmd_watch(args) -> int:
                     s = Store.peek(path)  # tasks may have been added
                 mine = {t["id"] for t in s["tasks"] if me and t["owner"] == me["id"]}
                 for ev in map(json.loads, lines):
-                    if not me or ev["task"] in mine:
+                    if not me or (me["id"] in [ev["sender"], *ev["to"]] if ev["kind"] == "msg" else ev["task"] in mine):
                         print_event(ev, True)
                 if ended and not lines:
                     break
@@ -676,6 +702,8 @@ def main() -> None:
     sp.add_argument("-m", "--model", help="which agent does the work: opus, astra, grok, ...")
     sp.add_argument("-e", "--effort", choices=("low", "medium", "high"))
     sp.add_argument("-b", "--brief", help="standing instructions for this agent")
+    sp = sub.add_parser("talk", help="have agents talk to each other: ID ID \"TOPIC\"; alone, show everything that was said")
+    sp.add_argument("words", nargs="*", metavar="ID ID TOPIC")
     sp = sub.add_parser("panes", help="open a live terminal pane per agent for the active run")
     sp.add_argument("kind", nargs="?", default="auto", choices=("auto", *MULTIPLEXERS))
     sp = sub.add_parser("watch", help="follow one agent's work in this terminal")
@@ -701,7 +729,7 @@ def main() -> None:
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
     commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "ui": cmd_ui,
-                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "pre-push": cmd_pre_push,
+                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
     try:
