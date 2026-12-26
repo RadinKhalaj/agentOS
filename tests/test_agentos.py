@@ -235,9 +235,15 @@ class RunTests(Base):
 
     def test_deadline_stops_open_tasks(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("slow", "SH: echo 1 > s.txt; sleep 50"))])
-        start = time.time()
-        s = self.go(self.make(minutes=5 / 60))
-        self.assertLess(time.time() - start, 20)
+        orch, merged, start = self.make(minutes=5), Orchestrator.merged, []
+
+        def soon(*args):  # however slow this machine is, the quick one gets done
+            merged(*args)
+            start.append(time.time())
+            orch.s["deadline"] = time.time() + 2
+        with mock.patch.object(Orchestrator, "merged", soon):
+            s = self.go(orch)
+        self.assertLess(time.time() - start[0], 20)
         t = self.by_id(s)
         self.assertEqual((s["status"], t["a"]["status"], t["slow"]["status"]), ("partial", "done", "cancelled"))
         self.assertTrue(t["slow"]["kept_branch"])
