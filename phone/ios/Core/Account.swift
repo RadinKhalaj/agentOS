@@ -53,7 +53,7 @@ struct Model: Identifiable {
 }
 
 /// An API key, whose it is, and the models to use with it.
-struct Account: Codable, Identifiable, Equatable {
+struct Account: Codable, Identifiable, Hashable {
     var provider: String, base: String, key: String, models: [String]
 
     init(_ provider: String, base: String = "", key: String, models: [String] = []) {

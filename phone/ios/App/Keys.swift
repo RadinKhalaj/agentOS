@@ -23,7 +23,7 @@ struct Keys: View {
             }
             .scrollContentBackground(.hidden).background(Look.bg)
             .navigationTitle("Your own models")
-            .navigationDestination(for: Account.self) { a in Key(have: a.key.isEmpty ? nil : a, provider: Provider.named(a.provider)) { path = [] } }
+            .navigationDestination(for: Account.self) { a in Key(a.key.isEmpty ? nil : a, Provider.named(a.provider)) { path = [] } }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
@@ -33,11 +33,20 @@ private struct Key: View {
     let have: Account?, provider: Provider, done: () -> Void
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var work: Work
-    @State private var address = "", key = "", find = ""
+    @State private var address = ""
+    @State private var key = ""
+    @State private var find = ""
     @State private var checking = false
     @State private var wrong: String?
     @State private var works: Account?  // once it was checked
-    @State private var all: [String] = [], on: [String] = []
+    @State private var all: [String] = []
+    @State private var on: [String] = []
+
+    init(_ have: Account?, _ provider: Provider, done: @escaping () -> Void) {
+        self.have = have
+        self.provider = provider
+        self.done = done
+    }
 
     private var other: Bool { provider.id == "other" }
 

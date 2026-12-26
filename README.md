@@ -212,8 +212,19 @@ download **agentos-android**, unzip it and open `agentos.apk` on the phone. Andr
 offer updates, add a signing key as the repository secrets `ANDROID_KEY` (a PKCS12 file in base64) and `ANDROID_KEY_PASSWORD`. Without
 them each build has a new key, and you have to uninstall the old app first.
 
-There is no iPhone app. Apple only lets an app reach other people's iPhones through a paid developer account. The browser does
-everything else the app does, except notifications and working with an API key from the phone.
+**The iPhone app** (iOS 17 or later) does the same without the App Store, with two limits that iOS sets: it can't notify you, and your
+models only work while the app is open on the screen. When you leave it, the host's agents take over. An iPhone only opens apps that
+are signed by an Apple account, so yours signs it while installing. From a Windows PC or a Mac:
+
+1. Download **agentos-iphone** from the same page and unzip it. `agentos.ipa` is the app.
+2. Install [Sideloadly](https://sideloadly.io) on the computer, and connect the iPhone with its cable.
+3. Drop `agentos.ipa` on Sideloadly, enter your Apple account and press Start. A free account is enough, and one made just for this works too.
+4. On the iPhone, turn on **Settings > Privacy & Security > Developer Mode**, which restarts it. Then trust your account under
+   **Settings > General > VPN & Device Management**.
+
+With a free Apple account the app stops opening after 7 days. Do step 3 again and it goes on where it was; Sideloadly can also do that by
+itself. Each person installs it with their own account. Only Apple's paid developer program avoids this. With a Mac you can also open
+`phone/ios/AgentOS.xcodeproj` in Xcode and run it on your phone, or build the file with `python phone/ios/build.py`.
 
 ### Until it passes
 
@@ -378,7 +389,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `talks.py` | conversations between agents |
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
 | `lend.py` | teammates working with their own agents, accounts and GitHub logins |
-| `phone/` | the Android app. `.devcontainer/` is the cloud computer behind **Connect my agents** |
+| `phone/` | the Android app, and the iPhone app in `phone/ios/`. `.devcontainer/` is the cloud computer behind **Connect my agents** |
 | `sandbox.py` | containers for setup, checks and tests |
 | `keys.py` | API keys, kept and given only to the CLI they are for |
 | `faults.py` | what went wrong with an agent, in one vocabulary |
