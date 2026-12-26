@@ -150,9 +150,9 @@ button.tick:hover { color: var(--ink); }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
 @media (max-width: 900px) {
-  body, body:has(#alarm:not([hidden])) { display: block; height: auto; } header { flex-wrap: wrap; position: sticky; top: 0; z-index: 6; } header > h1 { flex-basis: 60%; }
-  #wires > circle { display: none; } #welcome { top: 210px; } #welcome .mark { height: 64px; } #welcome h2 { font-size: 25px; } #stage { overflow: visible; }
-  #hall { height: auto; } #talk { border-left: 0; border-top: 1px solid var(--line); height: 80dvh; } #look { position: fixed; z-index: 9; }
+  body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; } header > h1 { flex-basis: 60%; }
+  #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
+  #stage { flex: 0 1 45dvh; overflow: hidden; } #tools { top: auto; bottom: 12px; left: 12px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .player:not(#lead) { width: 122px; } .player:not(#lead) .now { display: none; } #look { position: fixed; z-index: 9; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 </style>
@@ -255,8 +255,9 @@ function beats(b, id) {
   b.querySelector(".beat").setAttribute("d", on); b.querySelector(".rest").setAttribute("d", off)
 }
 function places(n, W, H) {
-  if (W < 640) {  // narrow: rows of two, orchestrator underneath
-    const rows = n ? Math.ceil(n / 2) : 2; return { h: rows * 190 + 250, d: 84, lead: [W / 2, rows * 190 + 20], at: i => [W * (n % 2 && i === n - 1 ? .5 : i % 2 ? .75 : .25), (i / 2 | 0) * 190 + 16] }
+  if (W < 640) {  // narrow: small, in rows of up to three, orchestrator underneath
+    const per = n === 4 ? 2 : 3, rows = Math.ceil(n / per), row = 128, top = n ? rows * row + 12 : 196  // with nobody yet, the welcome is above it
+    return { h: Math.max(H, top + 156), d: 62, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, r * row + 12] } }
   }
   const two = n > 5, h = Math.max(H, two ? 640 : 500), lead = [W / 2, h - 236], out = two ? Math.ceil(n * .56) : n
   const arc = (i, k, rx, ry, wide) => { const a = Math.PI / 2 + (k === 1 ? 0 : (.5 - i / (k - 1)) * wide); return [W / 2 + rx * Math.cos(a), lead[1] - ry * Math.sin(a)] }
@@ -270,7 +271,7 @@ function stage() {
   const lead = player("lead"), leadTasks = S.tasks.filter(t => ["testing", "reviewing"].includes(t.status))
   const thinking = ["planning"].includes(S.status) || leadTasks.length || waiting
   const last = events.findLast(e => e.lead && (e.kind === "tool" || e.kind === "text"))
-  lead.style.cssText = `left:${P.lead[0]}px;top:${P.lead[1]}px;--d:138px;width:280px`
+  lead.style.cssText = `left:${P.lead[0]}px;top:${P.lead[1]}px;--d:${P.big || 138}px;width:280px`
   lead.className = "player " + (S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" ? "work" : thinking || S.status === "running" ? "check" : "")
   const wholeCheck = S.status === "running" && S.tasks.length && S.tasks.every(t => !active(t) && t.status !== "pending")
   const [big, small] = S.status === "running" ? wholeCheck ? ["", "testing it all together"] : leadTasks.length ? [leadTasks.length, leadTasks.every(t => t.status === "testing") ? "in testing" : "in review"] : talks().length && !S.tasks.some(active) ? [new Set(talks().flatMap(k => k.members)).size, "talking"] : [S.tasks.filter(active).length, "at work"] : ["", SAYS[S.status]]
