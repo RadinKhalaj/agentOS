@@ -122,6 +122,11 @@ def describe() -> str:
     return f"This machine runs {system}. Commands run in {how}. Installed: {', '.join(tools) or 'no common tools'}."
 
 
+def stop_signals() -> list[int]:
+    """Everything that means "stop", including the terminal being closed."""
+    return [getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, n)]
+
+
 # ---- process groups ------------------------------------------------------------------------------
 
 if WINDOWS:
@@ -136,7 +141,17 @@ if WINDOWS:
     _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     _PROCESS_SET_QUOTA_AND_TERMINATE = 0x0100 | 0x0001
+
+    class _JobLimits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD), ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
 
 class Group:
@@ -149,6 +164,8 @@ class Group:
         self.job = None
         if WINDOWS:
             self.job = _k32.CreateJobObjectW(None, None)
+            limits = _JobLimits(LimitFlags=0x2000)  # end them all if we disappear, e.g. the window is closed
+            _k32.SetInformationJobObject(self.job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
             handle = _k32.OpenProcess(_PROCESS_SET_QUOTA_AND_TERMINATE, False, pid)
             if handle:
                 _k32.AssignProcessToJobObject(self.job, handle)

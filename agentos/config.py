@@ -49,6 +49,7 @@ DEFAULTS = {
         "max_revisions": 2,
         "max_rounds": 2,
         "check_pushes": True,
+        "panes": False,
         "task_timeout_min": 30,
         "max_cost_usd": 0,
         "autonomy": "guarded",
@@ -103,6 +104,7 @@ max_revisions = 2       # times a task is sent back after failing verify or revi
 max_rounds = 2          # follow-up rounds the orchestrator may add at the end
 check_pushes = true     # git pre-push hook: nothing leaves this machine without the orchestrator's approval
 task_timeout_min = 30
+panes = false            # open a terminal pane per agent when run inside tmux, zellij or cmux
 max_cost_usd = 0        # stop launching tasks past this; 0 = no cap (see README: Costs)
 autonomy = "guarded"    # "guarded" keeps each CLI's own safety; "yolo" skips all permission checks
 land = "auto"           # "auto" merges a clean run into your branch; "manual" waits for `agentos land`

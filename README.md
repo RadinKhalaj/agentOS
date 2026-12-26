@@ -87,6 +87,25 @@ dashboard to steer: "use Postgres instead", "add a landing page", "what's left?"
 | `agentos ui` | look back at the last run |
 | `agentos clean` | delete leftover branches and worktrees |
 
+### A pane per agent
+
+```bash
+agentos run --panes "a habit tracker"
+```
+
+Run it inside [tmux](https://github.com/tmux/tmux), [zellij](https://zellij.dev) or [cmux](https://cmux.com) and you get a
+new window, tab or workspace with a live pane for each team member. More open as the orchestrator hires. Already running?
+Use `agentos panes`. To always have them, set `panes = true` under `[run]`.
+
+| | Works on | |
+|---|---|---|
+| tmux | macOS, Linux, WSL | also works from outside tmux: it prints the `tmux attach` command |
+| zellij | macOS, Linux, Windows | start inside zellij; tested with 0.46 |
+| cmux | macOS | start inside cmux |
+
+The panes only watch, so you can close them freely. To talk to the team, type where you started the run. For a single
+agent without a multiplexer, use `agentos watch NAME`.
+
 Useful flags for `run`: `--time 3h` scopes the plan to fit and wraps up when time runs out, `--yes` skips plan approval,
 `-v` prints everything the agents do.
 
@@ -182,6 +201,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `gate.py` | the check before a push |
 | `adapters.py` | launching each CLI and reading its output. New CLIs go here |
 | `gitops.py` | worktrees, commits, merging, attribution, hooks |
+| `panes.py` | a pane per agent in tmux, zellij, cmux |
 | `system.py` | what differs between Windows, macOS and Linux |
 | `prompts.py` | everything the models are told |
 | `server.py`, `ui.html` | the dashboard (localhost only, token protected) |

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from unittest import mock
 
 from agentos import config
 from agentos import gitops as g
-from agentos import system
+from agentos import panes, system
 from agentos.adapters import ADAPTERS, LIMITED, OFFLINE, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -64,6 +65,8 @@ class Base(unittest.TestCase):
             keep = {**os.environ, "PATH": f"{bin_};{os.environ['PATH']}"}
         else:
             keep = {"PATH": f"{bin_}:/usr/local/bin:/usr/bin:/bin"}
+        for var in panes.INSIDE.values():
+            keep.pop(var, None)
         env = {**keep, "PYTHONPATH": str(FAKE_CLI.parent.parent), "FAKE": str(self.fake), "HOME": str(self.tmp),
                "XDG_CACHE_HOME": str(self.tmp / "cache"), "XDG_CONFIG_HOME": str(self.tmp / "config"),
                "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
@@ -607,6 +610,10 @@ class CommandLineTests(Base):
         self.assertEqual(code, 0, out)
         self.assertIn("landed on main", out)
         self.assertIn("a-dev", self.run_cli("status")[1])
+        code, out = self.run_cli("watch", "a-dev")
+        self.assertIn("a-dev expert (sonnet)", out)
+        self.assertIn("The run has ended: done", out)
+        self.assertEqual(self.run_cli("watch", "nobody")[0], 1)
 
     def test_say_stop_and_resume_from_another_process(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; sleep 45"))])
@@ -625,6 +632,75 @@ class CommandLineTests(Base):
         code, out = self.run_cli("resume", "--yes", "--no-open")
         self.assertEqual(code, 0, out)
         self.assertTrue((self.root / "a.txt").exists(), out)
+
+
+class ClosedTerminalTests(Base):
+    def test_agents_stop_when_we_are_killed(self):
+        self.replies(plan=[plan(task("a", "SH: while true; do echo x >> $FAKE/beat; sleep 0.2; done"))])
+        p = subprocess.Popen([sys.executable, "-m", "agentos", "run", "--yes", "--no-open", "go"], cwd=self.root,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        beat = self.fake / "beat"
+        for _ in range(200):
+            if beat.exists():
+                break
+            time.sleep(0.1)
+        # Closing a terminal sends SIGHUP and takes the output away; on Windows the process is just ended.
+        p.stdout.close()
+        p.kill() if system.WINDOWS else p.send_signal(signal.SIGHUP)
+        p.wait(20)
+        time.sleep(0.5)
+        size = beat.stat().st_size
+        time.sleep(1)
+        self.assertGreater(size, 0)
+        self.assertEqual(beat.stat().st_size, size)
+        if not system.WINDOWS:
+            state = json.loads(next((self.root / ".agentos/runs").glob("*/state.json")).read_text())
+            self.assertEqual(state["status"], "stopped")
+
+
+class PaneTests(Base):
+    TEAM = [{"id": f"m{i}"} for i in range(5)]
+
+    def open(self, kind, answers):
+        said = []
+
+        def run(*argv):
+            said.append(argv)
+            return answers.pop(0) if answers else ""
+        with mock.patch("agentos.panes.run", run), mock.patch("agentos.panes.shutil.which", lambda n: n), \
+                mock.patch.dict(os.environ, {panes.INSIDE[kind]: "1"}):
+            p = panes.Panes("auto", self.root, "r1")
+            self.assertEqual(p.kind, kind)
+            p.sync(self.TEAM[:4])
+            before = len(said)
+            p.sync(self.TEAM[:4])
+            self.assertEqual(len(said), before)
+            p.sync(self.TEAM)
+        return said
+
+    def test_tmux(self):
+        said = self.open("tmux", ["@7"])
+        self.assertEqual([c[1] for c in said].count("split-window"), 4)
+        self.assertTrue(all("@7" in c for c in said[1:]))
+        self.assertIn("agentos watch m0 --run r1", said[0][-1])
+
+    def test_zellij(self):
+        said = self.open("zellij", ["3"])
+        self.assertEqual([c[2] for c in said], ["new-tab"] + ["new-pane"] * 4)
+        self.assertTrue(all(c[c.index("--tab-id") + 1] == "3" for c in said[1:]))
+
+    def test_cmux_splits_evenly(self):
+        said = self.open("cmux", ["OK workspace:2", "* surface:10  zsh", *(f"OK surface:{n} workspace:2" for n in range(11, 15))])
+        self.assertEqual([(c[2], c[c.index("--surface") + 1]) for c in said[2:]],
+                         [("right", "surface:10"), ("down", "surface:10"), ("down", "surface:11"), ("right", "surface:10")])
+
+    def test_outside_a_multiplexer(self):
+        with mock.patch("agentos.panes.shutil.which", lambda n: n):
+            with self.assertRaisesRegex(panes.PanesError, "inside zellij"):
+                panes.Panes("zellij", self.root, "r1")
+        with mock.patch("agentos.panes.shutil.which", lambda n: None):
+            with self.assertRaisesRegex(panes.PanesError, "install tmux"):
+                panes.Panes("auto", self.root, "r1")
 
 
 class MiscTests(Base):

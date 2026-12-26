@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import builtins
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from . import __version__, config
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
+from .panes import NAMES as MULTIPLEXERS, Panes, PanesError
 from .gate import check_commit, pushed
 from .orchestrator import DROPPED, Orchestrator, Store, latest_run, new_state, runs_dir
 from .server import Dashboard
@@ -65,6 +67,14 @@ def minutes(text: str) -> float:
 
 STYLE = {"step": ("blue",), "done": ("green",), "revise": ("yellow",), "warn": ("yellow",), "error": ("red",),
          "review": ("magenta",), "verify": ("cyan",), "result": ("bold",), "chat": ("cyan",), "plan": ("bold",), "test": ("cyan",)}
+
+
+def print(*args, **kw) -> None:
+    """The built-in, except that a terminal closed under us isn't an error: there is still cleaning up to do."""
+    try:
+        builtins.print(*args, **kw)
+    except OSError:
+        pass
 
 
 def print_event(ev: dict, verbose: bool) -> None:
@@ -115,8 +125,26 @@ async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
     loop = asyncio.get_running_loop()
     s = store.state
 
+    panes = None
+    if args.panes or cfg.run["panes"]:
+        try:
+            panes = Panes("auto", root, s["id"])
+        except PanesError as e:
+            if args.panes:
+                raise Fail(str(e)) from None
+
     def on_event(ev):
+        nonlocal panes
         print_event(ev, args.verbose)
+        if panes and s["status"] == "running" and len(panes.open) < len(s["team"]):
+            try:
+                first = not panes.open
+                panes.sync(s["team"])
+                if first:
+                    print(f"A pane per agent: {paint(panes.hint, 'bold')}")
+            except PanesError as e:
+                print(paint(f"No more panes, but the run goes on: {plain(str(e))}", "yellow"))
+                panes = None
         if ev["kind"] == "plan" and not args.yes:
             print_plan(s)
 
@@ -143,7 +171,7 @@ async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
         print_plan(s)
 
     job = asyncio.create_task(orch.execute())
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    for sig in system.stop_signals():
         if system.WINDOWS:
             signal.signal(sig, lambda *a: loop.call_soon_threadsafe(job.cancel))
         else:
@@ -348,6 +376,60 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_panes(args) -> int:
+    root = repo()
+    if not live_info(root):
+        raise Fail("no active run in this repo")
+    path = latest_run(root)
+    team = Store.peek(path)["team"]
+    if not team:
+        raise Fail("the orchestrator hasn't designed the team yet")
+    try:
+        panes = Panes(args.kind, root, path.name)
+        panes.sync(team)
+    except PanesError as e:
+        raise Fail(str(e)) from None
+    print(panes.hint)
+    return 0
+
+
+def cmd_watch(args) -> int:
+    """Follow one team member, or everyone, until the run ends."""
+    path = pick_run(repo(), args.run)
+    s = Store.peek(path)
+    me = next((m for m in s.get("team", []) if m["id"] == args.member), None)
+    if args.member and not me:
+        raise Fail(f"no {args.member!r} on the team: {', '.join(m['id'] for m in s.get('team', [])) or 'nobody yet'}")
+    if me:
+        title = f"{plain(me['role'])} ({me['agent']})"
+        if sys.stdout.isatty():
+            print(f"\033]2;{title}\007", end="")
+        print(paint(title, "bold"))
+    try:
+        with open(path / "events.jsonl", encoding="utf-8") as log:
+            pending = ""
+            while True:
+                ended = s["ended"] or s["status"] in ("done", "partial", "failed", "stopped")
+                pending += log.read()
+                *lines, pending = pending.split("\n")
+                if lines:
+                    s = Store.peek(path)  # tasks may have been added
+                mine = {t["id"] for t in s["tasks"] if me and t["owner"] == me["id"]}
+                for ev in map(json.loads, lines):
+                    if not me or ev["task"] in mine:
+                        print_event(ev, True)
+                if ended and not lines:
+                    break
+                time.sleep(0.5)
+                s = Store.peek(path)
+        print(paint(f"\nThe run has ended: {s['status']}.", "bold"))
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            input("Press Enter to close. ")
+    except (KeyboardInterrupt, EOFError):
+        pass
+    return 0
+
+
 def cmd_ui(args) -> int:
     root = repo()
     if live_info(root):
@@ -468,6 +550,8 @@ def main() -> None:
 
     def running(sp):
         leading(sp)
+        sp.add_argument("--panes", action="store_true",
+                        help="a live terminal pane per agent, in tmux, zellij or cmux")
         sp.add_argument("-t", "--time", type=minutes, help="time budget, e.g. 90m or 3h; wraps up when it runs out")
         sp.add_argument("-y", "--yes", action="store_true", help="start without asking you to approve the plan")
         sp.add_argument("-v", "--verbose", action="store_true", help="print everything the agents say and do")
@@ -482,6 +566,11 @@ def main() -> None:
     running(sp)
     sp = sub.add_parser("say", help="message the orchestrator of the active run")
     sp.add_argument("text", nargs="+")
+    sp = sub.add_parser("panes", help="open a live terminal pane per agent for the active run")
+    sp.add_argument("kind", nargs="?", default="auto", choices=("auto", *MULTIPLEXERS))
+    sp = sub.add_parser("watch", help="follow one agent's work in this terminal")
+    sp.add_argument("member", nargs="?", help="who, from `agentos status`; everyone if left out")
+    sp.add_argument("--run", metavar="ID", help="default: the latest run")
     sub.add_parser("stop", help="stop the active run (it can be resumed)")
     for name, text in (("land", "merge a run's finished work into your branch"),
                        ("status", "show how a run is going"), ("ui", "reopen the dashboard of a past run")):
@@ -498,9 +587,11 @@ def main() -> None:
     sp.add_argument("-y", "--yes", action="store_true")
 
     system.setup_console()
+    for sig in system.stop_signals():  # so that agents are always stopped with us
+        signal.signal(sig, signal.default_int_handler)
     args = p.parse_args()
     commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "ui": cmd_ui,
-                "check": cmd_check, "pre-push": cmd_pre_push,
+                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
     try:
