@@ -756,6 +756,14 @@ def show_pack(e: dict) -> None:
     print(f"{paint(e['id'].ljust(18), 'cyan')} {plain(e['name'])}" + paint(f"  {', '.join(e['kinds'])}{'  ' + where if where else ''}", "dim") + (f"\n{' ' * 19}{plain(e['about'])}" if e["about"] else ""))
 
 
+def sure(question: str) -> bool:
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:  # nobody is there to answer
+        print("\nNo terminal to ask on, so nothing was done. Pass --yes to go ahead.")
+        return False
+
+
 def add_pack(where: str, yes: bool) -> int:
     p = packs.fetch(where)
     print(paint(plain(p["name"]), "bold") + (f", by {plain(p['author'])}" if p.get("author") else "") + (f"\n{plain(p['about'])}" if p.get("about") else ""))
@@ -771,7 +779,7 @@ def add_pack(where: str, yes: bool) -> int:
     pid = packs.slug(p["name"]) if re.match(r"https?:", where) or Path(where).suffix == ".toml" else packs.slug(where)
     if (packs.folder() / f"{pid}.toml").exists():
         print("It replaces the one you have by that name.")
-    if not yes and input("Add it? [y/N] ").strip().lower() not in ("y", "yes"):
+    if not yes and not sure("Add it?"):
         return 1
     packs.save(p, pid)
     print(f"Added {pid}." + (f" Start with this team: agentos run --team {pid}" if p.get("team") else " It's used in all your projects.") + f" Take it off again: agentos packs remove {pid}")
@@ -838,7 +846,7 @@ def cmd_export(args) -> int:
     else:
         p, left = packs.of_config(args.name or "My AgentOS setup", root)
     path = Path(args.file)
-    if path.exists() and not args.yes and input(f"{path} exists. Replace it? [y/N] ").strip().lower() not in ("y", "yes"):
+    if path.exists() and not args.yes and not sure(f"{path} exists. Replace it?"):
         return 1
     system.write(path, packs.dump(p))
     print(f"Wrote {path}. On another computer: agentos import {path.name}")
