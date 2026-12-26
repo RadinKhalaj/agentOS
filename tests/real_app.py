@@ -78,13 +78,19 @@ assert [p["name"] for p in call(start, "/api/home")["projects"]][0] == name
 subprocess.run([sys.executable, "-P", "-m", "agentos", "app"], timeout=30, check=True)
 assert home() == start, "a second start must not make a second app"
 print("ok: starting it again shows the same app")
-if system.WINDOWS:  # ask every Edge window to close, as the X does
-    processes()
-    p = subprocess.run(["taskkill", "/IM", Path(app.browser()).name], capture_output=True, encoding="utf-8", errors="replace")
-    print(p.stdout, p.stderr)
-else:
-    subprocess.run(["pkill", "-TERM", "-f", f"user-data-dir={system.cache_dir() / 'window'}"])
-wait("closing the window ends the app", lambda: gone(start, "/api/home"))
+
+
+def closed() -> bool:
+    """Close one window, as the X does. There are two: starting it again opened another."""
+    if system.WINDOWS:
+        subprocess.run(["taskkill", "/IM", Path(app.browser()).name], capture_output=True)
+    else:
+        subprocess.run(["pkill", "-TERM", "-f", f"user-data-dir={system.cache_dir() / 'window'}"])
+    time.sleep(1)
+    return gone(start, "/api/home")
+
+
+wait("closing its windows ends the app", closed)
 wait("and the project in it", lambda: gone(project, "/api/state"))
 for p in app.uninstall():
     print("removed", p)
