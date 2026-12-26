@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     # The key is entered in the app, not on the host's page. A wrong one is turned down by Claude's real API.
     tap("Use my API key")
     see("Models to use")
-    shot("4-key")  # black: the app keeps it out of screenshots
+    adb("emu", "screenrecord", "screenshot", str(shots.resolve() / "4-key.png"), check=False)  # the app keeps it out of normal screenshots
     field = next(s for s in screen() if s[3] == "android.widget.EditText")
     adb("shell", "input", "tap", str(field[1]), str(field[2]))
     adb("shell", "input", "text", "sk-ant-wrong")
