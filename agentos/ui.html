@@ -7,13 +7,20 @@
 <style>
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#edf1ee, #0b1417); --floor: light-dark(#fafcfa, #15282d); --panel: light-dark(#fbfcfb, #101c20);
-  --raise: light-dark(#e6ece8, #1a2b30); --line: light-dark(#ccd6d0, #25393f);
-  --ink: light-dark(#17231f, #e9f0eb); --soft: light-dark(#54645d, #8fa5a3);
-  --work: light-dark(#9a5a00, #ffb651); --check: light-dark(#1b67a5, #7fc6ff);
-  --good: light-dark(#14704a, #67d8a0); --bad: light-dark(#b1372a, #ff8672); --chat: light-dark(#7b3fa6, #cfa3ff);
+  --bg: #edf1ee; --floor: #fafcfa; --panel: #fbfcfb;
+  --raise: #e6ece8; --line: #ccd6d0;
+  --ink: #17231f; --soft: #54645d;
+  --work: #9a5a00; --check: #1b67a5;
+  --good: #14704a; --bad: #b1372a; --chat: #7b3fa6; --ongood: #fff; --onbad: #fff;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
+@media (prefers-color-scheme: dark) { :root {  /* not light-dark(): phones with an older browser engine don't know it */
+  --bg: #0b1417; --floor: #15282d; --panel: #101c20;
+  --raise: #1a2b30; --line: #25393f;
+  --ink: #e9f0eb; --soft: #8fa5a3;
+  --work: #ffb651; --check: #7fc6ff;
+  --good: #67d8a0; --bad: #ff8672; --chat: #cfa3ff; --ongood: #06231a; --onbad: #2a0a05;
+} }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 400px; background: var(--bg); color: var(--ink);
@@ -22,7 +29,7 @@ button, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--check); outline-offset: 2px; }
 .btn { border: 1px solid var(--line); background: var(--raise); border-radius: 8px; padding: 6px 14px; }
-.btn.go { background: var(--good); border-color: var(--good); color: light-dark(#fff, #06231a); font-weight: 650; }
+.btn.go { background: var(--good); border-color: var(--good); color: var(--ongood); font-weight: 650; }
 
 header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px 22px; padding: 11px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
 h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -139,7 +146,7 @@ button.tick:hover { color: var(--ink); }
 #say .box:focus-within { border-color: var(--check); }
 #say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
 #hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #say small { display: flex; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
-#alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: light-dark(#fff, #2a0a05); font-weight: 600; }
+#alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: var(--onbad); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
 @media (max-width: 900px) {

@@ -53,7 +53,8 @@ def wait(what: str, ready, seconds: int = 60):
         time.sleep(1)
     shot("failed")
     print("\n".join(str(s) for s in screen()))
-    print(adb("logcat", "-d", "-t", "300", "*:W")[-12_000:])
+    print(adb("logcat", "-d", "-b", "crash")[-8000:])
+    print("\n".join(x for x in adb("logcat", "-d", "-b", "events,main,system").splitlines() if APP in x or "chromium" in x)[-12_000:])
     sys.exit(f"FAILED: {what}")
 
 
