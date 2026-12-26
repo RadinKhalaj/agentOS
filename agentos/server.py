@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import system
+from . import files, system
 from .orchestrator import Store
 from .lend import LIMIT, Helpers
 from .push import Push
@@ -59,6 +59,7 @@ class Dashboard:
     def __init__(self, store: Store, port: int, send=None, host: str = "", sharable: bool = True, again: Path | None = None):
         self.token, port = self.resume(again) or (secrets.token_urlsafe(16), port)
         self.store, self.send = store, send  # both change when one window goes from run to run
+        self.files = again.parent / "files" if again else None  # where what people attach is kept
         self.lobby: dict | None = None  # set while waiting for a goal: who can lead, and who is going to
         self.host = host or "The host"
         self.sharable = sharable
@@ -222,6 +223,8 @@ class Dashboard:
                     return
                 if not self.who():
                     return
+                if kind == "upload":
+                    return self.upload()
                 if kind.startswith("lend/"):
                     return self.lend(kind[5:])
                 d = self.body(100_000)
@@ -251,10 +254,30 @@ class Dashboard:
                 send = dash.send
                 if send is None:
                     return self.reply(409, b'{"error":"this run is not active"}')
-                if kind == "message" and not text:
-                    return self.reply(400, b'{"error":"empty message"}')
+                if kind == "message":
+                    names = d.get("files") or []
+                    if not isinstance(names, list) or len(names) > files.MANY or not all(isinstance(n, str) and n == files.clean(n) and dash.files and (dash.files / n).is_file() for n in names):
+                        return self.reply(400, b'{"error":"no such file"}')
+                    if not text and not names:
+                        return self.reply(400, b'{"error":"empty message"}')
+                    text = files.attach(text, list(dict.fromkeys(names)), *(["Build what the attached files describe."] if dash.lobby else []))
                 send(kind, text, self.name)
                 self.reply(200, b"{}")
+
+            def upload(self):
+                """A file, as it is. It belongs to a message that is sent later, which names it."""
+                size = self.headers.get("Content-Length") or ""
+                try:
+                    if KINDS["message"] not in self.can:
+                        raise files.Refused(f"{dash.host} hasn't given you permission for that")
+                    if dash.send is None or not dash.files:
+                        raise files.Refused("this run is not active")
+                    if not size.isascii() or not size.isdigit():
+                        raise files.Refused("bad request")
+                    self.json({"name": files.save(dash.files, unquote(self.headers.get("X-File", "")), self.rfile, int(size))})
+                except (files.Refused, OSError) as e:
+                    self.close_connection = True
+                    self.json({"error": str(e) if isinstance(e, files.Refused) else f"it couldn't be saved: {e.strerror or e}"}, 400)
 
             def lend(self, what: str):
                 """A teammate's computer, offering its agents and working for us."""

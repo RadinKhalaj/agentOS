@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import gitops as g
 from . import prompts as P
-from . import faults, system
+from . import faults, files, system
 from .adapters import Result, Turn, run_agent
 from .audit import manifest
 from .config import LEADERS, Agent, Config
@@ -250,6 +250,7 @@ class Orchestrator(Mainline):
         self.box = Sandbox(cfg.sandbox, self.s["id"], lambda kind, text: self.log(kind, text))
         self.s.setdefault("checks", [])
         self.s.setdefault("decisions", [])
+        self.s.setdefault("files", files.split(self.s["goal"])[1])  # what people attached
         self.memory, self.record = Memory(root), Record()
         self.one_at_a_time = asyncio.Lock()
         self.home = g.worktree_home(root, self.s["id"])
@@ -292,7 +293,13 @@ class Orchestrator(Mainline):
         """The conventions, plus what agents have settled between them since."""
         settled = self.talks.outcomes()
         decided = merge(self.memory.decisions, self.s["decisions"])
-        return self.s["plan"]["conventions"] + (f"\n\nDecided for this project:\n{P.decided(decided)}" if decided else "") + (f"\n\nSettled since then (this wins where they differ):{settled}" if settled else "")
+        return self.s["plan"]["conventions"] + (f"\n\nDecided for this project:\n{P.decided(decided)}" if decided else "") + (f"\n\nSettled since then (this wins where they differ):{settled}" if settled else "") + self.attached()
+
+    def attached(self) -> str:
+        if not self.s["files"]:
+            return ""
+        return (f"\n\nFiles the user attached, to open when they matter to your work: {', '.join(f'{files.PLACE}/{n}' for n in self.s['files'])}. "
+                "Git ignores that folder: copy what the project needs to where it belongs, and never refer to the folder in code or tests.")
 
     def decide(self, raw) -> None:
         """Add to the choices everyone builds on."""
@@ -316,6 +323,8 @@ class Orchestrator(Mainline):
             return self.answer(text, by)
         if kind == "team" and self.edit_lead(text, by):
             return  # done on the spot, so it also works while the orchestrator is thinking
+        if kind == "message":
+            self.s["files"] += [n for n in files.split(text)[1] if n not in self.s["files"]]
         self.inbox.put_nowait((kind, text, by))
 
     def edit_lead(self, text: str, by: str = "") -> bool:
@@ -438,6 +447,11 @@ class Orchestrator(Mainline):
             elif not turn.readonly and (t := self.task(task)):  # remembered right away, so an interrupted task can pick up its session
                 t["session"] = text
 
+        if self.s["files"] and turn.cwd.is_relative_to(self.home):
+            try:
+                await asyncio.to_thread(files.hand_out, self.root, turn.cwd, self.s["files"])
+            except OSError as e:
+                self.log("warn", f"the attached files couldn't be copied for this agent: {e}", task, agent.name)
         r = await (self.helpers.run(agent, turn, emit) if agent.lender else run_agent(agent, turn, emit))
         if agent.lender:  # they pay for it, so it doesn't count towards the host's limit
             lent = self.s.setdefault("lent", {})
@@ -794,8 +808,10 @@ class Orchestrator(Mainline):
     # ---- running tasks -------------------------------------------------------------------------
 
     def chat(self, who: str, text: str, by: str = "") -> None:
-        self.s["chat"].append({"t": time.time(), "who": who, "text": text, "by": by})
-        self.log("chat", f"{who}: {text}", by=by)
+        text, names = files.split(text)
+        extra = {"files": names} if names else {}
+        self.s["chat"].append({"t": time.time(), "who": who, "text": text, "by": by, **extra})
+        self.log("chat", f"{who}: {text}", by=by, **extra)
         self.store.save()
 
     def member(self, t: dict) -> dict:

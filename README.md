@@ -115,6 +115,15 @@ in the middle of the run.
 From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
 `agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`.
 
+### Show it what you mean
+
+Attach files with the paperclip next to the chat box: the hackathon brief, a mockup, a logo, some data. On a computer you can
+also drop them on the window or paste a screenshot. On a phone you can pick a photo, take one, or choose a file. Every agent can open them, also those on
+your teammates' computers. A message can have 20 files of up to 25 MB each.
+
+They stay out of the project's history. If a file belongs in the project, say so, and an agent puts it where it should go.
+Whether an agent can look at a picture or a PDF depends on its model and tool. Models working from a phone only read text.
+
 ### Agents that talk to each other
 
 Agents work on their own, from conventions the orchestrator writes. When some of them need to work something out together,
@@ -272,7 +281,7 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 
 | | |
 |---|---|
-| `agentos say "..."` | message the orchestrator from another terminal |
+| `agentos say "..."` | message the orchestrator from another terminal. Attach a file with `-f mockup.png` |
 | `agentos status` | where things stand |
 | `agentos stop`, `agentos resume` | pause and continue; also recovers from a crash or closed laptop |
 | `agentos check` | have the orchestrator test and review commits you haven't pushed yet |
@@ -281,7 +290,7 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 | `agentos app` | the desktop app, from a terminal |
 | `agentos graph` | the project's versions in the last run: what builds on what, and which passed their checks |
 | `agentos rollback` | take a run that hasn't landed back to an earlier version |
-| `agentos clean` | delete leftover branches and worktrees |
+| `agentos clean` | delete leftover branches and worktrees, and the copies of files you attached |
 
 ### A pane per agent
 
@@ -430,6 +439,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `docs/` | the phone app, a web page of its own. `.devcontainer/` is the cloud computer behind **Connect my agents** |
 | `push.py` | notifications to phones |
 | `sandbox.py` | containers for setup, checks and tests |
+| `files.py` | files attached to a message, and getting them to every agent |
 | `keys.py` | API keys, kept and given only to the CLI they are for |
 | `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |

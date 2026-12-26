@@ -23,7 +23,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, app, config, keys
+from . import __version__, app, config, files, keys
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
@@ -421,17 +421,19 @@ def live_info(root: Path) -> dict | None:
 
 def cmd_run(args) -> int:
     goal = " ".join(args.goal).strip()
-    if args.file:
+    others = []
+    for name in args.file or []:
         try:
-            goal = (goal + "\n\n" + Path(args.file).read_text(encoding="utf-8-sig")).strip()
+            goal = (goal + "\n\n" + Path(name).read_text(encoding="utf-8-sig")).strip()
         except OSError as e:
-            raise Fail(f"can't read {args.file}: {e.strerror}") from None
-        except UnicodeDecodeError:
-            raise Fail(f"{args.file} isn't a UTF-8 text file") from None
+            raise Fail(f"can't read {name}: {e.strerror}") from None
+        except UnicodeDecodeError:  # a PDF or a picture: the agents open it themselves
+            others.append(name)
     if goal and not args.yes and not sys.stdin.isatty():
         print("No terminal to ask for approval on: approve in the dashboard, or pass --yes.")
     root = repo()
     ensure_idle(root)
+    goal = attached(root, goal, others, "Build what the attached files describe.")
     cfg = load_config(root, args)
     print(f"Commits will be by {paint(g.identity(root), 'bold')}")
     if not g.branch_name(root):
@@ -452,6 +454,16 @@ def cmd_run(args) -> int:
         print(paint("The last run here was cut off. To go on with it, stop this one and use `agentos` without a goal.", "yellow"))
     state = new_state(root, goal, args.time, size=args.agents)
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
+
+
+def attached(root: Path, text: str, names, *alone) -> str:
+    """The text, with files from this computer attached to it."""
+    try:
+        return files.attach(text, [files.take(root / files.PLACE, Path(n)) for n in names or []], *alone)
+    except files.Refused as e:
+        raise Fail(str(e)) from None
+    except OSError as e:
+        raise Fail(f"can't attach {e.filename}: {e.strerror}") from None
 
 
 def cut_off(root: Path) -> Store | None:
@@ -948,12 +960,16 @@ def cmd_ui(args) -> int:
     return 0
 
 
-def cmd_send(kind: str, text: str = "") -> int:
-    info = live_info(repo())
+def cmd_send(kind: str, text: str = "", attach=()) -> int:
+    root = repo()
+    info = live_info(root)
     if not info:
         raise Fail("no active run in this repo")
+    if kind == "message" and not text.strip() and not attach:
+        raise Fail("say what? For example: agentos say \"make it blue\"")
+    names = files.split(attached(root, "-", attach))[1]
     try:
-        ask(info, f"/api/{kind}", {"text": text})
+        ask(info, f"/api/{kind}", {"text": text, "files": names})
     except urllib.error.URLError as e:
         raise Fail(f"could not reach the run: {e}") from None
     print("sent")
@@ -966,11 +982,12 @@ def cmd_clean(args) -> int:
     home = g.worktree_home(root, "x").parent
     branches = g.out(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/agentos/").splitlines()
     trees = sorted(p for p in home.glob("*/*") if p.is_dir())
-    if not branches and not trees:
+    sent = sorted(p for p in (root / files.PLACE).glob("*") if p.is_file())
+    if not branches and not trees and not sent:
         print("nothing to clean")
         return 0
-    print("This deletes agent branches and worktrees, including any work that hasn't landed:")
-    for item in [*branches, *map(str, trees)]:
+    print("This deletes agent branches and worktrees, including any work that hasn't landed" + (", and the copies of files you attached:" if sent else ":"))
+    for item in [*branches, *map(str, trees), *map(str, sent)]:
         print(f"  {item}")
     if not args.yes and input("Delete them? [y/N] ").strip().lower() != "y":
         return 1
@@ -979,6 +996,8 @@ def cmd_clean(args) -> int:
     for b in branches:
         g.delete_branch(root, b)
     shutil.rmtree(home, ignore_errors=True)
+    for p in sent:
+        p.unlink(missing_ok=True)
     return 0
 
 
@@ -1072,7 +1091,7 @@ def main() -> None:
 
     sp = sub.add_parser("run", help="plan and build something; without a goal, opens a window to talk to the orchestrator")
     sp.add_argument("goal", nargs="*", help="what to build")
-    sp.add_argument("-f", "--file", help="read the goal from a file, such as the hackathon brief")
+    sp.add_argument("-f", "--file", action="append", help="read the goal from a file, such as the hackathon brief. PDFs and pictures work too. Can be repeated")
     running(sp)
     sub.add_parser("app", help="open AgentOS in its own window, starting with your projects")
     sp = sub.add_parser("desktop", help="put an AgentOS icon on your desktop")
@@ -1081,7 +1100,8 @@ def main() -> None:
     sp.add_argument("id", nargs="?")
     running(sp)
     sp = sub.add_parser("say", help="message the orchestrator of the active run")
-    sp.add_argument("text", nargs="+")
+    sp.add_argument("text", nargs="*")
+    sp.add_argument("-f", "--file", action="append", help="attach a file, such as a picture or a PDF. Can be repeated")
     sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID, set orchestrator")
     sp.add_argument("op", nargs="?", choices=("add", "set", "remove"))
     sp.add_argument("who", nargs="*", help="the new agent's role, or an existing one's id")
@@ -1130,7 +1150,7 @@ def main() -> None:
     sp.add_argument("service", nargs="?", default="", help=", ".join(keys.SERVICES))
     sp = sub.add_parser("memory", help="what is remembered about this project: decisions, who worked on it, earlier runs")
     sp.add_argument("--forget", default="", metavar="WHAT", help="a decision's title, someone's id, or all")
-    sp = sub.add_parser("clean", help="delete leftover agent branches and worktrees")
+    sp = sub.add_parser("clean", help="delete leftover agent branches and worktrees, and files you attached")
     sp.add_argument("-y", "--yes", action="store_true")
 
     system.setup_console()
@@ -1140,7 +1160,7 @@ def main() -> None:
     commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
-                "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
+                "say": lambda a: cmd_send("message", " ".join(a.text), a.file or ()), "stop": lambda a: cmd_send("stop")}
     try:
         sys.exit(commands[args.cmd](args))
     except (Fail, g.GitError, config.ConfigError, system.LaunchError, app.AppError) as e:

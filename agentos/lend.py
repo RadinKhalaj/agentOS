@@ -33,7 +33,7 @@ import urllib.request
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import faults, system
+from . import faults, files, system
 from . import gitops as g
 from .adapters import Result, Turn, run_agent
 from .config import Agent
@@ -58,11 +58,13 @@ ME = {f"GIT_{who}_{what}": val for who in ("AUTHOR", "COMMITTER") for what, val 
 
 
 def snapshot(wt: Path, parent: str = "") -> str:
-    """Everything in a checkout that git doesn't ignore, as a commit on no branch. Its own index stays as it is."""
+    """Everything in a checkout that git doesn't ignore, and the files people attached, as a commit on no branch. Its own index stays as it is."""
     with tempfile.TemporaryDirectory(prefix="agentos-") as tmp:
         env = {**ME, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         _git(wt, "read-tree", "HEAD", env=env)
         _git(wt, "add", "-A", env=env)
+        if attached := files.travelling(wt):
+            _git(wt, "add", "-f", "--", *(f":(literal){p}" for p in attached), env=env)
         tree = _git(wt, "write-tree", env=env).decode().strip()
         return _git(wt, "commit-tree", tree, *(["-p", parent] if parent else []), "-m", "snapshot", env=env).decode().strip()
 
@@ -135,6 +137,8 @@ def bring_in(wt: Path, base: str, result: str) -> None:
     gone, new = [], []
     parts = _git(wt, "diff", "--name-status", "--no-renames", "-z", base, result).decode("utf-8", "surrogateescape").split("\0")
     for status, path in zip(parts[::2], parts[1::2]):
+        if path.startswith(files.PLACE + "/"):  # only sent along to be read
+            continue
         (gone if status == "D" else new).append(path)
     for path in gone:
         (wt / path).unlink(missing_ok=True)

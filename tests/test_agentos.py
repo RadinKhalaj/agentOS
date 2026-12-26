@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import http.server
+import io
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import audit, faults, lend, panes, push, sandbox, server, share, system
+from agentos import audit, faults, files, lend, panes, push, sandbox, server, share, system
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -122,12 +123,12 @@ class Base(unittest.TestCase):
         files = sorted(self.fake.glob("call.*"), key=lambda p: int(p.suffix[1:]))
         return [json.loads(text) for p in files if (text := p.read_text(encoding="utf-8"))]  # empty: cut off while starting
 
-    def make(self, auto=True, minutes=None, **run):
+    def make(self, auto=True, minutes=None, goal="build a thing", **run):
         g.ensure_commit(self.root)
         g.add_excludes(self.root)
         cfg = config.load(self.root)
         cfg.run.update(run)
-        state = new_state(self.root, "build a thing", minutes)
+        state = new_state(self.root, goal, minutes)
         self.store = Store(runs_dir(self.root) / state["id"], state)
         self.stores.append(self.store)
         return Orchestrator(self.root, cfg, self.store, auto_approve=auto)
@@ -1277,6 +1278,136 @@ class MainlineTests(Base):
         orch.cfg.checks["min_coverage"] = 50
         s = self.go(orch)
         self.assertEqual((s["status"], s["landed"], s["coverage"]["new"], s["coverage"]["was"]), ("partial", "", 0, 33.3))
+
+
+class FileTests(Base):
+    """What people attach to a message reaches every agent, and stays out of the project."""
+
+    def keep(self, name, data=b"hello"):
+        return files.save(self.root / files.PLACE, name, io.BytesIO(data), len(data))
+
+    def test_names(self):
+        for name, want in (("a.png", "a.png"), ("../../etc/passwd", "passwd"), ("C:\\x\\b.txt", "b.txt"), (".env", "env"), ("..", "file"), ("", "file"), ("a\nb\0.txt", "a_b_.txt"), ("con.txt", "_con.txt"),
+                           ("our  plan (1).pdf ", "our plan (1).pdf"), ("a:b|c`.md", "a_b_c_.md"), ("Za\u0308hler.png", "Zähler.png"), ("x" * 300 + ".tar.gz", "x" * 80 + ".gz"), ("日本.png", "日本.png")):
+            self.assertEqual(files.clean(name), want, name)
+            self.assertEqual(files.clean(want), want)
+
+    def test_keeping(self):
+        self.assertEqual([self.keep("a.txt"), self.keep("a.txt", b"other"), self.keep("a.txt")], ["a.txt", "a-2.txt", "a-3.txt"])
+        place = self.root / files.PLACE
+        self.assertEqual((place / "a.txt").read_bytes(), b"hello")
+        for data, size in ((b"", 0), (b"abc", 5), (b"abc", files.ONE + 1)):
+            with self.assertRaises(files.Refused):
+                files.save(place, "b.txt", io.BytesIO(data), size)
+        with mock.patch.object(files, "ALL", 16), self.assertRaises(files.Refused):
+            self.keep("b.txt")
+        self.assertEqual(sorted(p.name for p in place.iterdir()), ["a-2.txt", "a-3.txt", "a.txt"])  # and nothing half done
+
+    def test_in_a_message(self):
+        for text in ("Use this", "two\n\nparts"):
+            self.assertEqual(files.split(files.attach(text, ["a b.png", "c.pdf"])), (text, ["a b.png", "c.pdf"]))
+        self.assertEqual(files.split(files.attach("", ["a.png"])), ("Look at the attached files.", ["a.png"]))
+        self.assertEqual(files.attach("x", []), "x")
+        self.assertEqual(files.split(f"x\n\n{files.HEAD}\n- /etc/passwd")[1], [])
+        page = (Path(files.__file__).parent / "ui.html").read_text(encoding="utf-8")
+        self.assertIn(re.escape(files.HEAD[:26]).replace("\\ ", " "), page)  # which leaves that line out
+        self.assertIn(files.PLACE.replace(".", "\\.").replace("/", "\\/"), page)
+
+    def test_every_agent_can_open_them(self):
+        self.keep("logo.svg", b"<svg/>")
+        self.keep("late.txt", b"later")
+        self.keep("secret.txt")  # never sent
+        cat = "SH: ls .agentos/files > seen-{0}.txt; cp .agentos/files/{1} {1}"
+        self.replies(plan=[plan(task("a", cat.format("a", "logo.svg")), task("slow", "SH: sleep 3; echo 1 > slow.txt"))], steer=[{**STEER, "reply": "ok", **staffed([task("b", cat.format("b", "late.txt"))])}])
+        orch = self.make(goal=files.attach("Build it", ["logo.svg"]))
+
+        async def main():
+            job = asyncio.create_task(orch.execute())
+            while orch.s["status"] != "running":
+                await asyncio.sleep(0.05)
+            orch.submit("message", files.attach("And this", ["late.txt"]), "Bo")
+            await asyncio.wait_for(job, 40)
+        asyncio.run(main())
+        s = orch.s
+        self.assertEqual((s["status"], s["files"]), ("done", ["logo.svg", "late.txt"]), s["error"])
+        self.assertEqual((self.root / "logo.svg").read_text(), "<svg/>")
+        self.assertEqual((self.root / "late.txt").read_text(), "later")
+        self.assertEqual((self.root / "seen-b.txt").read_text().split(), ["late.txt", "logo.svg"])
+        self.assertEqual(self.git("ls-files", ".agentos"), "")
+        said = next(e for e in orch.store.events if e["kind"] == "chat" and e.get("files"))
+        self.assertEqual((said["text"], said["files"], said["by"]), ("you: And this", ["late.txt"], "Bo"))
+        self.assertTrue(any("Files the user attached" in c["prompt"] and ".agentos/files/logo.svg" in c["prompt"] for c in self.calls()))
+
+    def test_they_travel_to_a_teammates_computer_but_not_back(self):
+        self.keep("a.txt")
+        self.git("config", "core.autocrlf", "false")
+        self.make()
+        there = self.root.parent / "there"
+        self.git("worktree", "add", "-q", str(there), "-b", "x")
+        files.hand_out(self.root, there, ["a.txt", "gone.txt"])
+        self.assertEqual(files.travelling(there), [".agentos/files/a.txt"])
+        base = lend.snapshot(there)
+        self.assertIn(".agentos/files/a.txt", self.git("ls-tree", "-r", "--name-only", base).split())
+        self.assertIn(".agentos/files/a.txt", [f["path"] for f in lend.files_of(there, base)])
+        result = lend.with_changes(there, base, [{"path": ".agentos/files/a.txt", "data": "eA=="}, {"path": "new.txt", "data": "eA=="}])
+        lend.bring_in(there, base, result)
+        self.assertEqual(((there / ".agentos/files/a.txt").read_text(), (there / "new.txt").read_text()), ("hello", "x"))
+        self.assertEqual(subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=there, capture_output=True, text=True).stdout.split(), ["new.txt"])
+        with mock.patch.object(files, "LENT", 3):
+            self.assertEqual(files.travelling(there), [])
+
+    def test_sending_them(self):
+        self.make()
+        sent = []
+        dash = Dashboard(self.store, 0, lambda *a: sent.append(a), host="Ana", again=self.root / ".agentos" / "live.json")
+        self.addCleanup(dash.close)
+        dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"
+        dash.share.start("internet")
+
+        def call(base, token, path, data, **headers):
+            req = urllib.request.Request(base + path, data, {"X-Token": token, **headers})
+            try:
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code, json.loads(e.read())
+        say = lambda at, **d: call(*at, "/api/message", json.dumps(d).encode())
+        put = lambda at, name, data=b"hi": call(*at, "/api/upload", data, **{"X-File": urllib.parse.quote(name)})
+        base, invite = dash.share.state["team"].split("/#")
+        bo = (base, call(base, invite, "/api/join", b'{"name": "Bo"}')[1]["token"])
+        host = (dash.base, dash.token)
+        self.assertEqual(put(host, "../Zähler 1.png"), (200, {"name": "Zähler 1.png"}))
+        self.assertEqual(put(bo, "Zähler 1.png", b"\0\xff" * 300_000), (200, {"name": "Zähler 1-2.png"}))
+        self.assertEqual((self.root / files.PLACE / "Zähler 1-2.png").stat().st_size, 600_000)
+        self.assertEqual(say(bo, text="Use it", files=["Zähler 1-2.png"])[0], 200)
+        self.assertEqual(say(host, text="", files=["Zähler 1.png"])[0], 200)
+        self.assertEqual(sent, [("message", files.attach("Use it", ["Zähler 1-2.png"]), "Bo"), ("message", files.attach("", ["Zähler 1.png"]), "")])
+        for wrong in (["nope.txt"], ["../live.json"], "x", [1], ["Zähler 1.png"] * 21, [""]):
+            self.assertEqual(say(host, text="x", files=wrong)[0], 400, wrong)
+        self.assertEqual(say(host, text="", files=[])[0], 400)
+        self.assertEqual(put(host, "empty.txt", b"")[0], 400)
+        self.assertEqual(call(base, "wrong", "/api/upload", b"x")[0], 403)
+        guest = next(iter(dash.share.guests.values()))
+        dash.share.allow(guest.id, ["approve"])
+        self.assertIn("permission", put(bo, "x.txt")[1]["error"])
+        dash.send = None
+        self.assertEqual(put(host, "x.txt")[0], 400)
+        self.assertEqual(len(list((self.root / files.PLACE).iterdir())), 2)
+
+    def test_from_the_terminal(self):
+        pdf, text = self.root.parent / "brief.pdf", self.root.parent / "more.txt"
+        pdf.write_bytes(b"%PDF\xff\xfe")
+        text.write_text("Make it blue")
+        self.replies(plan=[plan(task("a", "SH: cp .agentos/files/brief.pdf in.pdf"))])
+        run = lambda *a: subprocess.run([sys.executable, "-m", "agentos", *a], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        p = run("run", "--yes", "--no-open", "-f", str(pdf), "-f", str(text))
+        self.assertEqual((self.root / "in.pdf").read_bytes(), b"%PDF\xff\xfe", p.stdout + p.stderr)
+        self.assertTrue(Store.peek(O.latest_run(self.root))["goal"].startswith("Make it blue"))
+        self.assertIn("no active run", run("say", "-f", str(pdf)).stderr)
+        self.assertIn("can't", run("run", "x", "-f", "nowhere.pdf").stderr)
+        self.assertIn("brief.pdf", run("clean", "--yes").stdout)
+        self.assertEqual(list((self.root / files.PLACE).iterdir()), [])
 
 
 class AuditTests(Base):

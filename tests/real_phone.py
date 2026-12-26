@@ -41,7 +41,7 @@ threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", PORT), fun
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     state = new_state(Path(tmp), "A demo", None)
     store, heard = Store(Path(tmp) / "run", state), []
-    dash = Dashboard(store, 0, lambda *a: heard.append(a), host="Ana")
+    dash = Dashboard(store, 0, lambda *a: heard.append(a), host="Ana", again=Path(tmp) / "live.json")
     dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"  # no tunnel from here
     dash.share.start("internet")
     push.EVERY = 0.3
@@ -60,6 +60,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         "lends": lambda: until(lambda: dash.helpers.summary().get("Bo")),
         "lends nothing": lambda: until(lambda: not dash.helpers.summary()),
         "heard": lambda: until(lambda: heard.pop() if heard else None),
+        "file": lambda: [[p.name, p.read_text()] for p in (Path(tmp) / "files").iterdir()],
         "guests": lambda: len(dash.share.guests),
         "address": lambda: until(lambda: guest().push),
         "no address": lambda: until(lambda: not guest().push),
