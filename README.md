@@ -417,7 +417,7 @@ but it only counts what the CLIs report in dollars: Claude, Grok and opencode do
 ## Develop
 
 ```bash
-python3 -m unittest discover -s tests
+python3 tests/parallel.py
 ```
 
 Tests use fake CLIs that speak each vendor's real output format, so they are free and need no logins.
