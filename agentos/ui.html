@@ -97,7 +97,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 @keyframes breathe { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 14%, transparent); } }
 .stop b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; }
 .stop i { font-style: normal; color: var(--soft); } .stop:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.stop.end { flex: 0 0 auto; padding-right: 0; cursor: default; } .stop.end::before { width: 14px; } .stop.end::after { border-radius: 3px; }
+.stop.crit b { border-bottom: 2px solid var(--work); padding-bottom: 1px; } .stop.end { flex: 0 0 auto; padding-right: 0; cursor: default; } .stop.end::before { width: 14px; } .stop.end::after { border-radius: 3px; }
 
 /* A closer look at one player. */
 #look { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(520px, 100%); display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line);
@@ -145,7 +145,7 @@ button.tick:hover { color: var(--ink); }
 #say .box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); padding: 6px 6px 6px 12px; }
 #say .box:focus-within { border-color: var(--check); }
 #say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
-#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #say small { display: flex; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
+#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #more li .dim { color: var(--soft); } #say small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: var(--onbad); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
@@ -323,6 +323,7 @@ function rail() {
   $("rail").replaceChildren(...S.tasks.map(t => {
     const tests = t.tests?.paths.length ? `, ${t.tests.cases.length} test${t.tests.cases.length === 1 ? "" : "s"}` : ""
     const b = el("button", "stop " + (TONE[t.status] || ""), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : DOING[t.status] || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
+    if (!S.ended && S.critical?.length > 1 && S.critical.includes(t.id)) { b.classList.add("crit"); b.title = "On the longest chain of work that depends on each other, so it decides when everything is done" }
     b.onclick = () => open(t.owner, t.id); return b
   }), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")))
 }
@@ -350,11 +351,13 @@ function closer() {
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
   const p = text => text && el("p", "", text)
   const about = t => fold(t.title, (t.status === "done" ? "merged" : DOING[t.status] || t.status), TONE[t.status] || "", t.id === openTask || opened.has(t.title),
-    p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
+    p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.difficulty && t.difficulty !== "normal" ? `The orchestrator thinks this is ${t.difficulty}.` : ""), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
   const proof = t => !t.tests ? [] : !t.tests.paths.length ? [p("No tests: " + t.tests.reason)] : [el("p", "", `The orchestrator's tests, ${t.tests.passed == null ? "not run yet" : t.tests.passed ? "all passing" : "failing"}:`), el("ul", "", ...t.tests.cases.map(c => el("li", "", el("b", "", c.name), ": " + c.checks)))]
   const opened = new Set([...$("more").querySelectorAll("details[open]")].map(d => d.dataset.key)), scroll = $("more").scrollTop
   const kids = adding ? [] : m ? [m.instructions && !able && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
-    : [S.plan?.conventions && fold("Rules for everyone", "", "", opened.has("Rules for everyone"), p(S.plan.conventions)), S.integration?.tests && fold("Tests of the whole project", S.integration.tests.passed ? "passing" : "", S.integration.tests.passed ? "good" : "check", opened.has("Tests of the whole project"), ...proof(S.integration))]
+    : [S.decisions?.length && fold("Decisions", S.decisions.length, "", opened.has("Decisions"), el("ul", "", ...S.decisions.map(d => el("li", "", el("b", "", d.title), ": " + d.decision, d.why && el("div", "dim", "Because: " + d.why))))),
+      S.qa && fold("Tried out like a user", S.qa.problems.length ? `${S.qa.problems.length} problem${S.qa.problems.length === 1 ? "" : "s"}` : "no problems", S.qa.problems.some(x => x.severity === "blocker") ? "bad" : "good", opened.has("Tried out like a user"), p(S.qa.summary), el("ul", "", ...S.qa.problems.map(x => el("li", "", el("b", "", x.what), " " + x.steps)))),
+      S.plan?.conventions && fold("Rules for everyone", "", "", opened.has("Rules for everyone"), p(S.plan.conventions)), S.integration?.tests && fold("Tests of the whole project", S.integration.tests.passed ? "passing" : "", S.integration.tests.passed ? "good" : "check", opened.has("Tests of the whole project"), ...proof(S.integration))]
   $("more").replaceChildren(...kids.filter(Boolean)); $("more").querySelectorAll("details").forEach(d => d.dataset.key = d.querySelector("summary").firstChild.textContent.trim()); $("more").scrollTop = scroll
   openTask = ""
 }
@@ -419,8 +422,8 @@ function feed() {
     else if (e.kind === "msg") { if (e.to.includes("you")) { const d = said("orchestrator", e.text); set(d.querySelector("b"), name(e.sender)); add.push(d); waiting = false } }
     else if (e.kind === "plan" && S.plan) { add.push(plan()); waiting = false }
     else if (e.kind === "result") add.push(said("orchestrator", e.text))
-    else if (["step", "team", "talk", "test", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
-      const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", team: "check", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.by !== undefined ? e.text.replace(e.by || "you", () => person(e.by)) : e.text))
+    else if (["step", "team", "talk", "decision", "test", "opinion", "qa", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
+      const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", opinion: "check", qa: "check", decision: "check", team: "check", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.by !== undefined ? e.text.replace(e.by || "you", () => person(e.by)) : e.text))
       if (t) b.onclick = () => open(t.owner || "lead", t.id)
       if (e.kind === "talk") { const go = el("button", "tick talk", says(t, e.text)); go.onclick = () => showAll(true); add.push(go); continue }
       if (e.kind === "revise" && t && clock() - e.t < 5) sentBack[t.owner] = Date.now() + 4000
@@ -464,7 +467,7 @@ function draw() {
   feed(); mail()
   $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? "Orchestrator is designing the team" : "Orchestrator is thinking")
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
-  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests]), S.team, S.landed, S.integration?.tests, look, openTask, live, S.status, connected])
+  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests]), S.team, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, look, openTask, live, S.status, connected])
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
   stage(); log()
 }

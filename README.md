@@ -232,7 +232,30 @@ An agent stays on its task and keeps its memory of it. If the tests or the revie
 to the same agent or to one the orchestrator thinks is a better fit. If it still fails after `max_revisions` tries, the
 orchestrator reads the code, works out what is going wrong and gives the task a fresh start: with the same agent, another
 one, or another model. Only after `max_handovers` of those does a task count as failed, so that one impossible task can't
-use up all of your time and money.
+use up all of your time and money. If nobody on the team has the skill, it can hire someone who does.
+
+### Who does what, and when
+
+- **The longest chain goes first.** The orchestrator estimates each task, and whatever the most work is waiting for starts
+  first. Those tasks are underlined at the bottom of the window: they decide when everything is done.
+- **Nobody sits idle.** Someone with nothing left to do takes a waiting task from a busy teammate, unless it could touch files that
+  are being worked on, or you gave it to that teammate yourself.
+- **The model fits the task.** Each task is rated easy, normal or hard, and can run on a different model than its owner usually does.
+  The orchestrator goes by price and by how each model's work has held up on your computer so far. Set `spend` to `"low"` or
+  `"best"` to push it one way.
+
+### What it remembers
+
+When a run has merged something, AgentOS remembers what was decided and why, who built what, and how it ended. The next run in that
+project starts from there: decisions hold until they are replaced, and the same people come back with their notes. You can also settle
+something yourself by telling the orchestrator. Click the orchestrator to see what was decided.
+
+```bash
+agentos memory
+```
+
+This stays on your computer, in `.agentos/memory.json`. Remove one thing with `agentos memory --forget "Database"`, or everything with
+`--forget all`.
 
 ### From the terminal
 
@@ -298,6 +321,10 @@ from your last commit.
   never merged, and a failing test can't be overruled by a good review. The agents can't change these tests: the originals are put
   back before every run. They are committed with the work, so you keep them.
 - **The whole project** gets tests of how the pieces work together, and every task's tests run again on the merged result.
+- **Hard tasks get a second reviewer:** another model, from another company if you have one, that isn't told who built it. The
+  orchestrator checks what it finds and decides. `second_review = "always"` does this for every task.
+- **A QA agent uses the result** like a person would, in a copy that is thrown away, when several tasks were merged and there
+  are at least ten minutes left. What it finds goes into the final review. `qa = "always"` or `"off"` changes that.
 - **Every push** goes through a git `pre-push` hook. Commits from a completed run pass straight through. Anything else, such
   as your own commits, is tested and reviewed first, which takes a few minutes. If it isn't approved, the push is blocked
   and you're told why.
@@ -341,6 +368,7 @@ instructions = "Keep the team small"  # how it should lead
 [run]
 max_agents = 8                        # the most the orchestrator may hire
 max_handovers = 4                     # fresh starts for a task that keeps failing
+spend = "low"                         # the cheapest model that can do each task. Or "balanced", "best"
 
 [agents.sonnet]
 max_parallel = 4
@@ -356,7 +384,7 @@ command = ["aider", "--yes", "--no-auto-commits", "--message-file", "{prompt_fil
 good_at = "small edits"
 ```
 
-`good_at` is what the orchestrator reads when handing out work, so tune it to your experience.
+`good_at` and `price` (like `"2 / 10"`, dollars per million tokens in and out) are what the orchestrator reads when handing out work, so tune them to your experience.
 
 ### Safety
 
@@ -373,7 +401,7 @@ any follow-up tasks, which come later.
 ### Costs
 
 Every task costs at least three model calls (build, write tests, review), and agents running in parallel use up plan limits quickly.
-To spend less, lead with a cheaper model (`-o sonnet`), disable `fable`, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
+QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), disable `fable`, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
 
 ## Develop
@@ -395,6 +423,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
+| `memory.py` | what is remembered between runs |
 | `gate.py` | the check before a push |
 | `adapters.py` | launching each CLI and reading its output. New CLIs go here |
 | `gitops.py` | worktrees, commits, merging, attribution, hooks |

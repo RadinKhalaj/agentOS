@@ -30,6 +30,7 @@ from .adapters import Turn, run_agent
 from .panes import NAMES as MULTIPLEXERS, Panes, PanesError
 from .gate import check_commit, pushed
 from .lend import Lender, Link, Refused
+from .memory import Memory, Record
 from .orchestrator import LEAD, Orchestrator, Store, edit_lead, edit_team, latest_run, new_state, ready_to_resume, runs_dir, unfinished
 from .server import Dashboard
 
@@ -731,6 +732,24 @@ def ask_key(service: str) -> bool:
     return True
 
 
+def cmd_memory(args) -> int:
+    memory = Memory(repo())
+    if args.forget:
+        print("Forgotten." if memory.forget(args.forget) else f"There is nothing called {args.forget!r}.")
+        return 0
+    day = lambda t: time.strftime("%d %b %Y", time.localtime(t)) if t else ""
+    for title, lines in (
+            ("Decided", [f"{d['title']}: {d['decision']}" + (f"\n    because {d['why']}" if d.get("why") else "") for d in memory.decisions]),
+            ("Who has worked here", [f"{p['id']}: {p['role']}, on {p['agent']}. {p['tasks']} merged, last: {p['work'][-1]['title']}" for p in memory.people]),
+            ("Earlier runs", [f"{day(r.get('t'))}: {' '.join(r['goal'].split())[:100]} ({r.get('status', '')})" for r in memory.runs]),
+            ("Models, in all your projects", [f"{n}: {said}" for n in Record().all() if (said := Record().says(n))])):
+        if lines:
+            print(paint(title, "bold") + "\n  " + "\n  ".join(lines) + "\n")
+    if not (memory.decisions or memory.people or memory.runs):
+        print("Nothing is remembered about this project yet. That starts when a run has merged something.")
+    return 0
+
+
 def cmd_keys(args) -> int:
     if args.do and args.service not in keys.SERVICES:
         raise Fail(f"say which service: {', '.join(keys.SERVICES)}")
@@ -1049,6 +1068,8 @@ def main() -> None:
     sp = sub.add_parser("keys", help="API keys for OpenAI, Gemini, Claude, Grok and other services: add or remove one, or list them")
     sp.add_argument("do", nargs="?", choices=["add", "remove"])
     sp.add_argument("service", nargs="?", default="", help=", ".join(keys.SERVICES))
+    sp = sub.add_parser("memory", help="what is remembered about this project: decisions, who worked on it, earlier runs")
+    sp.add_argument("--forget", default="", metavar="WHAT", help="a decision's title, someone's id, or all")
     sp = sub.add_parser("clean", help="delete leftover agent branches and worktrees")
     sp.add_argument("-y", "--yes", action="store_true")
 
@@ -1056,7 +1077,7 @@ def main() -> None:
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
-    commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "ui": cmd_ui,
+    commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}

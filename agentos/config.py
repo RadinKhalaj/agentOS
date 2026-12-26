@@ -27,10 +27,12 @@ class Agent:
     model: str = ""
     effort: str = ""
     good_at: str = ""
+    price: str = ""  # dollars per million tokens, in / out. Only tells the orchestrator which are cheap
     max_parallel: int = 2
     enabled: bool = True
     command: list[str] = field(default_factory=list)  # only for cli = "command"
     args: list[str] = field(default_factory=list)  # extra flags, passed through
+    record: str = ""  # how its work held up so far
     lender: str = ""  # the teammate whose computer and account it runs on. Empty = this one
 
     def resolve_cli(self) -> str | None:
@@ -59,6 +61,9 @@ DEFAULTS = {
         "max_handovers": 4,
         "max_rounds": 2,
         "check_pushes": True,
+        "spend": "balanced",
+        "second_review": "auto",
+        "qa": "auto",
         "panes": False,
         "task_timeout_min": 30,
         "max_cost_usd": 0,
@@ -70,34 +75,34 @@ DEFAULTS = {
     "sandbox": {"containers": "auto", "image": "", "network": True, "memory": ""},
     "agents": {
         "opus": {
-            "cli": "claude", "model": "claude-opus-5-6", "effort": "high", "max_parallel": 3,
+            "cli": "claude", "model": "claude-opus-5-6", "effort": "high", "max_parallel": 3, "price": "4 / 20",
             "good_at": "architecture, tricky backend logic, integration, debugging",
         },
         "fable": {
-            "cli": "claude", "model": "claude-fable-5-2", "effort": "high", "max_parallel": 2,
+            "cli": "claude", "model": "claude-fable-5-2", "effort": "high", "max_parallel": 2, "price": "8 / 40",
             "good_at": "the single hardest task: long, ambiguous or algorithmically deep work. "
                        "Slowest and most expensive, so use sparingly",
         },
         "sonnet": {
-            "cli": "claude", "model": "claude-sonnet-5-6", "effort": "medium", "max_parallel": 4,
+            "cli": "claude", "model": "claude-sonnet-5-6", "effort": "medium", "max_parallel": 4, "price": "2 / 10",
             "good_at": "fast, well-specified feature work: UI components, CRUD, API routes, tests, docs",
         },
         "astra": {
-            "cli": "codex", "model": "gpt-6.3-astra", "effort": "high", "max_parallel": 3,
+            "cli": "codex", "model": "gpt-6.3-astra", "effort": "high", "max_parallel": 3, "price": "8 / 40",
             "good_at": "terminal-heavy work, backend services, infra and scripts, hard bug fixes",
         },
         "neon": {
-            "cli": ["agy", "gemini"], "model": "gemini-4-neon", "max_parallel": 3,
+            "cli": ["agy", "gemini"], "model": "gemini-4-neon", "max_parallel": 3, "price": "3 / 15",
             "good_at": "frontend and visual work, multimodal features, large-context reading; good value",
         },
         "grok": {
-            "cli": "grok", "model": "grok-4.6", "effort": "high", "max_parallel": 3,
+            "cli": "grok", "model": "grok-4.6", "effort": "high", "max_parallel": 3, "price": "2 / 6",
             "good_at": "quick iteration, scripting and backend work, a second opinion from another vendor",
         },
     },
 }
 
-CONFIGURABLE = ("cli", "model", "effort", "good_at", "max_parallel", "enabled", "command", "args")
+CONFIGURABLE = ("cli", "model", "effort", "good_at", "price", "max_parallel", "enabled", "command", "args")
 KNOWN_CLIS = {"claude", "codex", "gemini", "agy", "grok", "opencode", "command"}
 
 TEMPLATE = """\
@@ -118,6 +123,11 @@ max_revisions = 2       # times a failing task goes back to its agent before the
 max_handovers = 4       # times it may then give the task a fresh start, with the same agent or another one
 max_rounds = 2          # follow-up rounds the orchestrator may add at the end
 check_pushes = true     # git pre-push hook: nothing leaves this machine without the orchestrator's approval
+spend = "balanced"      # which models get the work: "low" = the cheapest that can do it, "best" = the strongest there are
+second_review = "auto"  # another model also reads the work before the orchestrator decides. "auto" = for hard tasks,
+                        # "always" = for every task, "off" = never
+qa = "auto"             # an agent uses the finished product like a person would. "auto" = if several tasks were merged
+                        # and there is time, "always", or "off"
 task_timeout_min = 30
 panes = false            # open a terminal pane per agent when run inside tmux, zellij or cmux
 max_cost_usd = 0        # stop launching tasks past this; 0 = no cap (see README: Costs)
@@ -198,7 +208,7 @@ class Config:
         for cli in [c for c in LISTS if c in have]:
             for model, about in LISTS[cli]():
                 if model not in known and model not in self.agents:
-                    self.extra[model] = Agent(model, [cli], model, "" if cli == "claude" else "high", about, 3)
+                    self.extra[model] = Agent(model, [cli], model, "" if cli == "claude" else "high", about, max_parallel=3)
 
     def use(self, name: str) -> None:
         """The user picked this one, so from now on it's an agent like the others."""
@@ -263,11 +273,16 @@ def load(root: Path | None) -> Config:
             raise ConfigError(f"{path}: {e.strerror}") from None
         if wrong := problems(over):  # by file, so it's clear which one to fix
             raise ConfigError(f"{path}:" + "".join(f"\n  - {w}" for w in wrong))
+        for name, spec in over.get("agents", {}).items():
+            before = data["agents"].get(name, {})
+            if spec.get("model", before.get("model")) != before.get("model"):
+                before.pop("price", None)  # that was the other model's
         data = _merge(data, over)
     return build(data)
 
 
 CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
+           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"),
            "sandbox.containers": ("auto", "always", "off")}
 LIMITS = {"run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
           "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "agents.max_parallel": (1, 50)}

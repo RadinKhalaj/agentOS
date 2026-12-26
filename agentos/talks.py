@@ -151,7 +151,7 @@ class Talks:
         """The orchestrator writes down the outcome (or decides, if they couldn't) and who has to change what."""
         o = self.o
         d = await o.think(P.conclude(o.s["goal"], o.rules(), o.s["team"], o.s["tasks"],
-                                     [a for n, a in o.agents.items() if o.usable(n)], talk, self.transcript(talk), settled,
+                                     o.models(), talk, self.transcript(talk), settled,
                                      o.minutes_left(), o.s["size"]), P.hiring(P.CONCLUDE, o.agents), o.integ_wt)
         talk["outcome"] = d["outcome"].strip()
         o.message(LEAD, talk["members"], talk["outcome"], talk=talk["id"])

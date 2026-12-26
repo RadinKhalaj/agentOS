@@ -26,13 +26,14 @@ from agentos import faults, lend, panes, sandbox, share, system
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
-from agentos.orchestrator import Orchestrator, Store, edit_team, new_state, runs_dir
+from agentos.memory import Memory, Record
+from agentos.orchestrator import Orchestrator, Store, chains, edit_team, new_state, new_task, overlap, runs_dir
 from agentos.server import Dashboard, Server
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "fix_tests": "", "fix_check": "", "team": [], "tasks": []}
-STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "talks": [], "ask": [], "team": [], "tasks": []}
+STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
 
@@ -57,7 +58,7 @@ def staffed(tasks, team=None):
 
 
 def plan(*tasks, verify="", setup="", team=None):
-    return {"summary": "s", "conventions": "c", "talks": [], "setup": setup, "verify": verify, **staffed(tasks, team)}
+    return {"summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
@@ -90,7 +91,7 @@ class Base(unittest.TestCase):
         self.git("config", "--global", "init.defaultBranch", "main")
         self.git("init", "-q")
         (self.tmp / "config" / "agentos").mkdir(parents=True)  # SandboxTests is where containers are tested
-        (self.tmp / "config" / "agentos" / "config.toml").write_text('[sandbox]\ncontainers = "off"\n')
+        (self.tmp / "config" / "agentos" / "config.toml").write_text('[sandbox]\ncontainers = "off"\n[run]\nqa = "off"\n')
         self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER])
 
     def install(self, bin_, cli):
@@ -607,7 +608,7 @@ class HandoverTests(Base):
 
     def test_orchestrator_gives_a_stuck_task_to_someone_else(self):
         self.replies(plan=[plan(task("a", "SH: echo bad > a.txt", "opus"), task("b", "SH: echo 1 > b.txt", "astra"))],
-                     tests=[NO_TESTS], handover=[{"finished": False, "owner": "b-dev", "model": "grok", "advice": "SH: echo good > a.txt"}])
+                     tests=[NO_TESTS], handover=[{"finished": False, "owner": "b-dev", "model": "grok", "advice": "SH: echo good > a.txt", "role": "", "brief": ""}])
         p = json.loads((self.fake / "plan.json").read_text())
         p[0]["tasks"][0]["verify"] = "grep good a.txt"
         self.replies(plan=p)
@@ -629,16 +630,172 @@ class HandoverTests(Base):
     def test_nothing_left_to_do_is_not_a_failure(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: true", deps=["a"]))],
                      steer=[{**STEER, "tasks": [{k: v for k, v in task("a", "SH: echo 1 > a.txt").items() if k != "_model"}]}],
-                     handover=[{"finished": True, "owner": "b-dev", "model": "sonnet", "advice": "a has it all"}])
+                     handover=[{"finished": True, "owner": "b-dev", "model": "sonnet", "advice": "a has it all", "role": "", "brief": ""}])
         s = self.go_and(self.make(), ("message", "hello"))  # and a repeated task is not done twice
         self.assertEqual((s["status"], [(t["id"], t["status"]) for t in s["tasks"]]), ("done", [("a", "done"), ("b", "done")]))
 
     def test_it_gives_up_only_after_every_handover(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify="false"))],
-                     handover=[{"finished": False, "owner": "a-dev", "model": m, "advice": "try harder"} for m in ("astra", "grok")])
+                     handover=[{"finished": False, "owner": "a-dev", "model": m, "advice": "try harder", "role": "", "brief": ""} for m in ("astra", "grok")])
         s = self.go(self.make(max_revisions=0, max_handovers=2))
         self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
         self.assertEqual([x["agent"] for x in s["tasks"][0]["spans"]], ["sonnet", "astra", "grok"])
+
+
+class TeamworkTests(Base):
+    """Who does what, in which order, and what the team remembers."""
+    opinion = {"findings": [{"severity": "blocker", "where": "a.txt:1", "problem": "wrong when empty"}], "summary": "one real bug"}
+    report = {"tried": ["opened it"], "problems": [{"severity": "blocker", "what": "the page is blank", "steps": "open a.txt"}], "summary": "doesn't start"}
+
+    def prompts(self, text):
+        return [c for c in self.calls() if text in c["prompt"]]
+
+    def test_the_longest_chain_goes_first(self):
+        t = lambda i, minutes, deps=(), **kw: new_task(i, i, "p", owner="o", depends_on=list(deps), minutes=minutes, **kw)
+        tasks = [t("small", 5), t("base", 10), t("ui", 30, ["base"]), t("api", 5, ["base"]), t("ship", 10, ["ui", "api"]), t("old", 99, status="done")]
+        rest, chain = chains(tasks)
+        self.assertEqual((chain, rest["base"], rest["small"]), (["base", "ui", "ship"], 50, 5))
+        self.assertEqual(chains([]), ({}, []))
+        chains([t("x", 5, ["y"]), t("y", 5, ["x"])])  # can't happen, but mustn't hang
+
+    def test_tasks_on_the_longest_chain_start_first(self):
+        self.replies(plan=[plan(task("small", "SH: echo 1 > small.txt"), task("base", "SH: echo 1 > base.txt"), task("ui", "SH: echo 1 > ui.txt", deps=["base"]))])
+        s = self.go(self.make(max_agents=1))
+        self.assertEqual(s["status"], "done")
+        started = {i: t["spans"][0]["start"] for i, t in self.by_id(s).items()}
+        self.assertLess(started["base"], started["small"])
+
+    def test_someone_idle_takes_waiting_work_that_does_not_clash(self):
+        def two(files, n=1):
+            p = plan(task("a", f"SH: sleep 2; echo {n} > a.txt"), task("b", f"SH: echo {n} > b.txt"), task("c", f"SH: echo {n} > c.txt", "astra"))
+            p["tasks"][1]["owner"] = "a-dev"
+            for t, f in zip(p["tasks"], (["a/**"], files, ["c.txt"])):
+                t["files"] = f
+            return p
+        self.replies(plan=[two(["b/**"])])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], self.by_id(s)["b"]["owner"]), ("done", "c-dev"))
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[two(["a/x.txt"], 2)])  # inside what a is working on
+        s = self.go(self.make())
+        self.assertEqual((s["status"], self.by_id(s)["b"]["owner"]), ("done", "a-dev"))
+
+    def test_overlap(self):
+        o = lambda a, b: overlap({"files": a}, {"files": b})
+        self.assertEqual([o(["src/ui/**"], ["src/ui/a.js"]), o(["src/ui"], ["src/api"]), o([], ["x"]), o(["./a"], ["a/b"]), o(["**"], ["x"])], [True, False, True, True, True])
+
+    def test_a_task_can_have_its_own_model(self):
+        p = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))
+        p["tasks"][0]["model"], p["tasks"][1]["model"] = "grok", "nonsense"
+        self.replies(plan=[p])
+        s = self.go(self.make())
+        self.assertEqual([t["agent"] for t in s["tasks"]], ["grok", "sonnet"])
+        self.assertGreater(s["tasks"][0]["tokens"], 0)
+
+    def test_a_specialist_is_hired_for_a_stuck_task(self):
+        self.replies(plan=[plan(task("a", "SH: echo bad > a.txt", verify="grep good a.txt"))],
+                     handover=[{"finished": False, "owner": "a-dev", "model": "astra", "advice": "SH: echo good > a.txt", "role": "Database expert", "brief": "indexes"}])
+        s = self.go(self.make(max_revisions=0))
+        self.assertEqual((s["status"], s["tasks"][0]["owner"], [m["role"] for m in s["team"]][-1]), ("done", "database-expert", "Database expert"))
+
+    def test_a_second_reviewer_reads_hard_tasks(self):
+        p = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
+        p["tasks"][0]["difficulty"] = "hard"
+        self.replies(plan=[p], opinion=[self.opinion])
+        self.assertEqual(self.go(self.make())["status"], "done")
+        asked = self.prompts("You are an independent reviewer")
+        self.assertEqual([c["cli"] for c in asked], ["codex"])  # neither the maker's vendor nor the orchestrator's
+        self.assertEqual(len(self.prompts("wrong when empty")), 1)  # the orchestrator is told
+        self.assertEqual(len([e for e in self.store.events if e["kind"] == "opinion"]), 1)
+
+    def test_work_goes_on_without_a_second_opinion(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], opinion=[{"findings": "?"}])
+        s = self.go(self.make(second_review="always"))
+        self.assertEqual(s["status"], "done")
+        self.assertTrue(any("no second opinion" in e["text"] for e in self.store.events))
+
+    def test_qa_uses_the_result_in_a_copy(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], qa=[self.report])
+        s = self.go(self.make(qa="auto"))
+        self.assertEqual((s["status"], s["qa"]["problems"][0]["what"]), ("done", "the page is blank"))
+        [asked] = self.prompts("You are the QA engineer")
+        self.assertTrue(asked["cwd"].endswith(os.sep + "qa"))
+        self.assertFalse(Path(asked["cwd"]).exists())
+        self.assertEqual(self.git("branch", "--format=%(refname:short)"), "main")
+        self.assertEqual(len(self.prompts("QA (sonnet, who used")), 1)
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[plan(task("c", "SH: echo 1 > c.txt"))])
+        self.go(self.make(qa="auto"))  # one small task isn't worth it
+        self.assertEqual(len(self.prompts("You are the QA engineer")), 1)
+
+
+class MemoryTests(Base):
+    """What is remembered from one run to the next."""
+    prompts = TeamworkTests.prompts
+
+    def test_the_next_run_knows_what_was_decided_and_who_did_it(self):
+        first = {**plan(task("a", "SH: echo 1 > a.txt")), "decisions": [{"title": "Database", "decision": "SQLite", "why": "no server"}, {"title": "", "decision": "x", "why": ""}]}
+        second = {**plan(task("b", "SH: echo 1 > b.txt"), team=None), "decisions": [{"title": "database", "decision": "Postgres", "why": "many writers"}]}
+        second["team"][0].update(id="a-dev", role=first["team"][0]["role"], instructions="")
+        second["tasks"][0]["owner"] = "a-dev"
+        first["team"][0]["instructions"] = "be careful"
+        self.replies(plan=[first, second])
+        self.assertEqual(self.go(self.make())["status"], "done")
+        self.assertIn("SQLite", self.prompts("# Conventions")[-1]["prompt"])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["team"][0]["back"], s["team"][0]["instructions"]), ("done", 1, "be careful"))
+        asked = self.prompts("# What was decided in earlier runs")[-1]["prompt"]
+        for part in ("Database: SQLite (Because: no server)", "- a-dev: ", "What was done here before", "1 approved at the first try"):
+            self.assertIn(part, asked)
+        built = [c["prompt"] for c in self.calls() if "SH: echo 1 > b.txt" in c["prompt"] and "(in an earlier run)" in c["prompt"]]
+        self.assertTrue(built and "Postgres" in built[0] and "SQLite" not in built[0])
+        m = Memory(self.root)
+        self.assertEqual([(d["title"], d["decision"]) for d in m.decisions], [("database", "Postgres")])
+        self.assertEqual((len(m.runs), m.people[0]["tasks"]), (2, 2))
+        m.keep(s)  # a run that is continued doesn't count twice
+        self.assertEqual((len(m.runs), m.people[0]["tasks"]), (2, 2))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        cli_ = lambda *a: subprocess.run([sys.executable, "-m", "agentos", "memory", *a], cwd=self.root, capture_output=True, encoding="utf-8").stdout
+        self.assertIn("database: Postgres", cli_())
+        self.assertIn("Forgotten", cli_("--forget", "Database"))
+        self.assertIn("Forgotten", cli_("--forget", "all"))
+        self.assertIn("Nothing is remembered", cli_())
+
+    def test_damaged_memory_does_not_stop_a_run(self):
+        g.ensure_commit(self.root); g.add_excludes(self.root)
+        (self.root / ".agentos").mkdir(exist_ok=True)
+        for text in ("{", '{"decisions": [1, {"title": "x"}], "people": "?", "runs": [{}]}'):
+            (self.root / ".agentos" / "memory.json").write_text(text)
+            m = Memory(self.root)
+            self.assertEqual((m.decisions, m.people, m.runs), ([], [], []))
+
+    def test_a_price_belongs_to_its_model(self):
+        (self.root / ".agentos").mkdir(exist_ok=True)
+        path = self.root / ".agentos" / "config.toml"
+        path.write_text('[agents.astra]\nmodel = "gpt-6.2-sol"\n[agents.grok]\neffort = "low"\n[agents.opus]\nmodel = "x"\nprice = "1 / 2"\n[agents.new]\ncli = "claude"\nmodel = "y"\n')
+        a = config.load(self.root).agents
+        self.assertEqual([a[n].price for n in ("astra", "grok", "opus", "new")], ["", "2 / 6", "1 / 2", ""])
+
+    def test_a_record_is_kept_per_model(self):
+        self.replies(plan=[plan(task("a", "SH: echo bad > a.txt", verify="grep good a.txt"))],
+                     handover=[{"finished": False, "owner": "a-dev", "model": "astra", "advice": "SH: echo good > a.txt", "role": "", "brief": ""}])
+        self.go(self.make(max_revisions=0))
+        r = Record()
+        self.assertEqual((r.all()["sonnet"]["gave_up"], r.all()["astra"]["merged"], r.says("grok")), (1, 1, ""))
+        self.assertIn("1 taken away", r.says("sonnet"))
+
+    def test_the_user_and_talks_can_settle_things(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 1; echo 1 > a.txt"))], steer=[{**STEER, "decisions": [{"title": "Colours", "decision": "dark", "why": "asked"}]}])
+        s = EditedTeamTests.go_and(self, self.make(), ("message", "make it dark"))
+        self.assertEqual((s["status"], s["decisions"][0]["decision"]), ("done", "dark"))
+
+    def test_whoever_takes_over_sees_the_log(self):
+        orch = self.make()
+        orch.s["tasks"] = [new_task("a", "a", "p", owner="o")]
+        for i in range(50):
+            orch.log("text", f"step {i} " + "x" * 200, "a")
+        text = orch.so_far(orch.s["tasks"][0])
+        self.assertTrue(text.endswith("x") and "step 49" in text and "step 1 " not in text and len(text) <= 3000)
 
 
 class ReviewGateTests(Base):
