@@ -68,11 +68,13 @@ DEFAULTS = {
         "task_timeout_min": 30,
         "max_cost_usd": 0,
         "autonomy": "guarded",
+        "conflicts": "ask",
         "land": "auto",
         "port": 7777,
     },
-    "project": {"setup": "", "verify": "", "copy": [".env", ".env.local"]},
+    "project": {"setup": "", "verify": "", "lint": "", "coverage": "", "copy": [".env", ".env.local"]},
     "sandbox": {"containers": "auto", "image": "", "network": True, "memory": ""},
+    "checks": {"vulnerabilities": "fix", "lint": "auto", "coverage": "auto", "min_coverage": 0},
     "agents": {
         "opus": {
             "cli": "claude", "model": "claude-opus-5-6", "effort": "high", "max_parallel": 3, "price": "4 / 20",
@@ -132,13 +134,24 @@ task_timeout_min = 30
 panes = false            # open a terminal pane per agent when run inside tmux, zellij or cmux
 max_cost_usd = 0        # stop launching tasks past this; 0 = no cap (see README: Costs)
 autonomy = "guarded"    # "guarded" keeps each CLI's own safety; "yolo" skips all permission checks
+conflicts = "ask"       # when two agents changed the same lines and one has worked it out: "ask" shows you before it's merged
+                        # (not with --yes), "auto" merges it if the tests and the review pass
 land = "auto"           # "auto" merges a clean run into your branch; "manual" waits for `agentos land`
 port = 7777
 
 [project]
 setup = ""              # run in every fresh worktree, e.g. "npm install". Empty = orchestrator decides
 verify = ""             # run on the combined result, e.g. "npm test". Empty = orchestrator decides
+lint = ""               # linters and type checkers, e.g. "npm run lint". Empty = orchestrator decides
+coverage = ""           # runs the tests and writes a coverage report, e.g. "npx vitest run --coverage". Empty = orchestrator decides
 copy = [".env", ".env.local"]  # untracked files each worktree needs (never committed)
+
+[checks]
+vulnerabilities = "fix"  # looks the dependencies' names and versions up at osv.dev. "fix" = an agent that adds one with a serious
+                        # known hole has to replace it, "report" = only tell the orchestrator, "off" = don't look
+lint = "auto"           # "auto" = what was clean has to stay clean, "off" = don't run it
+coverage = "auto"       # "auto" = measure which lines the tests run, "off" = don't
+min_coverage = 0        # percentage of this run's new lines that tests must run, or it doesn't land. 0 = just report it
 
 [sandbox]                # where setup, checks and tests run. (The agents themselves use each CLI's own sandbox.)
 containers = "auto"     # "auto" = in a container if Docker or Podman is running, else directly on this computer.
@@ -198,6 +211,7 @@ class Config:
     run: dict
     project: dict
     sandbox: dict
+    checks: dict
     agents: dict[str, Agent]
     extra: dict[str, Agent] = field(default_factory=dict)  # what else the installed CLIs offer. Only used if the user picks it
 
@@ -282,10 +296,11 @@ def load(root: Path | None) -> Config:
 
 
 CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
-           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"),
+           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"),
+           "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
 LIMITS = {"run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
-          "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "agents.max_parallel": (1, 50)}
+          "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "checks.min_coverage": (0, 100), "agents.max_parallel": (1, 50)}
 _NAMES = {str: "text in quotes", int: "a whole number", float: "a number", bool: "true or false", list: "a list of texts", dict: "a [section]"}
 
 
@@ -329,7 +344,7 @@ def problems(over: dict) -> list[str]:
                 elif key not in DEFAULTS[section]:
                     found.append(f"{where}: {_known('setting', key, DEFAULTS[section])}")
                 else:
-                    want = float if where in ("run.max_cost_usd", "run.task_timeout_min") else type(DEFAULTS[section][key])
+                    want = float if where in ("run.max_cost_usd", "run.task_timeout_min", "checks.min_coverage") else type(DEFAULTS[section][key])
                     found.append(_type_problem(where, val, want) or _value_problem(where, where, val))
     return [f for f in found if f]
 
@@ -363,7 +378,7 @@ def build(data: dict) -> Config:
         raise ConfigError("\n".join(wrong))
     agents = {name: Agent(name=name, **{**spec, "cli": [spec["cli"]] if isinstance(spec["cli"], str) else list(spec["cli"])})
               for name, spec in data["agents"].items()}
-    cfg = Config(data["orchestrator"], data["run"], data["project"], data["sandbox"], agents)
+    cfg = Config(data["orchestrator"], data["run"], data["project"], data["sandbox"], data["checks"], agents)
     for name in [data["orchestrator"]["agent"], *data["orchestrator"]["fallback"]]:
         if name != "auto":
             cfg.find(name)

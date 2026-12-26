@@ -146,13 +146,24 @@ button.tick:hover { color: var(--ink); }
 #say .box:focus-within { border-color: var(--check); }
 #say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
 #hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #more li .dim { color: var(--soft); } #say small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
+/* A question only you can answer stays in view until you do. */
+#asks { max-height: 60%; overflow: auto; flex: none; border-top: 1px solid var(--line); background: var(--raise); } #asks:empty { display: none; }
+#asks > div { padding: 12px 18px; } #asks > div + div { border-top: 1px solid var(--line); } #asks p { margin: 2px 0 8px; } #asks .btn { margin: 0 8px 0 0; } #asks .btn:not(.go) { background: var(--panel); } #asks textarea { width: 100%; margin: 8px 0; min-height: 58px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
+#asks summary { cursor: pointer; margin-bottom: 8px; color: var(--soft); } .diff { margin: 0 0 10px; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 0; font: 12px/1.55 var(--mono); } .diff div { padding: 0 10px; white-space: pre; width: max-content; min-width: 100%; }
+.diff .add { background: color-mix(in srgb, var(--good) 16%, transparent); } .diff .del { background: color-mix(in srgb, var(--bad) 14%, transparent); } .diff .at { color: var(--soft); }
+/* The project's versions, newest first. */
+#versions { width: min(760px, calc(100vw - 32px)); } #versions .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+#tree { position: relative; } #tree svg { position: absolute; left: 0; top: 0; } #tree path { fill: none; stroke: var(--line); stroke-width: 2; } #tree path.own { stroke: var(--soft); } #tree path.busy { stroke: var(--work); stroke-dasharray: 4 4; }
+#tree circle { fill: var(--panel); stroke: var(--soft); stroke-width: 2.4; } #tree circle.good { fill: var(--good); stroke: var(--good); } #tree circle.busy { stroke: var(--work); } #tree circle.warn { stroke: var(--work); } #tree circle.gone { stroke: var(--line); } #tree circle.base { fill: var(--ink); stroke: var(--ink); }
+.ver { height: 56px; display: flex; align-items: center; gap: 12px; } .ver > div { flex: 1; min-width: 0; } .ver b, .ver i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ver b { font-weight: 600; } .ver i { font-style: normal; font-size: 12.5px; color: var(--soft); } .ver code { font: 12px var(--mono); color: var(--soft); } .ver .btn { flex: none; padding: 4px 10px; font-size: 13px; }
+.ver.gone b { text-decoration: line-through; color: var(--soft); }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: var(--onbad); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
 @media (max-width: 900px) {
   body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; } header > h1 { flex-basis: 60%; }
   #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
-  #stage { flex: 0 1 45dvh; overflow: hidden; } #tools { top: auto; bottom: 12px; left: 12px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .player:not(#lead) { width: 122px; } .player:not(#lead) .now { display: none; } #look { position: fixed; z-index: 9; }
+  #stage { flex: 0 1 45dvh; overflow: hidden; } #tools { top: auto; bottom: 10px; left: 10px; flex-direction: row; } #tools .btn { padding: 4px 10px; font-size: 13px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .player:not(#lead) { width: 122px; } .player:not(#lead) .now { display: none; } #look { position: fixed; z-index: 9; }
 }
 @media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }  /* an iPhone zooms in on anything smaller */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
@@ -168,7 +179,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <div id="stage">
   <div id="hall"><svg id="wires" aria-hidden="true"></svg><svg id="links" aria-hidden="true"></svg>
     <div id="welcome" hidden><h2>What are we building?</h2><p>Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.</p></div>
-    <div id="players"></div><div id="tools"><button class="btn" id="add" hidden>Add an agent</button></div></div>
+    <div id="players"></div><div id="tools"><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="history" hidden>Versions</button></div></div>
   <div id="rail" hidden></div>
   <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><div class="sub"><button class="btn" id="askabout">Ask the orchestrator about this</button> <button class="btn" id="introduce">Have them talk it over</button></div></header>
     <form id="edit" hidden><label class="wide" id="rolebox">Role<input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
@@ -179,7 +190,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 </div>
 <section id="talk" aria-label="Conversation with the orchestrator">
   <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
-  <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div>
+  <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div><div id="asks" aria-live="polite"></div>
   <form id="say"><div class="box"><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button class="btn go" id="send">Send</button></div>
     <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
 </section>
@@ -199,13 +210,15 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div id="cloudyes"><p>Use a small cloud computer on your own GitHub account. It has everything installed and asks which accounts and API keys you want to use.</p><ol><li>Copy your link. It's yours alone, so don't send it to anyone.</li><li>Open the cloud computer and wait until its terminal asks for the link.</li><li>Paste it, then sign in.</li></ol>
   <div class="acts"><button class="btn" id="ownlink">Copy my link</button><a class="btn" id="cloud" target="_blank" rel="noopener noreferrer" href="https://codespaces.new/RadinKhalaj/agentOS?quickstart=1">Open the cloud computer</a></div><p class="dim">GitHub includes some free hours each month and stops it when it's idle. Delete it when you're done.</p></div>
   <div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
+<dialog id="versions" aria-labelledby="vertitle"><div class="top"><h2 id="vertitle">Versions</h2><button class="btn" id="verdone">Close</button></div><p id="verabout"></p><div id="tree"></div></dialog>
 <dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
 const kept = (where, name, value) => { try { const s = window[where + "Storage"]; return value == null ? s.getItem(name) : s.setItem(name, value) } catch { return null } }  // inside the phone app, a browser may not allow it
 let token = kept("session", "agentos-key:" + invite) || invite
-const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
-const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", merging: "merging" }
+const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", deciding: "work", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
+const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", deciding: "needs you", merging: "merging" }
+const doing = t => t.status === "merging" && S.queue?.indexOf(t.id) > 0 ? "in line to merge" : DOING[t.status]
 const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
 let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", leaving = false, skew = 0, me = kept("local", "agentos-name") || ""
 
@@ -230,6 +243,7 @@ const name = id => id === "orchestrator" ? "Orchestrator" : id === "you" ? "You"
 const mine = by => role === "host" ? !by : by === me
 const person = by => mine(by) ? "You" : by || host
 const active = t => t.status in DOING
+const undone = t => t.status === "cancelled" && t.error.startsWith("undone"), shade = t => undone(t) ? "" : TONE[t.status] || ""
 // Agents only ever talk and use tools. Everything else, and all testing and reviewing, is the orchestrator.
 const by = e => (e.kind === "text" || e.kind === "tool") && !e.lead && task(e.task)?.owner || "lead"
 
@@ -287,12 +301,12 @@ function stage() {
   document.querySelectorAll(".player").forEach(p => ids.has(p.dataset.id) || p.remove())
   team.forEach((m, i) => {
     const [x, y] = P.at(i), mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), b = player(m.id), next = mine.filter(t => t.status === "pending")
-    const doneAll = mine.length && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => TONE[t.status] === "bad")
+    const doneAll = mine.length && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
     const tone = t ? TONE[t.status] : broke ? "bad" : doneAll ? "good" : ""
     b.style.cssText = `left:${x}px;top:${y}px;--d:${P.d}px;animation-delay:${i * 90}ms`; b.className = "player " + tone
     const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id)
     const s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
-    face(b, s ? span(now() - s.start) : doneAll ? "✓" : "", t ? DOING[t.status] : broke ? "stuck" : doneAll ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free", m.role, model + (a && a.state !== "ready" ? `, ${a.state}` : ""),
+    face(b, s ? span(now() - s.start) : doneAll ? "✓" : "", t ? doing(t) : broke ? "stuck" : doneAll ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free", m.role, model + (a && a.state !== "ready" ? `, ${a.state}` : ""),
       t ? t.status === "running" ? line(events.findLast(e => e.task === t.id && by(e) === m.id)?.text || t.title, 60) : t.title : next.length && next[0].depends_on.length ? "after " + next[0].depends_on.join(", ") : next.length ? "next: " + next[0].title : "")
     if (talk) { b.className = "player chat"; face(b, "", "talking", m.role, model, spoke ? line(spoke.text, 110) : "about: " + line(talk.topic, 60)) }
     b.title = m.instructions; beats(b, m.id)
@@ -327,7 +341,7 @@ function rail() {
   $("rail").hidden = !S.tasks.length
   $("rail").replaceChildren(...S.tasks.map(t => {
     const tests = t.tests?.paths.length ? `, ${t.tests.cases.length} test${t.tests.cases.length === 1 ? "" : "s"}` : ""
-    const b = el("button", "stop " + (TONE[t.status] || ""), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : DOING[t.status] || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
+    const b = el("button", "stop " + shade(t), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
     if (!S.ended && S.critical?.length > 1 && S.critical.includes(t.id)) { b.classList.add("crit"); b.title = "On the longest chain of work that depends on each other, so it decides when everything is done" }
     b.onclick = () => open(t.owner, t.id); return b
   }), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")))
@@ -355,13 +369,15 @@ function closer() {
   $("introduce").hidden = !m || m.gone || !canTalk(); $("askabout").hidden = !m || !live || S.status === "idle"
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
   const p = text => text && el("p", "", text)
-  const about = t => fold(t.title, (t.status === "done" ? "merged" : DOING[t.status] || t.status), TONE[t.status] || "", t.id === openTask || opened.has(t.title),
+  const about = t => fold(t.title, (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status), shade(t), t.id === openTask || opened.has(t.title),
     p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.difficulty && t.difficulty !== "normal" ? `The orchestrator thinks this is ${t.difficulty}.` : ""), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
   const proof = t => !t.tests ? [] : !t.tests.paths.length ? [p("No tests: " + t.tests.reason)] : [el("p", "", `The orchestrator's tests, ${t.tests.passed == null ? "not run yet" : t.tests.passed ? "all passing" : "failing"}:`), el("ul", "", ...t.tests.cases.map(c => el("li", "", el("b", "", c.name), ": " + c.checks)))]
   const opened = new Set([...$("more").querySelectorAll("details[open]")].map(d => d.dataset.key)), scroll = $("more").scrollTop
   const kids = adding ? [] : m ? [m.instructions && !able && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
     : [S.decisions?.length && fold("Decisions", S.decisions.length, "", opened.has("Decisions"), el("ul", "", ...S.decisions.map(d => el("li", "", el("b", "", d.title), ": " + d.decision, d.why && el("div", "dim", "Because: " + d.why))))),
       S.qa && fold("Tried out like a user", S.qa.problems.length ? `${S.qa.problems.length} problem${S.qa.problems.length === 1 ? "" : "s"}` : "no problems", S.qa.problems.some(x => x.severity === "blocker") ? "bad" : "good", opened.has("Tried out like a user"), p(S.qa.summary), el("ul", "", ...S.qa.problems.map(x => el("li", "", el("b", "", x.what), " " + x.steps)))),
+      S.coverage && fold("Test coverage", `${S.coverage.new ?? S.coverage.total}% of ${S.coverage.new == null ? "the code" : "the new lines"}`, "", opened.has("Test coverage"), p(`Tests run ${S.coverage.total}% of all code${S.coverage.was == null ? "" : `, it was ${S.coverage.was}% last time`}.`), S.coverage.gaps.length && p("New lines no test runs:"), el("ul", "", ...S.coverage.gaps.map(x => el("li", "", x)))),
+      S.audit?.checked > 0 && fold("Vulnerable dependencies", S.audit.found.length || "none known", S.audit.found.some(v => v.stop) ? "bad" : S.audit.found.length ? "work" : "good", opened.has("Vulnerable dependencies"), p(`${S.audit.checked} dependencies looked up at osv.dev.`), el("ul", "", ...S.audit.found.map(v => el("li", "", el("b", "", `${v.package} ${v.version}`), ` ${v.malware ? "malware" : v.level === "unknown" ? "" : v.level + ": "}${v.what}`, el("div", "dim", [v.id, v.malware ? "remove it" : v.fix ? "fixed in " + v.fix : "no fix yet", !v.new && "was there before"].filter(Boolean).join(", ")))))),
       S.plan?.conventions && fold("Rules for everyone", "", "", opened.has("Rules for everyone"), p(S.plan.conventions)), S.integration?.tests && fold("Tests of the whole project", S.integration.tests.passed ? "passing" : "", S.integration.tests.passed ? "good" : "check", opened.has("Tests of the whole project"), ...proof(S.integration))]
   $("more").replaceChildren(...kids.filter(Boolean)); $("more").querySelectorAll("details").forEach(d => d.dataset.key = d.querySelector("summary").firstChild.textContent.trim()); $("more").scrollTop = scroll
   openTask = ""
@@ -427,8 +443,8 @@ function feed() {
     else if (e.kind === "msg") { if (e.to.includes("you")) { const d = said("orchestrator", e.text); set(d.querySelector("b"), name(e.sender)); add.push(d); waiting = false } }
     else if (e.kind === "plan" && S.plan) { add.push(plan()); waiting = false }
     else if (e.kind === "result") add.push(said("orchestrator", e.text))
-    else if (["step", "team", "talk", "decision", "test", "opinion", "qa", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
-      const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", opinion: "check", qa: "check", decision: "check", team: "check", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.by !== undefined ? e.text.replace(e.by || "you", () => person(e.by)) : e.text))
+    else if (["step", "team", "talk", "decision", "test", "opinion", "qa", "audit", "ask", "rollback", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
+      const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", opinion: "check", qa: "check", decision: "check", team: "check", audit: "check", ask: "work", rollback: "work", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.by !== undefined ? e.text.replace(e.by || "you", () => person(e.by)) : e.text))
       if (t) b.onclick = () => open(t.owner || "lead", t.id)
       if (e.kind === "talk") { const go = el("button", "tick talk", says(t, e.text)); go.onclick = () => showAll(true); add.push(go); continue }
       if (e.kind === "revise" && t && clock() - e.t < 5) sentBack[t.owner] = Date.now() + 4000
@@ -442,8 +458,66 @@ function feed() {
   if (add.length && stick) box.scrollTop = box.scrollHeight
 }
 
+/* ---- what only you can decide ---- */
+function asks() {
+  const box = $("asks"), able = live && connected && may("approve") && !S.ended, list = able ? S.asks || [] : [], key = list.map(a => a.id).join()
+  if (box.dataset.for === key) return  // or it would undo what's being typed
+  box.dataset.for = key
+  const feed = $("feed"), stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60
+  if (stick) requestAnimationFrame(() => feed.scrollTop = feed.scrollHeight)
+  box.replaceChildren(...list.map(a => {
+    const old = [...box.children].find(d => d.dataset.id === a.id); if (old) return old
+    const t = task(a.task), yes = el("button", "btn go", "Merge it"), no = el("button", "btn", "Resolve it differently"), how = el("textarea"), send = el("button", "btn", "Send it back")
+    const reply = (ok, text = "") => { yes.disabled = no.disabled = send.disabled = true; post("answer", JSON.stringify({ id: a.id, ok, text })) }
+    how.placeholder = "What should it keep, and what should change?"; how.setAttribute("aria-label", how.placeholder); how.hidden = send.hidden = true
+    yes.onclick = () => reply(true); send.onclick = () => reply(false, how.value); no.onclick = () => { no.hidden = true; how.hidden = send.hidden = false; how.focus() }
+    const diff = el("details", "", el("summary", "", "How it was resolved"), el("div", "diff", ...a.diff.split("\n").filter(l => l && !/^(---|\+\+\+) /.test(l)).map(l => el("div", l[0] === "+" ? "add" : l[0] === "-" ? "del" : l[0] === "@" ? "at" : "", l))))
+    diff.open = innerWidth > 900
+    const d = el("div", "", el("b", "", "Two agents changed the same lines"), el("p", "", `${t?.title || a.task} and ${a.with.join(" and ") || "earlier work"} both changed ${a.files.join(", ")}. The result passes its tests and the orchestrator's review.`), diff, how, yes, no, send)
+    d.dataset.id = a.id; return d
+  }))
+}
+
+/* ---- the project's versions ---- */
+const ROW = 56, LANE = 18
+function versions() {
+  const all = S.commits || []; $("history").hidden = !all.length && !S.tasks.some(active)
+  if (!$("versions").open) return
+  const open_ = S.tasks.filter(t => active(t) && t.from), able = live && connected && may("approve") && S.status === "running"
+  const key = JSON.stringify([all, open_.map(t => [t.id, t.status, S.queue]), able, S.landed, S.ended]); if ($("tree").dataset.for === key) return
+  $("tree").dataset.for = key
+  // Newest on top: unfinished work, then each version, then where it all started.
+  const rows = [...open_.map(t => ({ open: t, from: t.from, title: t.title, task: t.id })), ...all.slice().reverse(), { base: true, sha: S.base_sha, title: S.base_branch }]
+  const at = sha => { const i = rows.findIndex(r => r.sha === sha); return i < 0 ? rows.length - 1 : i }, y = i => i * ROW + ROW / 2, x = l => 9 + l * LANE
+  const s = svg("svg", { "aria-hidden": "true" }), lanes = [], dots = [], held = {}; let most = 0
+  const alive = rows.map((r, i) => (r.sha && !r.undone) ? i : -1).filter(i => i >= 0)
+  s.append(svg("path", { class: "own", d: `M${x(0)} ${y(alive[0])}V${y(rows.length - 1)}` }))
+  rows.forEach((r, i) => {
+    let lane = 0
+    if (r.open || r.undone || !r.base && at(r.from) > i + 1) {  // its own way from where it started, around what was merged meanwhile
+      const end = at(r.undone ? r.parent : r.from), more = r.undone && rows[end].undone; lane = held[r.sha] || 1; if (!held[r.sha]) while (lanes[lane] > i) lane++; lanes[lane] = end; most = Math.max(most, lane)
+      const off = r.open || r.undone, k = ROW * .7; if (more) held[r.parent] = lane
+      s.append(svg("path", { class: r.open ? "busy" : "", d: more ? `M${x(lane)} ${y(i)}V${y(end)}` : off ? `M${x(lane)} ${y(i)}V${y(end) - k}Q${x(lane)} ${y(end)} ${x(0)} ${y(end)}` : `M${x(0)} ${y(i)}Q${x(lane)} ${y(i)} ${x(lane)} ${y(i) + k}V${Math.max(y(i) + k, y(end) - k)}Q${x(lane)} ${y(end)} ${x(0)} ${y(end)}` }))
+      if (!off) lane = 0
+    }
+    dots.push(svg("circle", { cx: x(lane), cy: y(i), r: 5.5, class: r.base ? "base" : r.open ? "busy" : r.undone ? "gone" : r.good ? "good" : "warn" }))
+  })
+  s.append(...dots); const w = x(most) + 14; s.setAttribute("width", w); s.setAttribute("height", rows.length * ROW)
+  const last = all.findLast(c => !c.undone)
+  $("tree").replaceChildren(s, ...rows.map(r => {
+    const needs = task(r.task)?.depends_on.map(d => task(d)?.title || d).join(", ")
+    const note = r.base ? S.landed || "where this run started" : r.open ? doing(r.open) : r.undone ? "undone" : r.whole ? "everything passed" : r.good ? "its checks passed" : "the project's check doesn't pass here"
+    const d = el("div", "ver" + (r.undone ? " gone" : ""), el("div", "", el("b", "", r.title), el("i", "", r.sha && el("code", "", r.sha.slice(0, 7) + " "), note + (needs ? `, builds on ${needs}` : ""))))
+    d.style.paddingLeft = w + "px"
+    if (able && r.sha && !r.base && !r.undone && r !== last) { const b = el("button", "btn", "Go back to this"); b.onclick = () => { if (b.dataset.sure) { post("rollback", r.sha); $("versions").close() } else { b.dataset.sure = 1; set(b, "Undo what came after?"); setTimeout(() => { delete b.dataset.sure; set(b, "Go back to this") }, 5000) } }; d.append(b) }
+    return d
+  }))
+  set($("verabout"), "Each version adds one task's work, tested on top of everything before it." + (able && all.filter(c => !c.undone).length > 1 ? " If you go back, the later work is kept on a branch and the orchestrator plans again what's still needed." : ""))
+}
+
 function draw() {
   if (!S) return
+  asks(); versions()
   $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, or sharing was stopped. This page keeps trying.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
   set($("goal"), S.goal ? line(S.goal, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = S.goal
   document.title = (S.status === "approval" ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(S.goal, 60) : "AgentOS")
@@ -529,6 +603,7 @@ for (const b of document.querySelectorAll("[data-copy]")) b.onclick = async () =
   b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500)
 }
 $("stop").onclick = () => confirm("Stop all agents? You can continue later with: agentos resume") && post("stop")
+$("history").onclick = () => { $("tree").dataset.for = ""; $("versions").showModal(); versions() }; $("verdone").onclick = () => $("versions").close()
 $("close").onclick = shut; addEventListener("keydown", e => { if (e.key === "Escape" && look) shut() })
 $("askabout").onclick = () => { $("text").value = `About the ${$("who").textContent}: `; $("text").focus() }
 $("welcome").prepend(document.querySelector(".mark").cloneNode(true)); $("welcome").querySelectorAll(".mark path").forEach((p, i) => p.style.setProperty("--i", i + 1))

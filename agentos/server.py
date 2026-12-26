@@ -45,7 +45,7 @@ class Server(ThreadingHTTPServer):
 ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
-KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "stop": HOST}
+KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "answer": "approve", "rollback": "approve", "stop": HOST}
 
 
 class Dashboard:

@@ -72,7 +72,8 @@ def minutes(text: str) -> float:
 # ---- live run ------------------------------------------------------------------------------------
 
 STYLE = {"step": ("blue",), "done": ("green",), "revise": ("yellow",), "warn": ("yellow",), "error": ("red",),
-         "review": ("magenta",), "verify": ("cyan",), "result": ("bold",), "chat": ("cyan",), "plan": ("bold",), "test": ("cyan",)}
+         "review": ("magenta",), "verify": ("cyan",), "result": ("bold",), "chat": ("cyan",), "plan": ("bold",), "test": ("cyan",), "audit": ("cyan",),
+         "ask": ("yellow", "bold"), "rollback": ("yellow",)}
 
 
 def print(*args, **kw) -> None:
@@ -100,6 +101,8 @@ def print_event(ev: dict, verbose: bool) -> None:
         text = plain(ev["by"]) + text.removeprefix("you")
     if ev["kind"] not in ("result", "plan", "chat", "error"):
         text = text if len(text) < 600 else text[:600] + "…"
+    if ev["kind"] == "ask":
+        text += " Type yes or no, or see the changes in the window."
     who = "/".join(filter(None, [ev["task"], ev["agent"]]))
     stamp = time.strftime("%H:%M:%S", time.localtime(ev["t"]))
     print(paint(stamp, "dim"), (paint(who, "bold") + " " if who else "") + paint(text, *STYLE.get(ev["kind"], ("dim",))),
@@ -298,6 +301,8 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
             orch.submit("approve")
         elif s["status"] == "approval" and line.lower() in ("n", "no", "q", "quit"):
             orch.submit("stop")
+        elif s.get("asks") and line.lower() in ("y", "yes", "n", "no"):
+            orch.submit("answer", json.dumps({"id": s["asks"][0]["id"], "ok": line.lower()[0] == "y"}))
         elif line and line.lower() not in ("y", "yes"):  # a "y" typed ahead isn't a message
             orch.submit("message", line)
 
@@ -352,8 +357,12 @@ def summary(s: dict, orch: Orchestrator | None = None) -> None:
     if s["landed"]:
         print(s["landed"])
     elif s["status"] in ("done", "partial"):
-        where = f"\nTry it in {orch.integ_wt}, then" if orch else "\nTo"
+        tried = orch and orch.home / "_check"
+        where = f"\nTry it in {tried if tried.exists() else orch.integ_wt}, then" if orch else "\nTo"
         print(f"Not in your branch yet.{where} merge it with `agentos land`.")
+        have = [c for c in s.get("commits", []) if not c["undone"]]
+        if s["status"] == "partial" and have and not have[-1]["good"] and (good := next((c for c in reversed(have[:-1]) if c["good"]), None)):
+            print(f"The last version whose checks passed is {good['sha'][:7]} ({plain(good['title'])}). Go back to it with `agentos rollback {good['sha'][:7]}`.")
 
 
 def spend(s: dict) -> str:
@@ -560,6 +569,52 @@ def cmd_checks(args) -> int:
             print(f"{t['id']} was merged as {t['sha'][:10]}" + (", with exactly the files its tests ran on" if t.get("exact") else ", together with others' work: see the combined checks" if t["tests"] and t["tests"]["paths"] else ", with nothing in it to test"))
     if s.get("approved_sha"):
         print(f"approved as a whole: {s['approved_sha'][:10]}")
+    return 0
+
+
+def cmd_graph(args) -> int:
+    """The project's versions, newest first, like `git log --graph`: what was merged, on top of what, and how it did."""
+    s = Store.peek(pick_run(repo(), args.id))
+    title = {t["id"]: t["title"] for t in s["tasks"]}
+    needs = {t["id"]: [title.get(d, d) for d in t["depends_on"]] for t in s["tasks"]}
+    if s["landed"]:
+        print(f"{paint('●', 'green')}  {s['base_branch']}: {s['landed']}")
+    for t in s["tasks"]:
+        if t["status"] not in ("done", "cancelled", "blocked", "failed", "pending") or t["status"] == "pending" and t["started"]:
+            print(f"│ {paint('○', 'yellow')} {plain(t['title'])}  {paint(t['status'], 'yellow')}")
+    commits = s.get("commits", [])
+    for c in reversed(commits):
+        state, color = (("undone", "dim") if c["undone"] else ("all checks passed", "green") if c["whole"] else ("its checks passed", "green") if c["good"]
+                        else ("the project's check doesn't pass here", "yellow"))
+        after = f"  builds on {plain(', '.join(needs[c['task']]))}" if needs.get(c["task"]) else ""
+        print(f"{paint('○' if c['undone'] else '●', color)}  {plain(c['title'])}  {paint(c['sha'][:7], 'cyan')}  {paint(state, color)}{paint(after, 'dim')}")
+    print(f"●  {s['base_branch']}  {paint((s.get('base_sha') or '')[:7], 'cyan')}  {paint('where this run started', 'dim')}")
+    if len([c for c in commits if not c["undone"]]) > 1 and not s["landed"]:
+        print(paint("Go back to one of them with `agentos rollback COMMIT`", "dim"))
+    return 0
+
+
+def cmd_rollback(args) -> int:
+    root = repo()
+    if info := live_info(root):
+        have = [c for c in Store.peek(latest_run(root)).get("commits", []) if not c["undone"]]
+        if args.commit and not any(c["sha"].startswith(args.commit.lower()) for c in have):
+            raise Fail(f"no version called {args.commit}. See `agentos graph`")
+        ask(info, "/api/rollback", {"text": args.commit})
+        print("sent. The orchestrator plans again what the goal still needs")
+        return 0
+    store = Store.open(pick_run(root, args.id))
+    s = store.state
+    if s["landed"]:
+        raise Fail(f"that run has already landed in {s['base_branch']}. Undo a commit there with `git revert COMMIT`")
+    orch = Orchestrator(root, config.load(root), store, lambda ev: print_event(ev, False))
+    if not orch.integ_wt.exists():
+        raise Fail("that run's checkout is gone, so there is nothing to take back")
+    try:
+        orch.go_back(orch.find_version(args.commit))
+    except ValueError as e:
+        raise Fail(str(e)) from None
+    print("Merge this version with `agentos land`, or have the rest done again with `agentos resume`.")
     return 0
 
 
@@ -1056,6 +1111,11 @@ def main() -> None:
     sp.add_argument("--ping", action="store_true", help="send each agent a tiny request to prove it works")
     sp = sub.add_parser("checks", help="every check and test that ran, with the exact commit it ran on")
     sp.add_argument("id", nargs="?")
+    sp = sub.add_parser("graph", help="the project's versions in a run, what each builds on, and which passed their checks")
+    sp.add_argument("id", nargs="?")
+    sp = sub.add_parser("rollback", help="take a run that hasn't landed back to an earlier version")
+    sp.add_argument("commit", nargs="?", default="", help="from `agentos graph`; the last good one before the current if left out")
+    sp.add_argument("--run", dest="id", metavar="ID", help="default: the latest run")
     sp = sub.add_parser("join", help="take part in a teammate's session with your own agents and accounts")
     sp.add_argument("link", help="the link they shared, in quotes")
     sp.add_argument("--agents", default="", help="which ones, e.g. opus,astra (default: all that are installed)")
@@ -1077,7 +1137,7 @@ def main() -> None:
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
-    commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
+    commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}

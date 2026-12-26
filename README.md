@@ -279,6 +279,8 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 | `agentos land` | merge a run that finished with gaps |
 | `agentos ui` | look back at the last run |
 | `agentos app` | the desktop app, from a terminal |
+| `agentos graph` | the project's versions in the last run: what builds on what, and which passed their checks |
+| `agentos rollback` | take a run that hasn't landed back to an earlier version |
 | `agentos clean` | delete leftover branches and worktrees |
 
 ### A pane per agent
@@ -313,7 +315,17 @@ from your last commit.
   built. Code without tests is
   never merged, and a failing test can't be overruled by a good review. The agents can't change these tests: the originals are put
   back before every run. They are committed with the work, so you keep them.
-- **The whole project** gets tests of how the pieces work together, and every task's tests run again on the merged result.
+- **Tasks line up to be merged.** Whoever is first gets everyone else's finished work, and its checks run again on exactly that. So
+  work that only breaks together with someone else's never gets in, and every version of the project was tested as it is.
+- **What works has to keep working.** Once the project's own check and its linters pass, work that breaks them is sent back.
+- **The whole project** gets tests of how the pieces work together, and every task's tests run again on the merged result, in a
+  fresh checkout with nothing left over from earlier work (and in a container, if you have Docker or Podman).
+- **Dependencies are looked up** at [osv.dev](https://osv.dev) by their exact version in the lock file (npm, yarn, pnpm, Python, Rust, Go, Ruby, PHP).
+  Work that adds one with a serious known hole goes back once to have it replaced; after that the orchestrator decides. Known
+  malware never gets in. This sends the names and versions of your dependencies to osv.dev, which Google runs. `vulnerabilities = "off"`
+  under `[checks]` stops that.
+- **Test coverage** is measured if your stack has a tool for it, with the new lines that no test runs. To insist on a minimum, set
+  `min_coverage = 60` under `[checks]`. Click the orchestrator to see this and the dependencies.
 - **Hard tasks get a second reviewer:** another model, from another company if you have one, that isn't told who built it. The
   orchestrator checks what it finds and decides. `second_review = "always"` does this for every task.
 - **A QA agent uses the result** like a person would, in a copy that is thrown away, when several tasks were merged and there
@@ -332,13 +344,17 @@ Set `check_pushes = false` to turn it off.
 
 - **An agent hits a rate limit, crashes or times out:** another model takes over the role and its partial work.
 - **A check, test or review fails:** the task goes back to the same agent with the feedback, twice at most.
-- **Two agents touch the same lines:** the later one resolves the conflict before merging.
+- **Two agents touch the same lines:** the later one resolves the conflict. When the result passes its tests and the review, you see
+  how it was resolved and decide whether it's merged. The others work on meanwhile. With `--yes` or `conflicts = "auto"` you aren't asked.
+- **The project took a wrong turn:** press **Versions** and go back to one from before. What came after is kept on a branch, unfinished
+  work comes along, and the orchestrator plans again what's still needed. It can also decide to go back by itself.
 - **A task still fails:** whatever depends on it is held, the partial work stays on a branch, and the orchestrator plans a follow-up.
 - **The orchestrator's own test or check command is wrong:** it corrects it and runs it again, and the agent isn't blamed.
 - **AgentOS or the computer crashes:** start `agentos` again in the project, and it picks the run up where it was. `--fresh` starts
   a new one instead. If something breaks inside AgentOS while it runs, it goes on from the last saved state by itself, twice at most.
 - **A service can't be reached:** it waits and tries again a few times before another model takes over.
-- **The combined check fails at the end:** nothing lands on its own. You decide with `agentos land`.
+- **The combined check fails at the end:** nothing lands on its own. You decide with `agentos land`, or go back to the last
+  version that worked with `agentos rollback`.
 
 ## Commits are yours
 
@@ -361,6 +377,7 @@ instructions = "Keep the team small"  # how it should lead
 [run]
 max_agents = 8                        # the most the orchestrator may hire
 max_handovers = 4                     # fresh starts for a task that keeps failing
+conflicts = "auto"                    # don't ask me about resolved merge conflicts
 spend = "low"                         # the cheapest model that can do each task. Or "balanced", "best"
 
 [agents.sonnet]
@@ -417,6 +434,8 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
+| `mainline.py` | the merge queue, resolved conflicts, going back to an earlier version |
+| `audit.py` | vulnerable dependencies and test coverage |
 | `memory.py` | what is remembered between runs |
 | `gate.py` | the check before a push |
 | `adapters.py` | launching each CLI and reading its output. New CLIs go here |

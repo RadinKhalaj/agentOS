@@ -23,7 +23,7 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import faults, lend, panes, push, sandbox, server, share, system
+from agentos import audit, faults, lend, panes, push, sandbox, server, share, system
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -33,7 +33,7 @@ from agentos.server import Dashboard, Server
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
-DONE = {"done": True, "summary": "built it", "fix_tests": "", "fix_check": "", "team": [], "tasks": []}
+DONE = {"done": True, "summary": "built it", "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
 STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
@@ -58,8 +58,8 @@ def staffed(tasks, team=None):
     return {"team": team, "tasks": [{k: v for k, v in t.items() if k != "_model"} for t in tasks]}
 
 
-def plan(*tasks, verify="", setup="", team=None):
-    return {"summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, **staffed(tasks, team)}
+def plan(*tasks, verify="", setup="", team=None, lint="", coverage=""):
+    return {"summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
@@ -261,20 +261,22 @@ class RunTests(Base):
 
     def test_cancelling_during_a_merge_records_the_merge(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
-        orch, real = self.make(), g.integrate
+        orch, real = self.make(), g.advance
 
         def slow(*a):
+            at_it.append(1)
             time.sleep(1)
             return real(*a)
+        at_it = []
 
         async def main():
             job = asyncio.create_task(orch.execute())
-            while not orch.s["tasks"] or orch.s["tasks"][0]["status"] != "merging":
+            while not at_it:
                 await asyncio.sleep(0.02)
             await asyncio.sleep(0.2)
             await orch.cancel(orch.s["tasks"][0], "changed my mind")
             await asyncio.wait_for(job, 20)
-        with mock.patch.object(g, "integrate", slow):
+        with mock.patch.object(g, "advance", slow):
             asyncio.run(main())
         self.assertEqual((orch.s["tasks"][0]["status"], orch.s["status"]), ("done", "done"))
         self.assertTrue((self.root / "a.txt").exists())
@@ -876,7 +878,7 @@ class ReviewGateTests(Base):
         self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
 
     def test_wrong_project_check_is_corrected_unless_it_is_the_users(self):
-        final = {"done": False, "summary": "the check is wrong", "fix_tests": "", "fix_check": "", "team": [], "tasks": []}
+        final = {"done": False, "summary": "the check is wrong", "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
         for mine, status in (("", "done"), ("false", "partial")):
             self.replies(plan=[{**plan(task("a", f"SH: echo '{mine}' > a.txt")), "verify": "false"}],
                          final=[{**final, "fix_check": "test -f a.txt"}, {**final, "done": True}])
@@ -994,7 +996,8 @@ class GitWorkTests(Base):
 
     def merge(self, wt, name, **kw):
         g.collapse(wt, name, "integ")
-        return g.integrate(wt, name, self.integ, "integ", f"Add {name}", **kw)
+        result, info = g.stage(wt, name, "integ", f"Add {name}", **kw)
+        return (result, g.advance(self.integ, name)) if result == "ok" else (result, info)
 
     def test_worktrees_are_reused_and_removed(self):
         self.assertFalse(g.add_worktree(self.root, self.a, "a", "main"))
@@ -1082,6 +1085,315 @@ class GitWorkTests(Base):
         mine = self.root / ".git" / "index.lock"  # the user's own git may really be busy
         mine.write_text("")
         self.assertEqual(g.stale_locks(self.root, [self.a, self.b], "agentos/x"), [lock])
+
+
+class MainlineTests(Base):
+    """The merge queue, going back, and what has to stay true from one version to the next."""
+
+    def drive(self, orch, *steps):
+        """Run it, and do each (condition, what) as soon as its condition holds."""
+        async def main():
+            job = asyncio.create_task(orch.execute())
+            for cond, do in steps:
+                while not cond():
+                    self.assertFalse(job.done(), orch.s["error"] or orch.s["status"])
+                    await asyncio.sleep(0.03)
+                do()
+            await asyncio.wait_for(job, 40)
+        asyncio.run(asyncio.wait_for(main(), 60))
+        return orch.s
+
+    def said(self, kind):
+        return [e["text"] for e in self.store.events if e["kind"] == kind]
+
+    def test_work_that_only_breaks_together_is_caught_before_it_is_merged(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: sleep 1.5; echo 1 > b.txt"))],
+                     tests=[NO_TESTS, tests("t.sh", "test ! -f a.txt || test -f fixed.txt || { echo 'SH: echo 1 > fixed.txt'; exit 1; }"), tests("ti.sh", "true")])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertTrue(any("together with work merged in the meantime" in x for x in self.said("revise")), self.said("revise"))
+        self.assertTrue((self.root / "fixed.txt").exists())
+        a, b = s["commits"][:2]
+        self.assertEqual((a["task"], b["task"], b["parent"], b["from"], b["good"], s["queue"]), ("a", "b", a["sha"], s["base_sha"], True, []))
+        self.assertTrue(self.by_id(s)["b"]["exact"])
+        self.assertTrue(s["commits"][-1]["whole"])
+
+    def test_one_at_a_time_and_the_longest_chain_first(self):
+        orch, seen = self.make(), []
+        orch.s["tasks"] = [new_task(i, i, "") for i in "abc"]
+        orch.rest = {"a": 1, "b": 5, "c": 9}
+
+        async def one(t, wait):
+            async with orch.turn(t):
+                seen.append((t["id"], [*orch.s["queue"]]))
+                await asyncio.sleep(wait)
+
+        async def main():
+            jobs = [asyncio.create_task(one(t, 0.1)) for t in orch.s["tasks"]]
+            await asyncio.sleep(0.02)
+            jobs[1].cancel()  # someone leaves the line
+            await asyncio.gather(*jobs, return_exceptions=True)
+        asyncio.run(main())
+        self.assertEqual(seen, [("a", ["a"]), ("c", ["c"])])
+        self.assertEqual((orch.s["queue"], orch.line, orch.merging), ([], {}, ""))
+
+    def test_a_project_check_that_passed_has_to_keep_passing(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > bad.txt; echo 1 > a.txt"), verify="test ! -f bad.txt || { echo 'SH: rm bad.txt'; exit 1; }")])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], self.by_id(s)["a"]["revisions"]), ("done", 1))
+        self.assertFalse((self.root / "bad.txt").exists())
+        self.assertEqual(s["clean"], {"verify": True})
+
+    def test_linters(self):
+        lint = "test ! -f ugly.txt || { echo 'SH: rm ugly.txt'; exit 1; }"
+        self.replies(plan=[plan(task("a", "SH: echo 1 > ugly.txt; echo 1 > a.txt"), lint=lint)])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], self.by_id(s)["a"]["revisions"]), ("done", 1))
+        self.assertFalse((self.root / "ugly.txt").exists())
+        # What was a mess before isn't their fault. The orchestrator is told.
+        self.replies(plan=[plan(task("a", "SH: echo 1 > b.txt"), lint="echo so many findings; false")])
+        for f in self.fake.glob("plan.?"):
+            f.unlink()
+        s = self.go(self.make())
+        self.assertEqual((s["status"], self.by_id(s)["a"]["revisions"]), ("done", 0))
+        self.assertTrue(any("it did before this work too" in c["prompt"] and "so many findings" in c["prompt"] for c in self.calls()))
+
+    def test_a_resolved_conflict_waits_for_a_yes(self):
+        self.replies(plan=[plan(task("a", "SH: echo aaa > same.txt"), task("b", "SH: sleep 1.5; echo bbb > same.txt"))])
+        orch = self.make(auto=False)
+        first = []
+
+        def no():
+            ask = orch.s["asks"][0]
+            first.append(ask)
+            orch.submit("answer", json.dumps({"id": "nonsense", "ok": True}))
+            orch.submit("answer", "[]")
+            orch.submit("answer", json.dumps({"id": ask["id"], "ok": False, "text": "SH: echo ccc >> same.txt"}), "Bo")
+        s = self.drive(orch, (lambda: orch.s["status"] == "approval", lambda: orch.submit("approve")), (lambda: orch.s["asks"], no),
+                       (lambda: orch.s["asks"] and orch.s["asks"][0]["id"] != first[0]["id"], lambda: orch.submit("answer", json.dumps({"id": orch.s["asks"][0]["id"], "ok": True}))))
+        self.assertEqual((s["status"], s["asks"]), ("done", []), s["error"])
+        self.assertEqual((first[0]["task"], first[0]["files"], first[0]["with"]), ("b", ["same.txt"], ["A"]))
+        self.assertIn("-<<<<<<<", first[0]["diff"])
+        self.assertEqual(sorted((self.root / "same.txt").read_text().split()), ["aaa", "bbb", "ccc"])
+        self.assertTrue(any("Bo want" in x for x in self.said("revise")))
+
+    def test_the_orchestrator_goes_back(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))],
+                     tests=[tests("ta.sh", "test ! -f b.txt || test ! -f here"), NO_TESTS, tests("ti.sh", "test ! -f b.txt"), NO_TESTS, tests("ti2.sh", "true")],
+                     final=[{**DONE, "done": False, "rollback": "PUT", **staffed([task("c", "SH: echo 1 > c.txt")])}, DONE])
+        orch, real = self.make(), Orchestrator.think
+
+        async def think(self_, prompt, schema, *a, **k):
+            d = await real(self_, prompt, schema, *a, **k)
+            if d.get("rollback") == "PUT":
+                self.assertIn("Versions you can go back to", prompt)
+                d["rollback"] = orch.s["commits"][0]["sha"][:7]
+            return d
+        with mock.patch.object(Orchestrator, "think", think):
+            s = self.go(orch)
+        t = self.by_id(s)
+        self.assertEqual((s["status"], t["a"]["status"], t["b"]["status"], t["c"]["status"]), ("done", "done", "cancelled", "done"), s["error"])
+        self.assertEqual([(c["task"], c["undone"]) for c in s["commits"]][:3], [("a", False), ("b", True), ("integration", True)])
+        self.assertEqual(((self.root / "b.txt").exists(), (self.root / "c.txt").exists()), (False, True))
+        self.assertIn("b.txt", self.git("ls-tree", "--name-only", t["b"]["kept_branch"]).split())
+
+    def test_going_back_while_others_work(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]),
+                                task("c", "SH: test -f c.txt || { echo 1 > c.txt; echo 1 >> b.txt; test -f go || sleep 30; }", owner="b-dev", deps=["a"]), task("e", "SH: sleep 30", deps=["b"]),
+                                team=[member("a-dev"), member("b-dev"), member("e-dev")])],
+                     steer=[{**STEER, "reply": "I'll redo it", **staffed([task("d", "SH: echo 1 > d.txt")])}])
+        orch = self.make()
+        s = self.drive(orch, (lambda: (orch.home / "c" / "c.txt").exists() and orch.task("c")["status"] == "running",
+                              lambda: orch.submit("rollback", orch.s["commits"][0]["sha"][:8], "Bo")))
+        t = self.by_id(s)
+        self.assertEqual((t["b"]["status"], t["c"]["status"], t["d"]["status"], t["e"]["status"]), ("cancelled", "done", "done", "blocked"), [e["text"] for e in self.store.events if e["kind"] in ("warn", "error")])
+        self.assertEqual(s["status"], "done")
+        self.assertEqual({p.name for p in self.root.glob("*.txt")} >= {"a.txt", "c.txt", "d.txt"}, True)
+        self.assertTrue(any("back to A" in x for x in self.said("rollback")))
+
+    def test_going_back_after_a_run_and_picking_it_up_again(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))])
+        orch = self.make(land="manual")
+        s = self.go(orch)
+        a = s["commits"][0]["sha"]
+        self.git("config", "core.autocrlf", "false")
+        run = lambda *args: subprocess.run([sys.executable, "-m", "agentos", *args], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+        shown = run("graph").stdout
+        self.assertRegex(shown, rf"(?s)B .*A .*{a[:7]}")
+        self.assertIn("no version called zzzz", run("rollback", "zzzz").stderr)
+        p = run("rollback", a[:7])
+        self.assertIn("Undone: B", p.stdout, p.stderr)
+        self.assertEqual(self.git("rev-parse", s["integ"]), a)
+        self.assertIn("undone", run("graph").stdout)
+        self.assertIn("that is the version you have", run("rollback", a).stderr)
+        store = Store.open(orch.store.path)
+        self.stores.append(store)
+        self.assertEqual((store.state["status"], store.state["approved_sha"]), ("partial", ""))
+        O.ready_to_resume(store.state)
+        s = self.go(Orchestrator(self.root, config.load(self.root), store, auto_approve=True))
+        self.assertEqual((s["status"], self.by_id(s)["b"]["status"]), ("done", "done"))
+        self.assertTrue((self.root / "b.txt").exists())
+        self.assertIn("already landed", run("rollback").stderr)
+
+    def test_the_whole_is_tested_in_a_fresh_checkout(self):
+        (self.root / ".gitignore").write_text("left\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ignore")
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), verify="test ! -e left && touch left")],
+                     final=[{**DONE, "done": False, **staffed([task("b", "SH: echo 1 > b.txt")])}, DONE])
+        self.assertEqual(self.go(self.make())["status"], "done")
+
+    def test_branches_of_landed_runs_are_cleaned_up(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        old = self.go(self.make())
+        self.git("branch", f"agentos/{old['id']}/merged", "main")
+        self.git("branch", "agentos/somebody/else", "main")
+        self.git("checkout", "-qb", f"agentos/{old['id']}/unfinished")
+        self.git("commit", "-q", "--allow-empty", "-m", "not in main")
+        self.git("checkout", "-q", "main")
+        for f in self.fake.glob("plan.?"):
+            f.unlink()
+        self.replies(plan=[plan(task("b", "SH: echo 1 > b.txt"))])
+        self.go(self.make())
+        self.assertEqual(self.git("branch", "--format=%(refname:short)").split(), ["agentos/" + old["id"] + "/unfinished", "agentos/somebody/else", "main"])
+
+    def test_coverage(self):
+        report = "printf 'SF:a.py\\nDA:1,1\\nDA:2,0\\nDA:3,0\\nend_of_record\\n' > lcov.info"
+        self.replies(plan=[plan(task("a", "SH: printf 'x = 1\\ny = 2\\nz = 3\\n' > a.py"), coverage=report)], tests=[tests("t.sh", "true")])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual(s["coverage"], {"total": 33.3, "new": 33.3, "gaps": ["a.py: 2-3"], "was": None})
+        orch = self.make()
+        self.assertEqual(orch.covered_before(), 33.3)
+        for f in [*self.fake.glob("plan.?"), *self.fake.glob("tests.?")]:
+            f.unlink()
+        self.replies(plan=[plan(task("a", "SH: printf 'x = 1\\ny = 3\\nz = 4\\n' > a.py"), coverage=report)], tests=[tests("t2.sh", "true")])
+        orch.cfg.checks["min_coverage"] = 50
+        s = self.go(orch)
+        self.assertEqual((s["status"], s["landed"], s["coverage"]["new"], s["coverage"]["was"]), ("partial", "", 0, 33.3))
+
+
+class AuditTests(Base):
+    """Reading lock files and coverage reports, and asking about vulnerabilities, here answered by a server of our own."""
+
+    def setUp(self):
+        super().setUp()
+        asked = self.asked = []
+        holes = {("npm", "lodash", "4.17.20"): ["GHSA-1", "CVE-X"], ("PyPI", "Jinja2", "2.10"): ["PYSEC-1"], ("npm", "evil", "1.0.0"): ["MAL-1"]}
+        fixed = lambda eco, name, *v: [{"package": {"ecosystem": eco, "name": name}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, *({"fixed": x} for x in v)]}]}]
+        details = {"GHSA-1": {"id": "GHSA-1", "aliases": ["CVE-X"], "summary": "Command injection", "database_specific": {"severity": "HIGH"}, "affected": fixed("npm", "lodash", "4.17.21", "3.10.2")},
+                   "CVE-X": {"id": "CVE-X", "aliases": [], "details": "same thing", "affected": []},
+                   "PYSEC-1": {"id": "PYSEC-1", "details": "Sandbox escape\nmore", "affected": fixed("PyPI", "jinja2", "2.10.1")}, "MAL-1": {"id": "MAL-1", "summary": "steals keys"}}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def answer(self, d):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(d).encode())
+
+            def do_POST(self):
+                q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["queries"]
+                asked.extend(q)
+                self.answer({"results": [{"vulns": [{"id": i} for i in ids]} if (ids := holes.get((x["package"]["ecosystem"], x["package"]["name"], x["version"]))) else {} for x in q]})
+
+            def do_GET(self):
+                self.answer(details[self.path.rsplit("/", 1)[1]])
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        for p in (mock.patch.object(audit, "OSV", f"http://127.0.0.1:{srv.server_address[1]}"), mock.patch.dict(audit._known, clear=True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_lock_files(self):
+        for name, text, want in (
+            ("package-lock.json", '{"packages": {"": {"version": "1.0.0"}, "node_modules/a": {"version": "1.2.3"}, "node_modules/a/node_modules/@s/b": {"version": "2.0.0"}, "node_modules/me": {"link": true, "version": "1"}}}',
+             {("npm", "a", "1.2.3"), ("npm", "@s/b", "2.0.0")}),
+            ("package-lock.json", '{"dependencies": {"a": {"version": "1.0.0", "dependencies": {"b": {"version": "2.0.0"}}}}}', {("npm", "a", "1.0.0"), ("npm", "b", "2.0.0")}),
+            ("yarn.lock", '# yarn\n\n"@s/b@^1.0.0", "@s/b@^1.1.0":\n  version "1.1.2"\n  resolved "x"\n\na@^2:\n  version "2.0.0"\n  dependencies:\n    c "^1"\n', {("npm", "@s/b", "1.1.2"), ("npm", "a", "2.0.0")}),
+            ("yarn.lock", '"other@npm:a@^4":\n  version "4.0.0"\n\n' + "".join(f'p{i}@^1:\n  version "1.0.{i}"\n  resolved "x"\n  dependencies:\n' + '    q "^1"\n' * 9 + "\n" for i in range(3000)),
+             {("npm", "a", "4.0.0"), *(("npm", f"p{i}", f"1.0.{i}") for i in range(3000))}),  # as long as real ones, and no slower
+            ("yarn.lock", '"a@npm:^1.0.0":\n  version: 1.4.0\n  resolution: "a@npm:1.4.0"\n', {("npm", "a", "1.4.0")}),
+            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\npackages:\n\n  '@s/b@1.0.0':\n    resolution: {}\n\n  a@2.1.0(react@18.0.0):\n    resolution: {}\n\nsnapshots:\n\n  z@9.9.9:\n    x: 1\n", {("npm", "@s/b", "1.0.0"), ("npm", "a", "2.1.0")}),
+            ("requirements-dev.txt", "# x\nflask==3.0.0 ; python_version > '3'\nJinja2[i18n] == 2.10\nrequests>=2\ndjango==4.*\n", {("PyPI", "flask", "3.0.0"), ("PyPI", "Jinja2", "2.10")}),
+            ("poetry.lock", '[[package]]\nname = "a"\nversion = "1.0"\n', {("PyPI", "a", "1.0")}),
+            ("uv.lock", '[[package]]\nname = "me"\nversion = "1.0"\nsource = { editable = "." }\n[[package]]\nname = "a"\nversion = "1.0"\nsource = { registry = "x" }\n', {("PyPI", "a", "1.0")}),
+            ("Cargo.lock", '[[package]]\nname = "me"\nversion = "0.1.0"\n[[package]]\nname = "a"\nversion = "1.0.0"\nsource = "registry+x"\n', {("crates.io", "a", "1.0.0")}),
+            ("go.mod", "module example.com/me\n\ngo 1.22\n\nrequire (\n\tgithub.com/a/b v1.2.3\n\tgolang.org/x/net v0.1.0 // indirect\n)\nrequire github.com/c/d v2.0.0+incompatible\nreplace (\n\tgithub.com/z/z v9.0.0 => ../z\n)\n",
+             {("Go", "github.com/a/b", "1.2.3"), ("Go", "golang.org/x/net", "0.1.0"), ("Go", "github.com/c/d", "2.0.0+incompatible")}),
+            ("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (2.0.1)\n      other (>= 1)\n\nPLATFORMS\n  ruby\n", {("RubyGems", "rack", "2.0.1")}),
+            ("composer.lock", '{"packages": [{"name": "a/b", "version": "v1.0.0"}], "packages-dev": null}', {("Packagist", "a/b", "1.0.0")})):
+            self.assertEqual(audit._reader("sub/" + name)(text), want, name)
+        self.assertTrue(audit.manifest("web/package.json") and audit.manifest("requirements/prod.txt") and not audit.manifest("notes.txt"))
+
+    def test_scan(self):
+        (self.root / "requirements.txt").write_text("Jinja2==2.10\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "old")
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "package-lock.json").write_text('{"packages": {"node_modules/lodash": {"version": "4.17.20"}, "node_modules/evil": {"version": "1.0.0"}, "node_modules/ok": {"version": "1.0.0"}}}')
+        (self.root / "yarn.lock").write_text("")
+        (self.root / "composer.lock").write_text("not json")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "new")
+        r = audit.scan(self.root, "HEAD", base)
+        self.assertEqual((r["checked"], r["unread"]), (4, ["composer.lock"]))
+        self.assertEqual([(v["package"], v["level"], v["fix"], v["new"], v["stop"]) for v in r["found"]],
+                         [("evil", "critical", "", True, True), ("lodash", "high", "4.17.21", True, True), ("Jinja2", "unknown", "2.10.1", False, False)])
+        self.assertIn("Fixed in 4.17.21", audit.about(r["found"][1]))
+        n = len(self.asked)
+        audit.scan(self.root, "HEAD", base)
+        self.assertEqual(len(self.asked), n)  # looked up once
+
+    def lock(self, version, name="lodash"):
+        return "SH: echo '" + json.dumps({"packages": {f"node_modules/{name}": {"version": version}}}) + "' > package-lock.json"
+
+    def test_a_dependency_with_a_hole_goes_back_once(self):
+        self.replies(plan=[plan(task("a", self.lock("4.17.20")))])
+        orch = self.make()
+        s = self.go(orch)
+        t = self.by_id(s)["a"]
+        self.assertEqual((s["status"], t["revisions"], t["holes"]), ("done", 1, ["GHSA-1"]))  # it couldn't do without, and the orchestrator allowed it
+        self.assertTrue(any("Fixed in 4.17.21" in c["prompt"] and "isn't merged yet" in c["prompt"] for c in self.calls()))
+        self.assertTrue(any("1 known vulnerabilities, 1 of them added" in c["prompt"] for c in self.calls()))
+        self.assertEqual([v["package"] for v in s["audit"]["found"]], ["lodash"])
+
+    def test_malware_never_gets_in(self):
+        self.replies(plan=[plan(task("a", self.lock("1.0.0", "evil")))])
+        s = self.go(self.make(max_revisions=1, max_handovers=0))
+        self.assertEqual((self.by_id(s)["a"]["status"], s["landed"]), ("failed", ""))
+
+    def test_nobody_to_ask(self):
+        self.replies(plan=[plan(task("a", self.lock("4.17.20")))])
+        with mock.patch.object(audit, "OSV", "http://127.0.0.1:9"):
+            s = self.go(self.make())
+        self.assertEqual(s["status"], "done")
+        self.assertTrue(any("NOT checked for known vulnerabilities" in c["prompt"] for c in self.calls()))
+
+    def test_coverage_reports(self):
+        src = self.root / "src"
+        src.mkdir()
+        (src / "a.py").write_text("1\n2\n3\n4\n")
+        (self.root / "b.go").write_text("1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        for name, text, want in (
+            ("lcov.info", "SF:/work/src/a.py\nDA:1,3\nDA:2,0\nend_of_record\n", {"src/a.py": {1: True, 2: False}}),
+            ("coverage.xml", '<?xml version="1.0" ?>\n<coverage><sources><source>/x/src</source></sources><packages><package><classes><class filename="a.py"><lines><line number="1" hits="1"/><line number="3" hits="0"/></lines></class></classes></package></packages></coverage>', {"src/a.py": {1: True, 3: False}}),
+            ("coverage.json", '{"files": {"src\\\\a.py": {"executed_lines": [1], "missing_lines": [4]}}}', {"src/a.py": {1: True, 4: False}}),
+            ("coverage-final.json", '{"/w/src/a.py": {"path": "/w/src/a.py", "statementMap": {"0": {"start": {"line": 2}}}, "s": {"0": 0}}}', {"src/a.py": {2: False}}),
+            ("cover.out", "mode: set\nexample.com/me/b.go:1.2,2.3 1 1\n", {"b.go": {1: True, 2: True}}),
+            ("coverage-summary.json", '{"total": {"lines": 3}}', {}), ("coverage.xml", '<!DOCTYPE x [<!ENTITY a "b">]><coverage/>', {}), ("coverage.txt", "hello", {})):
+            path = self.root / name
+            path.write_text(text)
+            self.assertIn(path, audit.reports(self.root))
+            self.assertEqual(audit.read_coverage(self.root, [path]), want, name)
+        lines = {"a": {1: True, 2: False, 3: False, 7: False}, "b": {1: True}}
+        self.assertEqual((audit.share(lines), audit.share(lines, {"a": {1, 2, 3, 7}}), audit.share(lines, {"c": {1}})), (40.0, 25.0, None))
+        self.assertEqual(audit.gaps(lines, {"a": {2, 3, 7}}), ["a: 2-3, 7"])
 
 
 class AdapterTests(Base):
@@ -2139,7 +2451,7 @@ class RecoveryTests(Base):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify="test -f a.txt"), verify="test -f a.txt")])
         s = self.go(self.make())
         self.assertEqual(s["status"], "done", s["error"])
-        self.assertEqual([c["what"] for c in s["checks"]], ["check", "combined"])
+        self.assertEqual([c["what"] for c in s["checks"]], ["check", "verify", "combined"])
         for c in s["checks"]:
             self.git("cat-file", "-e", f"{c['sha']}^{{commit}}")
             self.assertTrue(c["ok"] and not c["loose"], c)

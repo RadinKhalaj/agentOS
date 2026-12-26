@@ -21,11 +21,15 @@ async def check_commit(root: Path, cfg: Config, sha: str, label: str, on_event) 
     subjects = g.out(root, "log", "--format=- %s", "-n", "50", span)
     state = new_state(root, f"Keep this project working. These commits are about to be pushed to {label}:\n{subjects}", None)
     state["id"] = f"check-{new_run_id()}-{sha[:7]}"
-    plan = {"conventions": "", "setup": "", "verify": ""}
+    plan = {"conventions": "", "setup": "", "verify": "", "lint": "", "coverage": ""}
     if (last := latest_run(root)) and (known := Store.peek(last)["plan"]):
-        plan |= {k: known[k] for k in plan}
-    plan |= {k: cfg.project[k] for k in ("setup", "verify") if cfg.project[k]}
-    state["plan"] = plan
+        plan |= {k: known.get(k, "") for k in plan}
+    plan |= {k: cfg.project[k] for k in ("setup", "verify", "lint", "coverage") if cfg.project[k]}
+    if cfg.checks["lint"] == "off":
+        plan["lint"] = ""
+    state.update(plan=plan, integ=base)  # what these commits are measured against
+    if base == g.EMPTY_TREE:
+        state["clean"] = {"lint": False}  # there was nothing before them
     store = Store(root / ".agentos" / "checks" / state["id"], state)
     orch = Orchestrator(root, cfg, store, on_event)
     orch.patient = False  # someone is waiting at a prompt
@@ -48,7 +52,10 @@ async def check_commit(root: Path, cfg: Config, sha: str, label: str, on_event) 
                 return False, f"the project check fails: {plan['verify']}\n{tail[-3000:]}"
             verified = f"`{plan['verify']}` passed."
             g.scrub(wt)
-        problem = await orch.judge(task, wt, base, verified)
+        problem, notes = await orch.inspect(task, wt, base)
+        if problem:
+            return False, f"{problem[0]}\n{problem[1]}"
+        problem = await orch.judge(task, wt, base, "\n\n".join(filter(None, [verified, notes])))
         if problem:
             return False, f"{problem[0]}\n{problem[1]}"
         g.approve(root, sha)

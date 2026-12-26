@@ -11,7 +11,7 @@ import time
 from . import prompts as P
 from .adapters import Turn
 
-OPEN = ("pending", "running", "verifying", "testing", "reviewing", "merging")
+OPEN = ("pending", "running", "verifying", "testing", "reviewing", "deciding", "merging")
 LEAD, YOU, ALL = "orchestrator", "you", "everyone"
 ROUNDS = 4  # times each member may speak before the orchestrator decides for them
 

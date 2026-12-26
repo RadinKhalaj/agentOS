@@ -82,6 +82,8 @@ def news(was: dict, now: dict) -> tuple[str, str] | None:
     """What someone who isn't looking wants to know, from two looks at a run."""
     if was["id"] != now["id"]:
         return None
+    if new := [a for a in now.get("asks", []) if a not in was.get("asks", [])]:
+        return "A merge needs your OK", f"Two agents changed the same lines of {', '.join(new[0]['files'])}. See how it was resolved."
     if now["status"] != was["status"]:
         if now["status"] == "approval":
             return "The plan is ready", "Look at it and approve it, or ask for changes."
@@ -123,7 +125,7 @@ class Push:
 
     def _now(self) -> dict:
         s = self.look()
-        return {"id": s.get("id"), "status": s.get("status"), "result": s.get("result") or "", "chat": s.get("chat") or [], "said": len(s.get("chat") or [])}
+        return {"id": s.get("id"), "status": s.get("status"), "result": s.get("result") or "", "chat": s.get("chat") or [], "said": len(s.get("chat") or []), "asks": s.get("asks") or []}
 
     def _watch(self) -> None:
         was = self._now()

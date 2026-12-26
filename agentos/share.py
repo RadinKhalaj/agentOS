@@ -56,7 +56,7 @@ def certificate() -> tuple[Path, Path, str]:
     return cert, key, hashlib.sha256(ssl.PEM_cert_to_DER_cert(system.read(cert))).hexdigest()
 
 
-CAN = {"chat": "talk to the orchestrator", "approve": "approve plans", "team": "change the team", "lend": "use their own agents and accounts"}
+CAN = {"chat": "talk to the orchestrator", "approve": "approve plans and merges", "team": "change the team", "lend": "use their own agents and accounts"}
 
 
 @dataclass

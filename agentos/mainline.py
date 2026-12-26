@@ -1,0 +1,439 @@
+"""The project as it grows: one version after another, each a task's work on top of the last.
+
+Tasks line up to be merged. Whoever is first gets everyone else's work, and its checks run again on exactly what is about
+to become the project. So every version is known to work as far as its checks can tell, and there is always one to go back to."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import difflib
+import json
+import secrets
+import time
+from pathlib import Path
+
+from . import audit, system
+from . import gitops as g
+from . import prompts as P
+from .talks import OPEN
+
+UNDONE = "undone: the project went back to an earlier version"
+SHOWN = 12_000  # characters of a resolved conflict that you get to see
+
+
+class Mainline:
+    """Part of the Orchestrator, which has the state, the settings and everything that talks to a model."""
+
+    def begin(self) -> None:
+        for key in ("commits", "queue", "asks"):
+            self.s.setdefault(key, [])
+        self.s.setdefault("clean", {})  # does the merged project pass its check and its linters? Missing: nobody looked yet
+        self.line: dict[str, asyncio.Future] = {}
+        self.merging = ""
+        self.answers: dict[str, asyncio.Future] = {}
+        self.looking = asyncio.Lock()
+        self.paused = False
+
+    # ---- the merge queue -------------------------------------------------------------------------
+
+    def move_up(self) -> None:
+        """If nobody is merging, let in whoever the most work is waiting for."""
+        waiting = [i for i, f in self.line.items() if not f.done()]
+        if not self.merging and waiting:
+            self.merging = max(waiting, key=lambda i: self.rest.get(i, 0))
+            self.line[self.merging].set_result(None)
+            waiting.remove(self.merging)
+        self.s["queue"] = [*([self.merging] if self.merging else []), *waiting]
+        self.store.save()
+
+    @contextlib.asynccontextmanager
+    async def turn(self, t: dict):
+        """Wait in line to merge. Only one task is at it at a time."""
+        self.line[t["id"]] = asyncio.get_running_loop().create_future()
+        self.move_up()
+        if self.merging != t["id"]:
+            self.log("step", f"in line to be merged, behind {(self.task(self.merging) or t)['title']}", t["id"], lead=True)
+        try:
+            await self.line[t["id"]]
+            yield
+        finally:
+            del self.line[t["id"]]
+            if self.merging == t["id"]:
+                self.merging = ""
+            self.move_up()
+
+    @staticmethod
+    async def to_the_end(work, *args):
+        """Git can't be interrupted halfway: whoever comes next would find it still at it. So let it finish, then stop."""
+        job = asyncio.create_task(asyncio.to_thread(work, *args))
+        try:
+            return await asyncio.shield(job)
+        except asyncio.CancelledError:
+            await asyncio.gather(job, return_exceptions=True)
+            raise
+
+    async def merge(self, t: dict, wt: Path, branch: str, base: str):
+        """Merge approved work, once its checks pass on top of everything merged before it.
+        None when merged, else (reason, detail, conflicted files)."""
+        integ = self.s["integ"]
+        self.set(t, "merging")
+        async with self.turn(t):
+            onto = g.out(self.root, "rev-parse", integ)
+            result, info = await self.to_the_end(g.stage, wt, branch, integ, t["commit"], self.s.get("authors", {}).get(t.get("by")))
+            if result == "conflict":
+                self.clash(t, wt, info, base)
+                return ("it conflicts with work merged in the meantime",
+                        "The other work has been merged into your checkout and these files have conflict markers:\n" +
+                        "\n".join(info) + "\nResolve them so that both sides' intent survives.", info)
+            if result == "hook":
+                return "the repository's commit hook rejected it", info, []
+            if problem := await self.recheck(t, wt, base, onto):
+                return *problem, []
+            job = asyncio.create_task(asyncio.to_thread(g.advance, self.integ_wt, branch))
+            try:
+                sha = await asyncio.shield(job)
+            except asyncio.CancelledError:
+                # Too late to stop it, so record what really happened.
+                self.merged(t, await job, onto)
+                self.finish(t)
+                raise
+            self.merged(t, sha, onto)
+            return None
+
+    async def recheck(self, t: dict, wt: Path, base: str, onto: str) -> tuple[str, str] | None:
+        """The same checks once more, if others' work came in since they ran. And the project's own check, which has to
+        keep passing once it does: the work that breaks it isn't merged."""
+        together = "The others' work is now merged into your checkout, so you can see it there.\n"
+        plan, tid = self.s["plan"], t["id"]
+        tested = self.tested(t) == g.where(wt)[1]
+        if base != onto and not tested:
+            if any(audit.manifest(f) for f in g.out(wt, "diff", "--name-only", base, onto).splitlines()):
+                await self.install(wt, tid)
+            if t["verify"]:
+                ok, tail = await self.sh(t["verify"], wt, "check", tid)
+                g.scrub(wt)
+                if not ok:
+                    return "its check command fails together with work merged in the meantime", f"{together}$ {t['verify']}\n{tail}"
+            if t["tests"] and t["tests"]["paths"]:
+                ok, report = await self.run_tests(t, wt)
+                g.scrub(wt)
+                self.set(t, "merging")
+                if not ok:
+                    return "the orchestrator's tests fail together with work merged in the meantime", together + report
+            if problem := await self.stays_clean(t, wt, "lint"):
+                return problem
+        left = self.minutes_left()
+        t["works"] = None  # nobody could tell
+        if plan["verify"] and (left is None or left > 3):
+            t["works"] = False
+            if problem := await self.stays_clean(t, wt, "verify"):
+                return problem[0], together + problem[1]
+            t["works"] = t["clean"]["verify"]
+        return None
+
+    def tested(self, t: dict) -> str:
+        """The exact files that this task's tests last passed on."""
+        last = next((c for c in reversed(self.s["checks"]) if c["task"] == t["id"] and c["what"] == "tests"), None)
+        return last["tree"] if last and last["ok"] and not last["loose"] else ""
+
+    def merged(self, t: dict, sha: str, onto: str) -> None:
+        """Write down the new version, and how it did."""
+        t["sha"] = sha
+        t["exact"] = bool(t["tests"] and t["tests"]["paths"]) and self.tested(t) == g.out(self.integ_wt, "rev-parse", f"{sha}^{{tree}}")
+        self.s["clean"].update(t.pop("clean", {}))
+        t.pop("clash", None)
+        works = t.pop("works", None)
+        if sha != onto:  # else everything it did was there already
+            tested = t["exact"] or not (t["tests"] and t["tests"]["paths"])
+            self.version(sha, onto, t["title"], t["id"], good=tested and works is not False, start=t.get("from", ""))
+
+    def version(self, sha: str, onto: str, title: str, task: str, good: bool, start: str = "") -> None:
+        self.s["commits"].append({"sha": sha, "parent": onto, "from": start or onto, "title": title, "task": task, "t": round(time.time(), 1),
+                                  "good": good, "whole": False, "undone": False})
+
+    # ---- what was clean stays clean ----------------------------------------------------------------
+
+    async def install(self, wt: Path, task: str = "") -> None:
+        """Setup again, because what the project depends on has changed."""
+        if self.s["plan"]["setup"]:
+            ok, tail = await self.sh(self.s["plan"]["setup"], wt, "setup")
+            g.scrub(wt)
+            if not ok:
+                self.log("warn", f"setup command failed, carrying on: {tail[-300:]}", task)
+
+    async def stays_clean(self, t: dict, wt: Path, what: str) -> tuple[str, str] | None:
+        """Run the project's check or linters on a task's work. A problem only if they passed without it."""
+        command = self.s["plan"].get(what)
+        if not command:
+            return None
+        ok, tail = await self.sh(command, wt, what, t["id"])
+        g.scrub(wt)
+        t.setdefault("clean", {})[what] = ok
+        if ok:
+            return None
+        if not await self.was_clean(what):
+            t["unclean"] = f"`{command}` fails, but it did before this work too:\n{tail[-1500:]}"
+            return None
+        name = "the linters" if what == "lint" else "the project's own check"
+        self.log("verify", f"FAILED, and it passed before this work: {command}", t["id"], sha=self.s["checks"][-1]["sha"])
+        return f"{name} passed before this work and {'fail' if what == 'lint' else 'fails'} with it", f"$ {command}\n{tail}"
+
+    async def was_clean(self, what: str) -> bool:
+        async with self.looking:
+            if what not in self.s["clean"]:
+                wt = self.home / "_before"
+                try:
+                    await self.copy(wt)
+                    self.s["clean"][what] = (await self.sh(self.s["plan"][what], wt, what))[0]
+                finally:
+                    self.clear(wt)
+            return self.s["clean"][what]
+
+    async def copy(self, wt: Path) -> None:
+        """A fresh checkout of the merged project, with nothing left over from earlier work, set up like on a new computer."""
+        self.clear(wt)
+        g.add_copy(self.root, wt, self.s["integ"])
+        g.copy_files(self.root, wt, self.cfg.project["copy"])
+        await self.install(wt)
+
+    async def inspect(self, t: dict, wt: Path, base: str) -> tuple[tuple[str, str] | None, str]:
+        """What can be found without reading the code: (what has to be fixed first, notes for the reviewer)."""
+        notes = []
+        if any(audit.manifest(f) for f in g.changed(wt, base)):
+            text, stop = await self.vulnerable(wt, base, t)
+            if stop:
+                return ("it adds dependencies with known security holes", "\n".join(stop) + "\n\nUse a version without them, or another package. If another "
+                        "package pulls it in, update that one or override the version. Update the lock file too."), ""
+            notes.append(text)
+        t.pop("unclean", None)
+        if problem := await self.stays_clean(t, wt, "lint"):
+            return problem, ""
+        if self.s["plan"].get("lint"):
+            notes.append(t.pop("unclean", "") or f"`{self.s['plan']['lint']}` passed.")
+        return None, "\n\n".join(filter(None, notes))
+
+    async def vulnerable(self, wt: Path, base: str, t: dict | None = None) -> tuple[str, list[str]]:
+        """Look the dependencies up. (what to tell the orchestrator, what has to go first)"""
+        how, task = self.cfg.checks["vulnerabilities"], t["id"] if t else ""
+        if how == "off":
+            return "", []
+        try:
+            r = await asyncio.to_thread(audit.scan, wt, "HEAD", base)
+        except audit.Unreachable as e:
+            self.log("warn", f"the dependencies weren't checked for security holes: {e}", task)
+            return f"The dependencies were NOT checked for known vulnerabilities: {e}", []
+        if not t:
+            self.s["audit"] = r
+        if not r["checked"] and not r["unread"]:
+            return "No dependency has an exact version in a lock file, so known vulnerabilities weren't looked up." if t else "", []
+        found = r["found"]
+        new = [v for v in found if v["new"]]
+        if r["checked"]:
+            self.log("audit", f"{len(new) or 'no'} known vulnerabilit{'y' if len(new) == 1 else 'ies'} in what was added" + (f", {len(found) - len(new)} from before" if len(found) > len(new) else "")
+                     + f" ({r['checked']} dependencies checked)" + "".join(f"\n{audit.about(v)}" for v in new[:8]), task, lead=True)
+        text = f"Dependencies: {r['checked']} exact versions looked up at osv.dev, {len(found)} known vulnerabilities, {len(new)} of them added by this work." + \
+            "".join(f"\n- {'' if v['new'] else '(from before) '}{audit.about(v)}" for v in found[:20])
+        if r["unread"]:
+            text += f"\nThese couldn't be read: {', '.join(r['unread'])}"
+        # Once for each, or work that can't do without it would never get in. After that the orchestrator decides. Malware never gets in.
+        told = set(t.get("holes", [])) if t else set()
+        stop = [v for v in found if v["stop"] and (v["malware"] or v["id"] not in told)] if how == "fix" else []
+        if t and stop:
+            t["holes"] = sorted(told | {v["id"] for v in stop})
+        return text, [audit.about(v) for v in stop]
+
+    async def coverage(self, wt: Path) -> tuple[bool, str]:
+        """Which lines the tests run. (enough, what to tell the orchestrator)"""
+        least, command = self.cfg.checks["min_coverage"], self.s["plan"].get("coverage")
+        self.s.pop("coverage", None)
+        if self.cfg.checks["coverage"] == "off" or not command and not least:
+            return True, ""
+        lines: audit.Lines = {}
+        if command:
+            before = audit.reports(wt)
+            ok, tail = await self.sh(command, wt, "coverage")
+            lines = audit.read_coverage(wt, [f for f, at in audit.reports(wt).items() if before.get(f) != at])
+        new = audit.added(wt, self.s["base_sha"])
+        total, ours = audit.share(lines), audit.share(lines, new)
+        if total is None:
+            why = "there is no command for it" if not command else f"`{command}` {'wrote no report that can be read' if ok else 'failed'}"
+            self.log("warn", f"test coverage wasn't measured: {why}")
+            return not least, f"Test coverage wasn't measured: {why}." + (f" At least {least:g}% is required." if least else "") + (f"\n{tail[-800:]}" if command else "")
+        self.s["coverage"] = {"total": total, "new": ours, "gaps": audit.gaps(lines, new), "was": self.covered_before()}
+        g.scrub(wt)
+        enough = ours is None or ours >= least
+        text = (f"Tests run {total:g}% of the code" + (f" (last time {self.s['coverage']['was']:g}%)" if self.s["coverage"]["was"] is not None else "")
+                + (f", and {ours:g}% of the lines this run added" if ours is not None else "") + ("" if enough else f". At least {least:g}% of those is required") + ".")
+        self.log("verify" if enough else "warn", text)
+        return enough, text + ("\nNew lines no test runs:\n" + "\n".join(self.s["coverage"]["gaps"]) if self.s["coverage"]["gaps"] else "")
+
+    def covered_before(self) -> float | None:
+        """What the last run that measured it came to."""
+        for path in sorted(self.store.path.parent.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                if path.parent != self.store.path and (c := json.loads(system.read(path)).get("coverage")):
+                    return c["total"]
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass
+        return None
+
+    # ---- conflicts: an agent resolves them, you have the last word -----------------------------------
+
+    def clash(self, t: dict, wt: Path, files: list[str], since: str) -> None:
+        """Remember what a conflict looked like, so that how it was resolved can be shown."""
+        others = {c["sha"]: c["title"] for c in self.s["commits"]}
+        new = {"files": g.with_markers(wt, files), "with": [others[c] for c in g.who_touched(self.root, since, self.s["integ"], files) if c in others]}
+        old = t.get("clash") or {"files": {}, "with": []}
+        t["clash"] = {"files": {**new["files"], **old["files"]}, "with": [*dict.fromkeys([*old["with"], *new["with"]])]}
+
+    async def agree(self, t: dict, wt: Path):
+        """Show how a conflict was resolved, and wait for a yes. None if it can be merged."""
+        clash, tid = t.get("clash"), t["id"]
+        if not clash:
+            return None
+        files = [*clash["files"]]
+        if self.cfg.run["conflicts"] == "auto" or self.auto_approve:
+            self.log("review", f"conflict in {', '.join(files)} resolved, and it passes its tests and the review", tid, lead=True)
+            t.pop("clash")
+            return None
+        changes = "".join("".join(line if line.endswith("\n") else line + "\n" for line in difflib.unified_diff(
+            was.splitlines(True), (system.read(wt / f) if (wt / f).is_file() else "").splitlines(True), f"{f} (both versions)", f"{f} (resolved)")) for f, was in clash["files"].items())
+        ask = {"id": secrets.token_hex(4), "task": tid, "files": files, "with": clash["with"], "t": round(time.time(), 1),
+               "diff": changes[:SHOWN] + ("\n[cut here: see the files for the rest]" if len(changes) > SHOWN else "")}
+        self.answers[ask["id"]] = asyncio.get_running_loop().create_future()
+        self.s["asks"].append(ask)
+        self.set(t, "deciding")
+        self.log("ask", f"changed the same lines of {', '.join(files)} as {' and '.join(ask['with']) or 'work merged before it'}. It's resolved, and passes its tests and "
+                 "the review. Merge it?", tid, lead=True, ask=ask["id"])
+        try:
+            ok, text, by = await self.answers[ask["id"]]
+        finally:
+            del self.answers[ask["id"]]
+            self.s["asks"].remove(ask)
+            self.store.save()
+        self.log("review" if ok else "revise", f"{by or 'you'} {'approved how the conflict was resolved' if ok else 'want the conflict resolved differently'}"
+                 + (f": {text}" if text else ""), tid, lead=True, by=by)
+        if ok:
+            t.pop("clash")
+            return None
+        return "the user wants the conflict resolved differently", (text or "They didn't say how. Look at what both sides were meant to do, and find another way.") + \
+            f"\n\nThe conflict was in: {', '.join(files)}", files
+
+    def answer(self, text: str, by: str = "") -> None:
+        """{"id", "ok", "text"}, from the window or the terminal."""
+        try:
+            d = json.loads(text)
+            asked = self.answers.get(str(d.get("id")))
+            if asked and not asked.done():  # else someone was quicker
+                asked.set_result((d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by))
+        except (ValueError, AttributeError):
+            pass
+
+    # ---- going back --------------------------------------------------------------------------------
+
+    def versions(self) -> list[dict]:
+        """The project's versions that still count, oldest first."""
+        return [c for c in self.s["commits"] if not c["undone"]]
+
+    def last_good(self) -> dict | None:
+        return next((c for c in reversed(self.versions()) if c["good"]), None)
+
+    def find_version(self, name: str) -> dict:
+        """By the start of its commit, or the last good one before the current. Raises ValueError."""
+        have = self.versions()
+        if not name:
+            found = [c for c in have[:-1] if c["good"]][-1:]
+            if not found:
+                raise ValueError("there is no earlier version whose checks passed")
+        else:
+            found = [c for c in have if len(name) >= 4 and c["sha"].startswith(name.lower())]
+            if len(found) != 1:
+                raise ValueError(f"no version called {name}. There is: {', '.join(c['sha'][:7] for c in have) or 'none yet'}")
+        if found[0] is have[-1]:
+            raise ValueError("that is the version you have")
+        return found[0]
+
+    def go_back(self, to: dict) -> list[dict]:
+        """Take the project back to an earlier version. Nothing may be running. Returns the undone tasks."""
+        s = self.s
+        after = self.versions()[self.versions().index(to) + 1:]
+        n = 1 + sum(1 for b in g.out(self.root, "for-each-ref", "--format=x", f"refs/heads/agentos/{s['id']}/undone-*").splitlines())
+        keep = f"agentos/{s['id']}/undone-{n}"
+        g.git(self.root, "branch", keep, s["integ"])
+        moved = []
+        for t in s["tasks"]:  # unfinished work built on what goes away has to come along
+            wt = self.home / t["id"]
+            if t["status"] in OPEN and (wt / ".git").exists():
+                base = g.collapse(wt, self.branch(t), s["integ"])
+                if not g.contains(self.root, to["sha"], base):
+                    moved.append((t, wt, base))
+        g.scrub(self.integ_wt)
+        g.git(self.integ_wt, "reset", "--hard", to["sha"])
+        for t, wt, base in moved:
+            try:
+                files = g.carry_over(wt, self.branch(t), base, to["sha"])
+            except g.GitError as e:
+                self.log("warn", f"its unfinished work doesn't fit the earlier version, so it starts again: {e}", t["id"])
+                files = []
+            t["from"] = to["sha"]
+            t["told"] = "The project went back to an earlier version, so work of others that you built on may be gone. Your own changes are still in your checkout."
+            if files:
+                self.clash(t, wt, files, base)
+                t["marks"] = files
+                t["told"] += " These files have conflict markers to resolve:\n" + "\n".join(files)
+        for c in after:
+            c["undone"] = True
+        gone = {c["task"] for c in after}
+        undone = [t for t in s["tasks"] if t["id"] in gone and t["status"] == "done"]
+        for t in undone:
+            t.update(status="cancelled", error=UNDONE, kept_branch=keep, sha="", session=None, started=False, fix="", revisions=0, conflicts=0, handovers=0, tried=[])
+        s.update(approved_sha="", integration=None, qa=None, clean={}, result="" if s["ended"] else s["result"])
+        if s["status"] == "done":
+            s["status"] = "partial"
+        self.log("rollback", f"back to {to['title']} ({to['sha'][:7]}). Undone: {', '.join(c['title'] for c in after)}. That work is kept on {keep}", lead=True)
+        self.store.save()
+        return undone
+
+    async def undo(self, name: str, by: str = "") -> None:
+        """The user wants an earlier version back, in the middle of a run."""
+        async with self.one_at_a_time:
+            try:
+                to = self.find_version(name)
+            except ValueError as e:
+                self.log("warn", f"nothing was undone: {e}")
+                return
+            self.paused = True
+            try:
+                for t in [t for t in self.s["tasks"] if t["id"] in self.jobs]:
+                    await self.interrupt(t, "the project goes back to an earlier version")
+                undone = self.go_back(self.find_version(to["sha"]))  # it may have been merged while we were stopping it
+            except (ValueError, g.GitError) as e:
+                self.log("warn", f"nothing was undone: {e}")
+                return
+            finally:
+                self.paused = False
+            if undone:
+                await self._steer(f"I took the project back to the version \"{to['title']}\", which undid: {', '.join(t['title'] for t in undone)}. The status of these tasks says so, "
+                                  "and what depends on them is blocked. Add new tasks for whatever the goal still needs, in a way that avoids what went wrong. "
+                                  "If you can't tell what I had against it, say so and ask.", True, by)
+
+    def sweep_branches(self) -> None:
+        """Delete what earlier runs left behind, but only what can't be missed: they have landed, and the work is in your branch."""
+        def over(run: str) -> bool:
+            try:
+                return run != self.s["id"] and bool(json.loads(system.read(self.store.path.parent / run / "state.json"))["landed"])
+            except (OSError, ValueError, KeyError, TypeError):
+                return False
+        old = [p for p in self.home.parent.glob("*") if p.is_dir() and over(p.name)] if self.home.parent.exists() else []
+        for wt in [w for p in old for w in p.iterdir() if (w / ".git").exists()]:
+            if g.contains(self.root, "HEAD", g.where(wt)[0]) and not g.where(wt)[2]:
+                g.remove_worktree(self.root, wt)
+        for name in (gone := g.finished_branches(self.root, over)):
+            g.delete_branch(self.root, name)
+        if gone:
+            self.log("step", f"cleaned up {len(gone)} branch{'es' * (len(gone) != 1)} of earlier runs, whose work is already in yours")
+
+
+def listing(versions: list[dict]) -> str:
+    return "\n".join(f"- {c['sha'][:7]}: {c['title']}" for c in versions)

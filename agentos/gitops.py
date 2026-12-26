@@ -232,8 +232,8 @@ def catch_up(wt: Path, branch: str, integ: str) -> list[str]:
     return files
 
 
-def integrate(wt: Path, branch: str, integ_wt: Path, integ: str, message: str, author: dict | None = None) -> tuple[str, list[str] | str]:
-    """Land a task on the integration branch as a single commit.
+def stage(wt: Path, branch: str, integ: str, message: str, author: dict | None = None) -> tuple[str, list[str] | str]:
+    """Make a task's work a single commit on top of the integration branch, without putting it there yet.
 
     Returns ("ok", commit), ("conflict", files) with markers left in the worktree, or ("hook", output).
     """
@@ -244,9 +244,56 @@ def integrate(wt: Path, branch: str, integ_wt: Path, integ: str, message: str, a
         p = git(wt, "commit", *([f"--author={author['name']} <{author['email']}>"] if author else []), "-m", clean_message(message), check=False)
         if p.returncode:
             return "hook", (p.stdout + p.stderr).strip()[-4000:]
+    return "ok", out(wt, "rev-parse", "HEAD")
+
+
+def advance(integ_wt: Path, branch: str) -> str:
+    """Move the integration branch up to a staged commit."""
     scrub(integ_wt)
     git(integ_wt, "merge", "--ff-only", branch)
-    return "ok", out(integ_wt, "rev-parse", "HEAD")
+    return out(integ_wt, "rev-parse", "HEAD")
+
+
+def add_copy(root: Path, path: Path, commit: str) -> None:
+    """A checkout of a commit that belongs to no branch."""
+    git(root, "worktree", "prune")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    git(root, "worktree", "add", "--detach", str(path), commit)
+
+
+def contains(root: Path, ref: str, commit: str) -> bool:
+    return git(root, "merge-base", "--is-ancestor", commit, ref, check=False).returncode == 0
+
+
+def carry_over(wt: Path, branch: str, base: str, onto: str) -> list[str]:
+    """Move a task's work (one commit on `base`) to an earlier version. Returns files left with conflict markers."""
+    work = out(wt, "rev-parse", branch)
+    git(wt, "reset", "--hard", onto)
+    if work == base:
+        return []
+    p = git(wt, "cherry-pick", "--no-commit", work, check=False)
+    files = out(wt, "diff", "--name-only", "--diff-filter=U").splitlines() if p.returncode else []
+    if p.returncode and not files:
+        git(wt, "reset", "--hard", onto)
+        raise GitError((p.stderr or p.stdout).strip())
+    return files
+
+
+def with_markers(wt: Path, files: list[str], limit: int = 40_000) -> dict[str, str]:
+    """Files as a conflict left them, to show later how it was resolved."""
+    plain = lambda text: re.sub(r"^>{7} .*$", ">>>>>>> merged before it", re.sub(r"^<{7} .*$", "<<<<<<< this work", text, flags=re.M), flags=re.M)
+    return {f: plain(system.read(wt / f)[:limit]) for f in files if (wt / f).is_file()}
+
+
+def who_touched(root: Path, since: str, until: str, files: list[str]) -> list[str]:
+    """Commits in a range that changed any of these files."""
+    return out(root, "log", "--format=%H", f"{since}..{until}", "--", *(f":(literal){f}" for f in files)).splitlines()
+
+
+def finished_branches(root: Path, over) -> list[str]:
+    """Our branches that nothing is lost with: their run is `over(run id)`, and their work is in the user's branch."""
+    names = out(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/agentos/").splitlines()
+    return [n for n in names if over(n.split("/")[1]) and contains(root, "HEAD", n)]
 
 
 def where(wt: Path) -> tuple[str, str, bool]:

@@ -51,6 +51,10 @@ PLAN = _obj(
                  "API routes and payloads, data shapes, naming, ports, style"},
     setup={"type": "string", "description": "command that installs dependencies in a fresh checkout, or empty"},
     verify={"type": "string", "description": "command that checks the combined project, or empty"},
+    lint={"type": "string", "description": "command that runs the linters, type checkers and static analysis over the whole project, exit code 0 = clean: "
+          "those it has, or the usual one for the stack if setup installs it. It must not change files. Empty if there is none"},
+    coverage={"type": "string", "description": "command that runs all the project's tests and writes a coverage report: lcov, Cobertura XML, the JSON "
+              "of coverage.py or istanbul, or a Go cover profile. For example 'coverage run -m pytest && coverage json'. Empty if there is no such tool for the stack"},
     decisions=_DECISIONS,
     team=_TEAM,
     tasks=_TASKS,
@@ -92,6 +96,8 @@ FINAL = _obj(done={"type": "boolean"}, summary=_S,
              fix_tests={"type": "string", "description": "if the integration tests themselves are wrong: what to fix. Else empty"},
              fix_check={"type": "string", "description": "if the project check command itself is wrong: the command to run "
                         "instead, checking at least as much. Else empty"},
+             rollback={"type": "string", "description": "only if the latest work broke the project and redoing it is better than repairing it: "
+                       "the listed version to go back to. Else empty"},
              team=_TEAM, tasks=_TASKS)
 _ASSIGN = {"type": "array", "description": "pending tasks to hand to someone else",
            "items": _obj(task=_S, owner={"type": "string", "description": "a team member id"})}
@@ -226,7 +232,7 @@ def plan(goal, agents, max_agents, minutes, project, feedback="", previous=None,
         wants += (f"\nThe user wants a team of exactly {size}, counting any they chose. Split the work so that {size} can "
                   "do all of it.\n")
     fixed = "".join(f"\nThe user has fixed the {k} command: `{project[k]}`. Return it unchanged."
-                    for k in ("setup", "verify") if project[k])
+                    for k in ("setup", "verify", "lint", "coverage") if project[k])
     again = ""
     if feedback:
         again = f"\n# Your previous plan\n{previous or '(none)'}\n\n# What has to change\n{feedback}\n"
@@ -606,7 +612,12 @@ def _status(tasks) -> str:
     return "\n".join(lines) or "(none)"
 
 
-def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0) -> str:
+def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="") -> str:
+    back = f"""
+# Versions you can go back to
+Each passed its own checks when it was merged. Going back undoes every task merged after it.
+{versions}
+""" if versions else ""
     return f"""You are the orchestrator. Every task has finished or stopped. The current directory has the combined \
 result: read it and judge whether it meets the goal and the pieces actually fit together.
 
@@ -621,7 +632,7 @@ result: read it and judge whether it meets the goal and the pieces actually fit 
 
 # Checks on the combined result
 {verified}
-
+{back}
 # Your team
 {_team(team, size)}
 
@@ -634,7 +645,7 @@ and what is missing or unverified. If something important is missing or broken, 
 follow-up tasks needed ({rounds_left} follow-up round{'s' if rounds_left != 1 else ''} left). They start from the \
 combined result; use new ids, and give them to \
 existing team members or add new ones. If the integration tests are what's wrong, explain in fix_tests and add no tasks. If the project check command is what's wrong, not the code, put a \
-corrected one in fix_check and add no tasks: it is run before you decide again. Polish that isn't needed for the goal isn't a reason to continue. If QA found a blocker, check it, and fix it with a task if it is real.
+corrected one in fix_check and add no tasks: it is run before you decide again. Polish that isn't needed for the goal isn't a reason to continue. If QA found a blocker, check it, and fix it with a task if it is real. Linter findings, untested lines and vulnerable dependencies are yours to weigh: follow up on the ones that matter for this goal.
 
 # {PLANNING_RULES}"""
 
