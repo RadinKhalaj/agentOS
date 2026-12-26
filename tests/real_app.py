@@ -31,7 +31,17 @@ def wait(what: str, ready, seconds: int = 40):
         except (OSError, ValueError, KeyError):
             pass
         time.sleep(0.5)
+    processes()
     sys.exit(f"FAILED: {what}")
+
+
+def processes() -> None:
+    """What is still running, to explain a failure."""
+    if system.WINDOWS:
+        print(subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'edge|chrome|python' -and $_.CommandLine -notmatch '--type=' } | "
+                              "ForEach-Object { \"$($_.ProcessId) <- $($_.ParentProcessId) window=$((Get-Process -Id $_.ProcessId).MainWindowTitle) $($_.CommandLine)\" }"],
+                             capture_output=True, encoding="utf-8", errors="replace").stdout, flush=True)
 
 
 def gone(link: str, path: str) -> bool:
@@ -69,7 +79,9 @@ subprocess.run([sys.executable, "-P", "-m", "agentos", "app"], timeout=30, check
 assert home() == start, "a second start must not make a second app"
 print("ok: starting it again shows the same app")
 if system.WINDOWS:  # ask every Edge window to close, as the X does
-    subprocess.run(["taskkill", "/IM", Path(app.browser()).name], capture_output=True)
+    processes()
+    p = subprocess.run(["taskkill", "/IM", Path(app.browser()).name], capture_output=True, encoding="utf-8", errors="replace")
+    print(p.stdout, p.stderr)
 else:
     subprocess.run(["pkill", "-TERM", "-f", f"user-data-dir={system.cache_dir() / 'window'}"])
 wait("closing the window ends the app", lambda: gone(start, "/api/home"))
