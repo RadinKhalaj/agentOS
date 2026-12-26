@@ -20,12 +20,13 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from . import gitops as g
 from . import system
 from .orchestrator import Store, latest_run
+from .server import Server
 
 HERE = Path(__file__).parent
 HOME_VAR = "AGENTOS_HOME"  # tells a project's window how to get back here
@@ -165,7 +166,7 @@ class App:
         self.quit = threading.Event()
         self.visited = False
         self.own_window = True
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
+        self.httpd = Server(("127.0.0.1", 0), self.handler())
         self.httpd.daemon_threads = True
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.url = f"{self.base}/#{self.token}"

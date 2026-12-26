@@ -27,7 +27,7 @@ from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
 from agentos.orchestrator import Orchestrator, Store, edit_team, new_state, runs_dir
-from agentos.server import Dashboard
+from agentos.server import Dashboard, Server
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
@@ -1543,7 +1543,7 @@ class PhoneTests(Base):
         return self.serve(Api)
 
     def serve(self, handler):
-        api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        api = Server(("127.0.0.1", 0), handler)
         threading.Thread(target=api.serve_forever, daemon=True).start()
         self.addCleanup(api.server_close)
         self.addCleanup(api.shutdown)

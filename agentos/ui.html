@@ -154,6 +154,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
   #stage { flex: 0 1 45dvh; overflow: hidden; } #tools { top: auto; bottom: 12px; left: 12px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .player:not(#lead) { width: 122px; } .player:not(#lead) .now { display: none; } #look { position: fixed; z-index: 9; }
 }
+@media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }  /* an iPhone zooms in on anything smaller */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 </style>
 <div id="alarm" role="alert" hidden></div>

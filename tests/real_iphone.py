@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from agentos.orchestrator import Store, new_state  # noqa: E402
-from agentos.server import Dashboard  # noqa: E402
+from agentos.server import Dashboard, Server  # noqa: E402
 
 shots = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp()).resolve()
 shots.mkdir(parents=True, exist_ok=True)
@@ -37,7 +37,7 @@ class Api(http.server.BaseHTTPRequestHandler):
 
 phones = json.loads(subprocess.run(["xcrun", "simctl", "list", "devices", "available", "-j"], capture_output=True, check=True).stdout)["devices"]
 phone = next(d["udid"] for system in sorted(phones, reverse=True) if "iOS" in system for d in phones[system] if "iPhone" in d["name"])
-api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+api = Server(("127.0.0.1", 0), Api)
 threading.Thread(target=api.serve_forever, daemon=True).start()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     store = Store(Path(tmp) / "run", new_state(Path(tmp), "A demo", None))

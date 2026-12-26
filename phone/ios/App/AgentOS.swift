@@ -52,7 +52,7 @@ struct Home: View {
                         Image("Logo").resizable().frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 16)).accessibilityHidden(true)
                         Text("AgentOS").font(.largeTitle.bold())
                         Text("Take part in a session from your iPhone. Ask whoever runs it to press Share and send you the link.").foregroundStyle(.secondary)
-                    }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                    }.padding(.bottom, 12).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
                 Section {
                     HStack {

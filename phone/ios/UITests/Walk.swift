@@ -30,7 +30,7 @@ final class Walk: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     override func tearDown() {
-        if testRun?.hasSucceeded == false {
+        if testRun?.totalFailureCount != 0 {
             shot("failed")
             print(app.debugDescription)
         }

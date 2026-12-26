@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import secrets
+import socketserver
 import ssl
 import sys
 import threading
@@ -25,6 +26,11 @@ UI = Path(__file__).with_name("ui.html")
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = not system.WINDOWS  # there it would let two dashboards share one port
+
+    def server_bind(self):
+        """Without looking up this computer's name, which nothing needs and which can take half a minute on a Mac."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         """Browsers hang up all the time, most of all on a certificate they don't know yet."""
