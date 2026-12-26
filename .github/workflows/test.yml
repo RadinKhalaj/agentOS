@@ -90,11 +90,12 @@ jobs:
           export ANDROID_AVD_HOME="$HOME/.android/avd"  # the tools disagree about where it is
           mkdir -p "$ANDROID_AVD_HOME"
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
-          yes | "$SDK/sdkmanager" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
-          echo no | "$SDK/avdmanager" create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          # Without Google's services: on a new phone they update themselves, and Android ends every app that is using them.
+          yes | "$SDK/sdkmanager" "emulator" "platform-tools" "system-images;android-34;default;x86_64" > /dev/null
+          echo no | "$SDK/avdmanager" create avd -n phone -k "system-images;android-34;default;x86_64" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; pm disable-user --user 0 com.google.android.gms' || { cat emulator.log; exit 1; }
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0' || { cat emulator.log; exit 1; }
       - name: The app's worker on Android
         run: |
           python - <<'EOF'
