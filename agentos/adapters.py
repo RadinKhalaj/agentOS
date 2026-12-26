@@ -394,6 +394,7 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, env: dict | Non
     """
     kw = dict(cwd=cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
               stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024, env={**os.environ, **(env or {})}, **system.Group.SPAWN)
+    system.hold_shell()
     proc = await asyncio.create_subprocess_exec(*system.resolve(argv), **kw)
     group = system.Group(proc.pid)
     err: list[str] = []

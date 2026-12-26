@@ -11,8 +11,7 @@ def timed():
     t = time.monotonic(); subprocess.run([*sh, "true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL); return time.monotonic() - t
 anchor = None
 if mode == "anchor":
-    anchor = subprocess.Popen([*sh, "echo ready; read x"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, **system.Group.SPAWN)
-    print(anchor.stdout.readline())
+    anchor = system.hold_shell(); print("held", anchor.pid)
 t0 = time.monotonic()
 def killer():
     while not over.is_set():

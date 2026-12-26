@@ -113,6 +113,28 @@ def shell() -> list[str]:
     raise LaunchError("Git Bash not found. Install Git for Windows from https://git-scm.com")
 
 
+_held: subprocess.Popen | None = None
+
+
+def hold_shell() -> subprocess.Popen | None:
+    """Keep one idle Git Bash open for as long as we run.
+
+    All of them share memory that the first one sets up and the last one takes down. If that first one is ended halfway,
+    which happens when we stop an agent or a check, every bash after it waits 15 seconds for it, for as long as any is left.
+    With one always there, it's set up once. This one ends by itself when we do, because its input closes.
+    """
+    global _held
+    if WINDOWS and (_held is None or _held.poll() is not None):
+        try:
+            # Not in the project: Windows can't remove a folder that something runs in.
+            _held = subprocess.Popen([*shell(), "echo ready; read -r _"], cwd=Path(sys.executable).parent, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x00000200)
+            _held.stdout.readline()
+        except OSError:
+            pass  # no Git Bash. Whatever needs it will say so
+    return _held
+
+
 commands_elsewhere = ""  # set when setup, checks and tests run in a container
 
 

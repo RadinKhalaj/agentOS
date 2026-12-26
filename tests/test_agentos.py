@@ -1816,6 +1816,20 @@ class CommandLineTests(Base):
         self.assertTrue((self.root / "a.txt").exists(), out)
 
 
+    def test_one_shell_stays_open_on_windows(self):
+        code = "from agentos import system; p = system.hold_shell(); assert p is system.hold_shell(); print(p and (p.pid, p.poll()))"
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, env={**os.environ, "PYTHONPATH": str(Path(system.__file__).parent.parent)})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        if not system.WINDOWS:
+            return self.assertEqual(out.stdout.strip(), "None")
+        self.assertRegex(out.stdout, r"\(\d+, None\)")
+        pid = re.search(r"\d+", out.stdout)[0]
+        for _ in range(50):  # it goes when we do
+            if pid not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout:
+                return
+            time.sleep(0.1)
+        self.fail("the shell outlived us")
+
 class ClosedTerminalTests(Base):
     def test_agents_stop_when_we_are_killed(self):
         self.replies(plan=[plan(task("a", "SH: while true; do echo x >> $FAKE/beat; sleep 0.2; done"))])

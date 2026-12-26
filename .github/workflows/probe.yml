@@ -7,9 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [none, kill, anchor, late]
-        again: [1, 2]
-        include: [{mode: kill, again: 3}, {mode: anchor, again: 3}]
+        mode: [kill, anchor]
+        again: [1, 2, 3, 4, 5]
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
