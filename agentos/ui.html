@@ -32,6 +32,7 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 #here { display: flex; gap: 4px; } #here span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--raise); } #here .watch { color: var(--soft); background: none; border: 1px dashed var(--line); }
 dialog { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 20px 22px; } dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin: 0 0 6px; font-size: 19px; } dialog p { margin: 0 0 14px; color: var(--soft); } dialog .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } dialog .acts .last { margin-left: auto; }
+dialog .guest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 12px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } dialog .guest label { display: inline; margin: 0; font-weight: 400; } dialog .guest input { flex: none; } dialog .guest .btn { margin-left: auto; } #print { overflow-wrap: anywhere; font-size: 12px; } dialog { max-height: 90vh; overflow: auto; }
 dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad { color: var(--bad); }
 .said.you b { color: var(--soft); }
 .stat { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -154,7 +155,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <h1 id="goal">AgentOS</h1>
   <span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
   <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
-  <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="share" hidden>Share</button><button class="btn" id="stop" hidden>Stop</button>
+  <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="mineown" hidden>Use my accounts</button><button class="btn" id="share" hidden>Share</button><button class="btn" id="stop" hidden>Stop</button>
 </header>
 <div id="stage">
   <div id="hall"><svg id="wires" aria-hidden="true"></svg><svg id="links" aria-hidden="true"></svg>
@@ -177,15 +178,19 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
   <div id="closed"><p>Your teammates open a link in any browser and see this session live. Everything keeps running on this computer.</p><div class="acts"><button class="btn go" data-share="wifi">On the same Wi-Fi</button><button class="btn go" data-share="internet">From anywhere</button></div></div>
   <div id="opened" hidden><p>Anyone with the first link can direct agents that run commands on this computer. Send it only to your team.</p>
-    <label>Take part<div class="row"><input id="teamlink" readonly><button class="btn go" data-copy="teamlink">Copy</button></div></label><label>Only watch<div class="row"><input id="watchlink" readonly><button class="btn" data-copy="watchlink">Copy</button></div></label></div>
+    <label>Take part<div class="row"><input id="teamlink" readonly><button class="btn go" data-copy="teamlink">Copy</button></div></label><label>Only watch<div class="row"><input id="watchlink" readonly><button class="btn" data-copy="watchlink">Copy</button></div></label>
+    <div id="guests"></div><p id="print" class="dim"></p></div>
   <p id="sharebad" role="alert" hidden></p><div class="acts"><button class="btn" id="unshare" data-share="off">Stop sharing</button><button class="btn last" id="sharedone">Close</button></div></dialog>
 <dialog id="join" aria-labelledby="jointitle"><form method="dialog"><h2 id="jointitle">Join the session</h2><p>Your name shows next to what you say and change.</p><div class="row"><input id="myname" required maxlength="40" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="btn go">Join</button></div></form></dialog>
+<dialog id="own" aria-labelledby="owntitle"><h2 id="owntitle">Use your own accounts</h2><p>Run this in a terminal on your computer. What you ask for is then done by your own Claude, Codex, Gemini or Grok, and pushed with your own GitHub login if you agree. Your logins and keys stay on your computer.</p>
+  <div class="row"><input id="owncmd" readonly aria-label="Command"><button class="btn go" data-copy="owncmd">Copy</button></div><p>You need AgentOS and at least one agent CLI installed. For any agent you don't have, the host's is used, or another teammate's.</p><div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
 <script>
-const $ = id => document.getElementById(id), token = location.hash.slice(1)
+const $ = id => document.getElementById(id), invite = location.hash.slice(1)
+let token = sessionStorage.getItem("agentos-key:" + invite) || invite
 const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", merging: "merging" }
 const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, home = "", leaving = false, skew = 0, me = localStorage.getItem("agentos-name") || ""
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", leaving = false, skew = 0, me = localStorage.getItem("agentos-name") || ""
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -200,7 +205,8 @@ const crew = () => S.team.filter(m => !m.gone)
 // Who can be hired, and whether the team can be changed right now.
 const models = () => lobby ? lobby.models : Object.fromEntries(Object.entries(S.agents).filter(([, a]) => a.state !== "offline").map(([n, a]) => [n, a.model]).concat(Object.entries(S.more || {})))
 const label = n => { const m = models()[n]; return m && m !== n ? `${n} (${m})` : n }
-const editable = () => live && connected && (S.status === "idle" || !S.ended && ["approval", "running"].includes(S.status))
+const editable = () => live && connected && may("team") && (S.status === "idle" || !S.ended && ["approval", "running"].includes(S.status))
+const may = what => role === "host" || can.includes(what)
 const talks = () => S.ended ? [] : (S.talks || []).filter(t => t.status === "open")
 const name = id => id === "orchestrator" ? "Orchestrator" : id === "you" ? "You" : id === "everyone" ? "everyone" : S.team.find(m => m.id === id)?.role || id
 // Which person `by` is, seen from here. The host's own messages carry no name.
@@ -316,13 +322,13 @@ function closer() {
   $("look").hidden = !look; if (!look) return
   // Fill the form when it opens, not on every update, or it would undo what's being typed.
   const boss = look === "lead", mine = boss ? { ...(lobby ? lobby.leader : S.lead), agent: S.orchestrator } : m
-  const form = $("edit"), can = boss ? live && connected && !!(lobby || S.lead && !S.ended) : editable() && (adding || m && !m.gone)
-  if (can && form.dataset.for !== look) {
+  const form = $("edit"), able = boss ? live && connected && may("team") && !!(lobby || S.lead && !S.ended) : editable() && (adding || m && !m.gone)
+  if (able && form.dataset.for !== look) {
     form.dataset.for = look; $("emodel").replaceChildren(...Object.keys(models()).map(n => new Option(label(n), n)))
     $("erole").value = m?.role || ""; $("emodel").value = mine?.agent || $("emodel").options[0]?.value; $("eeffort").value = mine?.effort || ""; $("ebrief").value = mine?.instructions || ""
     $("rolebox").hidden = boss; $("erole").required = !boss; $("ebrief").placeholder = boss ? "How to lead: keep the team small, be strict about accessibility" : "What to focus on, what to avoid"
   }
-  form.hidden = !can; if (!can) form.dataset.for = ""
+  form.hidden = !able; if (!able) form.dataset.for = ""
   $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = boss || adding || crew().length < 2 && S.status !== "idle"; $("log").hidden = adding || S.status === "idle"
   set($("who"), adding ? "Add an agent" : m ? m.role : "Orchestrator")
   set($("what"), adding ? "The orchestrator finds work for them and checks everything they do." : m ? [m.agent, m.effort && m.effort + " effort", "takes orders only from the orchestrator"].filter(Boolean).join(", ") : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything`)
@@ -333,7 +339,7 @@ function closer() {
     p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
   const proof = t => !t.tests ? [] : !t.tests.paths.length ? [p("No tests: " + t.tests.reason)] : [el("p", "", `The orchestrator's tests, ${t.tests.passed == null ? "not run yet" : t.tests.passed ? "all passing" : "failing"}:`), el("ul", "", ...t.tests.cases.map(c => el("li", "", el("b", "", c.name), ": " + c.checks)))]
   const opened = new Set([...$("more").querySelectorAll("details[open]")].map(d => d.dataset.key)), scroll = $("more").scrollTop
-  const kids = adding ? [] : m ? [m.instructions && !can && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
+  const kids = adding ? [] : m ? [m.instructions && !able && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
     : [S.plan?.conventions && fold("Rules for everyone", "", "", opened.has("Rules for everyone"), p(S.plan.conventions)), S.integration?.tests && fold("Tests of the whole project", S.integration.tests.passed ? "passing" : "", S.integration.tests.passed ? "good" : "check", opened.has("Tests of the whole project"), ...proof(S.integration))]
   $("more").replaceChildren(...kids.filter(Boolean)); $("more").querySelectorAll("details").forEach(d => d.dataset.key = d.querySelector("summary").firstChild.textContent.trim()); $("more").scrollTop = scroll
   openTask = ""
@@ -348,8 +354,9 @@ function log() {
 }
 
 /* ---- everything anyone says ---- */
-const canAsk = () => S.status !== "idle" && editable() && crew().length > 0
-const canTalk = () => S.status !== "idle" && editable() && crew().length > 1
+const running = () => live && connected && may("chat") && !S.ended && ["approval", "running"].includes(S.status)
+const canAsk = () => running() && crew().length > 0
+const canTalk = () => running() && crew().length > 1
 function letter(e) {
   const body = el("p", "", e.text), long = e.text.length > 340 || e.text.split("\n").length > 6, kids = [body]
   if (long) { body.className = "cut"; const b = el("button", "all", "Show all"); b.onclick = () => { b.textContent = body.classList.toggle("cut") ? "Show all" : "Show less" }; kids.push(b) }
@@ -408,7 +415,7 @@ function feed() {
   }
   fed = events.length; greeted = true
   box.append(...add); while (box.childElementCount > 800) box.firstChild.remove()
-  const asks = [...box.querySelectorAll(".ask")]; asks.forEach((a, i) => a.hidden = !(live && S.status === "approval" && i === asks.length - 1))
+  const asks = [...box.querySelectorAll(".ask")]; asks.forEach((a, i) => a.hidden = !(live && may("approve") && S.status === "approval" && i === asks.length - 1))
   if (S.status === "approval") { const list = [...box.querySelectorAll(".team")].at(-1), new_ = people(); if (list && list.textContent !== new_.map(x => x.textContent).join("")) list.replaceChildren(...new_) }
   if (add.length && stick) box.scrollTop = box.scrollHeight
 }
@@ -418,18 +425,19 @@ function draw() {
   $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, or sharing was stopped. This page keeps trying.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
   set($("goal"), S.goal ? line(S.goal, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = S.goal
   document.title = (S.status === "approval" ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(S.goal, 60) : "AgentOS")
-  const idle = S.status === "idle", listening = live && connected && (!S.ended || !!lobby)
+  const idle = S.status === "idle", listening = live && connected && may("chat") && (!S.ended || !!lobby)
   stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
   stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${S.tokens < 1000 ? S.tokens : (S.tokens / 1000).toFixed(0) + "k"} tokens`)
   $("home").hidden = !home && !(role && role !== "host" && inApp); set($("home"), home ? "Projects" : "Leave")
+  $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Using your accounts" : "Use my accounts"); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
   $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
   $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; $("welcome").hidden = !idle || lobby?.team.length
   $("text").disabled = $("send").disabled = !listening
-  $("text").placeholder = role === "watch" ? "You're watching" : !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
+  $("text").placeholder = role === "watch" ? "You're watching" : !may("chat") ? `${host} hasn't given you permission to write` : !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
   set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? "Led by" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
   const from = $("from"), able = ["", ...crew().map(m => m.id)]; from.hidden = !canAsk()
   if (from.dataset.for !== able.join()) { const v = from.value; from.dataset.for = able.join(); from.replaceChildren(...able.map(w => new Option(w ? name(w) : "the orchestrator", w))); from.value = able.includes(v) ? v : "" }
@@ -450,7 +458,7 @@ async function poll() {
   try {
     const d = await api("/api/state?since=" + events.length)
     if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
-    S = d.state; live = d.live; lobby = d.lobby; role = d.role; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
+    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
     if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = true; return }
@@ -467,14 +475,23 @@ $("home").onclick = () => { leaving = true; if (home) location.href = home; else
 addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.status !== "idle" && !leaving) e.preventDefault() })
 
 /* ---- working together ---- */
-const guest = () => role ? role !== "host" : !["127.0.0.1", "localhost"].includes(location.hostname)
+const guest = () => role ? role !== "host" : location.protocol === "https:" || !["127.0.0.1", "localhost"].includes(location.hostname)
 let sharebusy = false
 function sharing() {
   if (!share || sharebusy) return
   const on = share.mode !== "off"; $("closed").hidden = on; $("opened").hidden = $("unshare").hidden = !on
   $("sharebad").hidden = !share.error; set($("sharebad"), share.error)
+  set($("print"), share.fingerprint ? `Browsers warn once about the certificate, because this computer made it itself. To check it, compare its SHA-256: ${share.fingerprint.match(/.{4}/g).join(" ")}` : "")
+  const list = JSON.stringify(share.guests); if ($("guests").dataset.for !== list) { $("guests").dataset.for = list
+    $("guests").replaceChildren(...share.guests.map(p => { const row = el("fieldset", "guest"), out = el("button", "btn", "Remove")
+      out.onclick = async () => { if (confirm(`Remove ${p.name}? Their access ends now, and the links above change so they can't come back in with the old one.`)) share = await api("/api/people", { id: p.id, op: "remove" }); sharing() }
+      row.append(el("legend", "", p.name + (p.here ? "" : " (away)") + (p.lends.length ? `, with ${p.lends.join(", ")}` : "")))
+      for (const [k, says] of [["chat", "Talk"], ["approve", "Approve plans"], ["team", "Change the team"], ["lend", "Own accounts"]]) { const c = el("input"); c.type = "checkbox"; c.checked = p.can.includes(k)
+        c.onchange = async () => { share = await api("/api/people", { id: p.id, can: p.can.filter(x => x !== k).concat(c.checked ? k : []) }); sharing() }; row.append(el("label", "", c, " " + says)) }
+      row.append(out); return row })) }
   for (const k of ["team", "watch"]) if ($(k + "link").value !== share[k]) $(k + "link").value = share[k]
 }
+$("mineown").onclick = () => $("own").showModal(); $("owndone").onclick = () => $("own").close()
 $("share").onclick = () => $("sharing").showModal(); $("sharedone").onclick = () => $("sharing").close()
 for (const b of document.querySelectorAll("[data-share]")) b.onclick = async () => {
   const label = b.textContent; sharebusy = true; b.textContent = b.dataset.share === "off" ? "Stopping" : "Opening"; for (const x of document.querySelectorAll("[data-share]")) x.disabled = true
@@ -502,8 +519,15 @@ $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").valu
   const to = $("from").hidden ? "" : $("from").value
   try { await api("/api/message", { text: to ? `@${to}: ${text}` : text }); $("text").value = ""; $("from").value = ""; waiting = true; draw() } catch (err) { alert("Not sent: " + err.message) } }
 addEventListener("resize", () => S && stage())
-if (guest() && !me) {
-  $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; localStorage.setItem("agentos-name", me); poll() }
-} else poll()
+// The link only lets us in. What we get for it is a key of our own.
+const enter = async () => { try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; sessionStorage.setItem("agentos-key:" + invite, token) } catch {} poll() }
+const arrive = async () => {
+  if (!guest()) return poll()
+  try { me = (await api("/api/state?since=0")).me; return poll() } catch (e) { if (e.status !== 403) return poll() }  // it was our own key, or nobody is there
+  token = invite
+  if (me) return enter()
+  $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; localStorage.setItem("agentos-name", me); enter() }
+}
+arrive()
 </script>
 </html>

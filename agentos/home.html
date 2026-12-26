@@ -80,7 +80,7 @@ $("open").onsubmit = e => { e.preventDefault(); go("open", { path: $("path").val
 $("browse").onclick = async () => { try { const d = await api("/api/browse", {}); if (d.path) $("path").value = d.path } catch (e) { bad(e.message) } }
 $("join").onsubmit = e => {
   e.preventDefault(); const link = $("link").value.trim()
-  if (/^https?:\/\/[\w.-]+(:\d+)?\/#[\w-]{16,}$/.test(link)) location.href = link; else bad("That isn't a session link. It looks like https://some-words.trycloudflare.com/#a-long-key")
+  if (/^https?:\/\/[\w.-]+(:\d+)?\/#[\w-]{16,}(\.[0-9a-f]{32})?$/.test(link)) location.href = link; else bad("That isn't a session link. It looks like https://some-words.trycloudflare.com/#a-long-key")
 }
 $("quit").onclick = async () => { if (confirm("Quit AgentOS? This stops your agents.")) { await api("/api/quit", {}).catch(() => {}); document.body.textContent = "AgentOS has stopped. You can close this tab." } }
 addEventListener("pageshow", load)

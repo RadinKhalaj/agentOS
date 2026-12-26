@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import os
 import re
 import shutil
 import subprocess
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from . import system
@@ -30,9 +31,12 @@ class Agent:
     enabled: bool = True
     command: list[str] = field(default_factory=list)  # only for cli = "command"
     args: list[str] = field(default_factory=list)  # extra flags, passed through
+    lender: str = ""  # the teammate whose computer and account it runs on. Empty = this one
 
     def resolve_cli(self) -> str | None:
         """The adapter to use, or None when nothing suitable is installed."""
+        if self.lender:
+            return self.cli[0]
         for cli in self.cli:
             binary = self.command[0] if cli == "command" and self.command else cli
             if shutil.which(binary):
@@ -63,6 +67,7 @@ DEFAULTS = {
         "port": 7777,
     },
     "project": {"setup": "", "verify": "", "copy": [".env", ".env.local"]},
+    "sandbox": {"containers": "auto", "image": "", "network": True, "memory": ""},
     "agents": {
         "opus": {
             "cli": "claude", "model": "claude-opus-5-6", "effort": "high", "max_parallel": 3,
@@ -92,6 +97,7 @@ DEFAULTS = {
     },
 }
 
+CONFIGURABLE = ("cli", "model", "effort", "good_at", "max_parallel", "enabled", "command", "args")
 KNOWN_CLIS = {"claude", "codex", "gemini", "agy", "grok", "opencode", "command"}
 
 TEMPLATE = """\
@@ -123,6 +129,13 @@ port = 7777
 setup = ""              # run in every fresh worktree, e.g. "npm install". Empty = orchestrator decides
 verify = ""             # run on the combined result, e.g. "npm test". Empty = orchestrator decides
 copy = [".env", ".env.local"]  # untracked files each worktree needs (never committed)
+
+[sandbox]                # where setup, checks and tests run. (The agents themselves use each CLI's own sandbox.)
+containers = "auto"     # "auto" = in a container if Docker or Podman is running, else directly on this computer.
+                        # "always" = in a container, or not at all. "off" = directly on this computer
+image = ""              # empty = one with Node, Python and a C toolchain. Or your own, e.g. "golang:1.25"
+network = true          # false = no internet for these commands, which also means setup can't download anything
+memory = ""             # the most each may use, e.g. "4g". Empty = no limit
 
 # Built-in agents: opus, fable, sonnet (claude), astra (codex), neon (agy or gemini), grok (grok).
 # Override any field, or switch one off:
@@ -174,6 +187,7 @@ class Config:
     orchestrator: dict
     run: dict
     project: dict
+    sandbox: dict
     agents: dict[str, Agent]
     extra: dict[str, Agent] = field(default_factory=dict)  # what else the installed CLIs offer. Only used if the user picks it
 
@@ -233,57 +247,105 @@ def global_path() -> Path:
 
 def load(root: Path | None) -> Config:
     data = copy.deepcopy(DEFAULTS)
-    paths = [global_path()] + ([root / ".agentos" / "config.toml"] if root else [])
-    for path in paths:
-        if not path.exists():
-            continue
+    for path in [global_path()] + ([root / ".agentos" / "config.toml"] if root else []):
         try:
-            data = _merge(data, tomllib.loads(path.read_text(encoding="utf-8-sig")))
+            over = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            continue
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"{path}: {e}") from None
+        except UnicodeDecodeError:
+            raise ConfigError(f"{path}: this isn't a UTF-8 text file") from None
+        except OSError as e:
+            raise ConfigError(f"{path}: {e.strerror}") from None
+        if wrong := problems(over):  # by file, so it's clear which one to fix
+            raise ConfigError(f"{path}:" + "".join(f"\n  - {w}" for w in wrong))
+        data = _merge(data, over)
     return build(data)
 
 
-def build(data: dict) -> Config:
-    for section in data:
-        if section not in DEFAULTS:
-            raise ConfigError(f"unknown section [{section}]")
-    for section in ("orchestrator", "run", "project"):
-        for key, val in data[section].items():
-            if why := REMOVED.get(f"{section}.{key}"):
-                raise ConfigError(f"{section}.{key} no longer exists: {why}")
-            if key not in DEFAULTS[section]:
-                raise ConfigError(f"unknown setting {section}.{key}")
-            want = type(DEFAULTS[section][key])
-            if not (isinstance(val, want) or (want is int and type(val) is float)):
-                raise ConfigError(f"{section}.{key} should be {want.__name__}, got {val!r}")
-    if data["orchestrator"]["effort"] not in ("", "low", "medium", "high"):
-        raise ConfigError('orchestrator.effort must be "low", "medium" or "high"')
-    if data["run"]["autonomy"] not in ("guarded", "yolo"):
-        raise ConfigError('run.autonomy must be "guarded" or "yolo"')
-    if data["run"]["land"] not in ("auto", "manual"):
-        raise ConfigError('run.land must be "auto" or "manual"')
-    if data["run"]["max_agents"] < 1:
-        raise ConfigError("run.max_agents must be at least 1")
+CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
+           "sandbox.containers": ("auto", "always", "off")}
+LIMITS = {"run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
+          "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "agents.max_parallel": (1, 50)}
+_NAMES = {str: "text in quotes", int: "a whole number", float: "a number", bool: "true or false", list: "a list of texts", dict: "a [section]"}
 
-    agents = {}
-    for name, spec in data["agents"].items():
-        spec = dict(spec)
-        cli = spec.pop("cli", None)
-        if not cli:
-            raise ConfigError(f"agents.{name} needs a cli")
-        cli = [cli] if isinstance(cli, str) else list(cli)
-        if bad := set(cli) - KNOWN_CLIS:
-            raise ConfigError(f"agents.{name}.cli: unknown {sorted(bad)}, expected {sorted(KNOWN_CLIS)}")
-        try:
-            agents[name] = Agent(name=name, cli=cli, **spec)
-        except TypeError as e:
-            raise ConfigError(f"agents.{name}: {e}") from None
-        if "command" in cli and not agents[name].command:
-            raise ConfigError(f"agents.{name}: cli = \"command\" needs a command list")
-        if agents[name].max_parallel < 1:
-            raise ConfigError(f"agents.{name}.max_parallel must be at least 1")
-    cfg = Config(data["orchestrator"], data["run"], data["project"], agents)
+
+def _known(what: str, name: str, options) -> str:
+    near = difflib.get_close_matches(str(name), options, 1, 0.7)
+    return f"unknown {what}" + (f". Did you mean {near[0]}?" if near else f". There is: {', '.join(options)}")
+
+
+def _type_problem(where: str, val, want: type) -> str:
+    """bool counts as int in Python, and `max_agents = true` shouldn't mean 1."""
+    ok = (type(val) in (int, float) if want is float else isinstance(val, list) and all(isinstance(x, str) for x in val) if want is list
+          else type(val) is want)
+    return "" if ok else f"{where} should be {_NAMES[want]}, not {val!r}"
+
+
+def _value_problem(where: str, limit: str, val) -> str:
+    if limit in CHOICES and val not in CHOICES[limit]:
+        return f"{where} should be {' or '.join(repr(c) for c in CHOICES[limit])}, not {val!r}"
+    low, high = LIMITS.get(limit, (None, None))
+    if low is not None and val < low or high is not None and val > high:
+        return f"{where} should be {f'at least {low}' if high is None else f'from {low} to {high}'}, not {val}"
+    return ""
+
+
+def problems(over: dict) -> list[str]:
+    """Everything that's wrong with a config file, so it can be fixed in one go."""
+    found = []
+    for section, values in over.items():
+        if section not in DEFAULTS:
+            found.append(f"[{section}]: {_known('section', section, DEFAULTS)}")
+        elif not isinstance(values, dict):
+            found.append(f"{section} should be a [section], not {values!r}")
+        elif section == "agents":
+            for name, spec in values.items():
+                found += _agent_problems(name, spec)
+        else:
+            for key, val in values.items():
+                where = f"{section}.{key}"
+                if why := REMOVED.get(where):
+                    found.append(f"{where} no longer exists: {why}")
+                elif key not in DEFAULTS[section]:
+                    found.append(f"{where}: {_known('setting', key, DEFAULTS[section])}")
+                else:
+                    want = float if where in ("run.max_cost_usd", "run.task_timeout_min") else type(DEFAULTS[section][key])
+                    found.append(_type_problem(where, val, want) or _value_problem(where, where, val))
+    return [f for f in found if f]
+
+
+def _agent_problems(name: str, spec) -> list[str]:
+    where = f"agents.{name}"
+    if not isinstance(spec, dict):
+        return [f"{where} should be a section, [{where}], not {spec!r}"]
+    if not re.fullmatch(r"[\w.-]+", name):
+        return [f"{where}: a name can have letters, digits, '.', '-' and '_'"]
+    types = {f.name: {"str": str, "int": int, "bool": bool}.get(str(f.type), list) for f in fields(Agent) if f.name in CONFIGURABLE}
+    found = []
+    for key, val in spec.items():
+        if key not in types:
+            found.append(f"{where}.{key}: {_known('setting', key, types)}")
+        elif key == "cli":
+            clis = [val] if isinstance(val, str) else val
+            found.append(_type_problem(f"{where}.cli", clis, list) or ("" if clis else f"{where}.cli is empty") or
+                         next((f"{where}.cli: {_known('CLI ' + repr(c), c, sorted(KNOWN_CLIS))}" for c in clis if c not in KNOWN_CLIS), ""))
+        else:
+            found.append(_type_problem(f"{where}.{key}", val, types[key]) or _value_problem(f"{where}.{key}", f"agents.{key}", val))
+    if name not in DEFAULTS["agents"] and "cli" not in spec:
+        found.append(f"{where} needs a cli: {', '.join(sorted(KNOWN_CLIS))}")
+    if spec.get("cli") in ("command", ["command"]) and not spec.get("command"):
+        found.append(f"{where}: cli = \"command\" needs a command list")
+    return found
+
+
+def build(data: dict) -> Config:
+    if wrong := problems(data):
+        raise ConfigError("\n".join(wrong))
+    agents = {name: Agent(name=name, **{**spec, "cli": [spec["cli"]] if isinstance(spec["cli"], str) else list(spec["cli"])})
+              for name, spec in data["agents"].items()}
+    cfg = Config(data["orchestrator"], data["run"], data["project"], data["sandbox"], agents)
     for name in [data["orchestrator"]["agent"], *data["orchestrator"]["fallback"]]:
         if name != "auto":
             cfg.find(name)

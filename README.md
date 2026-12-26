@@ -136,15 +136,42 @@ people write at once, the orchestrator handles the messages one after the other,
 Teammates who have AgentOS themselves can also paste the link under **Join a teammate's session** in the desktop app. They
 don't need any agents or logins for that.
 
-There is a second link for people who should only watch, such as judges. Only the host can stop the run or the sharing.
-Stopping the sharing ends both links; sharing again makes new ones.
+There is a second link for people who should only watch, such as judges. Under **Share** you see everyone who is in, and
+decide for each of them whether they may talk to the orchestrator, approve plans, change the team and use their own accounts.
+**Remove** ends someone's access at once and changes the links, without disturbing the others. Only the host can stop the run
+or the sharing. Stopping the sharing ends everyone's access; sharing again makes new links.
 
-The agents run on the host's computer, with the host's logins, so it has to stay on. Someone with the first link can have
-agents run commands there: send it only to people you trust with that. On Wi-Fi the connection isn't encrypted; the
-Cloudflare one is encrypted up to Cloudflare and from there to you.
+The host's computer has to stay on. Someone with the first link can have agents run commands there: send it only to people
+you trust with that. On Wi-Fi the connection is encrypted with a certificate the host's computer made itself (this uses
+`openssl`, which comes with Git for Windows). Browsers warn about such certificates, so your teammates have to choose to
+continue; **Share** shows the fingerprint to compare if you want to be sure. The Cloudflare connection is encrypted up to
+Cloudflare and from there to you.
 
 From a terminal: `agentos run --share`, `agentos run --share internet`, or during a run `agentos share`,
 `agentos share internet` and `agentos share off`.
+
+#### Everyone on their own accounts
+
+By default everything runs on the host's logins. Teammates who have AgentOS and an agent CLI installed can bring their own:
+
+```bash
+agentos join "the link"
+```
+
+**Use my accounts** on their page shows the full command. While it keeps running:
+
+- **What someone asks for is done by their own agents**, on their own computer, with their own plan or API key. Where they
+  don't have an agent, or it has hit its limit, the host's is used. Where the host can't either, another teammate's.
+- **Logins and API keys never leave their computer.** The task, the project's files and the result travel; files that git
+  ignores, like `.env`, don't. Agents there always run in `guarded` mode, whatever the host has set.
+- **Their name is on their commits**, from their own git settings.
+- **Finished work they asked for is pushed to GitHub from their computer, with their login**, if they said yes to that when
+  joining. That is when they gave the goal of the run. It has to be finished, approved and landed first, it only goes to the
+  branch and repository they agreed to, and it never overwrites what others pushed. `--no-push` turns it off. What
+  the host asks for, the host pushes.
+
+Planning, tests and reviews run on the host's account, because they decide what gets merged. Only if the host's can't be used does a
+teammate's take over. The host needs at least one agent CLI of their own to start. If someone's computer drops out, another account goes on with their tasks.
 
 ### Until it passes
 
@@ -221,6 +248,7 @@ from your last commit.
 - **Every push** goes through a git `pre-push` hook. Commits from a completed run pass straight through. Anything else, such
   as your own commits, is tested and reviewed first, which takes a few minutes. If it isn't approved, the push is blocked
   and you're told why.
+- **Every result is tied to a commit.** `agentos checks` lists each check and test with the exact commit it ran on.
 - **If the orchestrator can't answer**, work waits for it or its fallback. Nothing is merged without it.
 
 It's still a model's judgement plus the tests it thought of, so look at the result yourself too. The hook can't be made
@@ -234,14 +262,18 @@ Set `check_pushes = false` to turn it off.
 - **Two agents touch the same lines:** the later one resolves the conflict before merging.
 - **A task still fails:** whatever depends on it is held, the partial work stays on a branch, and the orchestrator plans a follow-up.
 - **The orchestrator's own test or check command is wrong:** it corrects it and runs it again, and the agent isn't blamed.
+- **AgentOS or the computer crashes:** start `agentos` again in the project, and it picks the run up where it was. `--fresh` starts
+  a new one instead. If something breaks inside AgentOS while it runs, it goes on from the last saved state by itself, twice at most.
+- **A service can't be reached:** it waits and tries again a few times before another model takes over.
 - **The combined check fails at the end:** nothing lands on its own. You decide with `agentos land`.
 
 ## Commits are yours
 
-Agents only edit files. AgentOS makes every commit, one per task, using your git name and email. Anything an agent commits
+Agents only edit files. AgentOS makes every commit, one per task, using your git name and email, or a [teammate's](#everyone-on-their-own-accounts) for what they asked for. Anything an agent commits
 itself is folded into that commit, and AI co-author and "generated with" lines are removed. AgentOS refuses to run if git's
 identity is unset or belongs to an AI tool. `agentos init` also adds a `commit-msg` hook that removes those lines when you
-use the CLIs directly. AgentOS never pushes; you do.
+use the CLIs directly. AgentOS never pushes from your
+computer unless you joined a teammate's session and [agreed to that](#everyone-on-their-own-accounts).
 
 ## Configure
 
@@ -279,7 +311,10 @@ Agents run commands on your machine without asking you each time. `autonomy = "g
 protection: Claude's auto mode, Codex's workspace sandbox (with network, so installs work), Gemini's edit-only mode, Grok's
 auto mode and sandbox (on Linux the sandbox needs `bubblewrap`; without it Grok runs in auto mode alone).
 `"yolo"` turns all of that off; use it only in a container or VM. In either mode, AgentOS runs the plan's setup and check
-commands and the orchestrator's tests unsandboxed. You see the setup and check commands before approving, but not the tests or
+commands and the orchestrator's tests itself. If Docker or Podman is running, it does so in a container that sees only the project's
+checkout: no other files, logins or git history. If not, they run directly on your computer, and AgentOS says so at the start. Set
+`containers = "always"` under `[sandbox]` to never allow that. The first run builds the image, which takes a few minutes. The agents'
+own CLIs don't run in the container. You see the setup and check commands before approving, but not the tests or
 any follow-up tasks, which come later.
 
 ### Costs
@@ -300,6 +335,9 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 |---|---|
 | `talks.py` | conversations between agents |
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
+| `lend.py` | teammates working with their own agents, accounts and GitHub logins |
+| `sandbox.py` | containers for setup, checks and tests |
+| `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
 | `gate.py` | the check before a push |

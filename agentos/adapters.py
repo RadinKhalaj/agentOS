@@ -12,17 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import system
+from . import faults, system
 from .config import Agent
-
-LIMITED = re.compile(
-    r"rate.?limit|usage limit|hit your .{0,30}limit|limit reached|quota|resource.?exhausted"
-    r"|overloaded|too many requests|\b429\b|\b529\b", re.I)
-OFFLINE = re.compile(
-    r"not logged in|not signed in|not authenticated|unknown model|log ?in again|please run /login|codex login|invalid.{0,10}api.?key|api key not valid"
-    r"|authentication.?(error|failed)|unauthorized|\b401\b|model.{0,40}(not found|does not exist|not supported)"
-    r"|no access to model|set an auth method", re.I)
-
+from .faults import Fault
 
 @dataclass
 class Turn:
@@ -47,14 +39,24 @@ class Result:
     error: str = ""
     finished: bool = False  # the CLI reported a proper end of turn
     chunks: list[str] = field(default_factory=list)
+    fault: Fault | None = None  # set whenever `ok` is False
+
+    def fail(self, message: str, cli: str, kind: str = "", code: int | None = None) -> "Result":
+        self.ok, self.error, self.fault = False, message, faults.fault(message, cli, kind, code)
+        return self
 
     @property
     def limited(self) -> bool:
-        return not self.ok and bool(LIMITED.search(self.error))
+        return not self.ok and self.kind == faults.LIMITED
 
     @property
     def offline(self) -> bool:
-        return not self.ok and not self.limited and bool(OFFLINE.search(self.error))
+        """It can't work until the user does something about it."""
+        return not self.ok and self.kind in (faults.AUTH, faults.MODEL, faults.MISSING, faults.AWAY)
+
+    @property
+    def kind(self) -> str:
+        return self.fault.kind if self.fault else ""
 
 
 Emit = Callable[[str, str], None]  # (kind, text); kind is "text", "tool", "warn" or "session"
@@ -405,7 +407,7 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float) -> tuple[int | 
 async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
     cli = agent.resolve_cli()
     if not cli:
-        return Result(error=f"not logged in: no CLI installed for {agent.name} ({', '.join(agent.cli)})")
+        return Result().fail(f"no CLI installed for {agent.name} ({', '.join(agent.cli)})", "", faults.MISSING)
     adapter = ADAPTERS[cli]
     prompt = turn.prompt
     if turn.schema and cli not in ("claude", "codex", "grok"):
@@ -414,6 +416,7 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
         turn = Turn(**{**turn.__dict__, "prompt": prompt})
     r = Result()
     plain: list[str] = []
+    odd: list[str] = []
 
     def on_line(line: str):
         if not line.strip():
@@ -425,7 +428,13 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
                 ev = None
             if isinstance(ev, dict):
                 known = r.session
-                adapter.parse(ev, r, emit)
+                try:
+                    adapter.parse(ev, r, emit)
+                except (AttributeError, KeyError, TypeError, ValueError) as e:  # a new version of the CLI may say things differently
+                    if not odd:
+                        emit("warn", f"{cli} sent something unexpected ({type(e).__name__}: {e}): {_short(line)}")
+                    odd.append(line)
+                    return
                 if r.session and r.session != known:
                     emit("session", r.session)
                 return
@@ -442,20 +451,23 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
         try:
             code, err = await _spawn(argv, turn.cwd, stdin, on_line, turn.timeout)
         except OSError as e:
-            return Result(error=f"could not start {cli}: {e}")
+            return r.fail(f"could not start {cli}: {e}", cli, faults.MISSING if isinstance(e, system.LaunchError) else faults.CRASH)
 
     if not adapter.jsonl:
         r.text, r.finished = "\n".join(plain), code == 0
     if code is None:
-        r.error = f"timed out after {turn.timeout / 60:.0f} min"
-    elif not r.error and (code != 0 or not r.finished):
-        r.error = "\n".join(filter(None, [err.strip(), "\n".join(plain[-15:])]))[-1500:] or f"{cli} exited with {code}"
-    r.ok = not r.error
-    if r.ok and turn.schema:
+        return r.fail(f"timed out after {turn.timeout / 60:.0f} min", cli, faults.TIMEOUT)
+    if r.error:
+        return r.fail(r.error, cli, code=code)
+    if code != 0 or not r.finished:
+        text = "\n".join(filter(None, [err.strip(), "\n".join(plain[-15:])]))[-1500:]
+        return r.fail(text or f"{cli} exited with {code}", cli, code=code)
+    if turn.schema:
         if missing_keys(r.data, turn.schema):
             r.data = extract_json(r.text)
         if gone := missing_keys(r.data, turn.schema):
-            r.ok, r.error = False, f"reply was not the JSON asked for (missing {', '.join(gone)})"
+            return r.fail(f"reply was not the JSON asked for (missing {', '.join(gone)})", cli, faults.REPLY, code)
+    r.ok = True
     return r
 
 

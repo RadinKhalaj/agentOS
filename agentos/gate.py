@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import shutil
-import time
 from pathlib import Path
 
 from . import gitops as g
 from .config import Config
-from .orchestrator import Orchestrator, RunFailed, Store, latest_run, new_state, new_task
-from .adapters import run_shell
+from .orchestrator import Orchestrator, RunFailed, Store, latest_run, new_run_id, new_state, new_task
 
 ZERO = "0" * 40
 
@@ -22,7 +20,7 @@ async def check_commit(root: Path, cfg: Config, sha: str, label: str, on_event) 
     span = sha if base == g.EMPTY_TREE else f"{base}..{sha}"
     subjects = g.out(root, "log", "--format=- %s", "-n", "50", span)
     state = new_state(root, f"Keep this project working. These commits are about to be pushed to {label}:\n{subjects}", None)
-    state["id"] = f"check-{time.strftime('%m%d-%H%M%S')}-{sha[:7]}"
+    state["id"] = f"check-{new_run_id()}-{sha[:7]}"
     plan = {"conventions": "", "setup": "", "verify": ""}
     if (last := latest_run(root)) and (known := Store.peek(last)["plan"]):
         plan |= {k: known[k] for k in plan}
@@ -41,10 +39,10 @@ async def check_commit(root: Path, cfg: Config, sha: str, label: str, on_event) 
         g.git(root, "worktree", "add", "--detach", str(wt), sha)
         g.copy_files(root, wt, cfg.project["copy"])
         if plan["setup"]:
-            await run_shell(plan["setup"], wt)
+            await orch.sh(plan["setup"], wt, "setup")
         verified = "No project check command is known."
         if plan["verify"]:
-            ok, tail = await run_shell(plan["verify"], wt)
+            ok, tail = await orch.sh(plan["verify"], wt, "check")
             orch.log("verify", f"{'passed' if ok else 'FAILED'}: {plan['verify']}")
             if not ok:
                 return False, f"the project check fails: {plan['verify']}\n{tail[-3000:]}"
@@ -59,7 +57,7 @@ async def check_commit(root: Path, cfg: Config, sha: str, label: str, on_event) 
         return False, f"it could not be checked: {e}"
     finally:
         store.close()
-        g.remove_worktree(root, wt)
+        orch.clear(wt)
         shutil.rmtree(orch.home, ignore_errors=True)
 
 

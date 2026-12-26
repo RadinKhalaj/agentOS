@@ -129,15 +129,16 @@ class Talks:
             if not o.usable(name):
                 continue
             # In the session they're building in, unless it's busy: they know their work, and remember this later.
-            free = at and at["agent"] == name and at["status"] != "running"
+            agent = o.choose(name, at.get("by", "") if at else "")
+            free = at and at["agent"] == name and at.get("on", "") == agent.lender and at["status"] != "running"
             for session in dict.fromkeys([at["session"] if free else None, None]):
-                r = await o.call(o.agents[name], Turn(prompt, cwd, session=session, readonly=True, schema=schema, timeout=300),
+                r = await o.call(agent, Turn(prompt, cwd, session=session, readonly=True, schema=schema, timeout=300),
                                  tid, speaker=m["id"])
                 if r.ok and str(r.data["message"]).strip():
                     if session and r.session and at["session"] == session:
                         at["session"] = r.session
                     return r.data
-                if not o.usable(name):
+                if not o.up(agent):
                     break
         o.log("warn", f"{m['role']} couldn't answer")
         return None

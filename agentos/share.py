@@ -1,17 +1,23 @@
 """Let teammates into the live session from their own browsers, all at the same time.
 
-They get their own address and their own keys, never the host's: one link to take part, one to only watch.
-Everything still runs on the host's computer. Ending the share makes the links useless.
+There is one link to take part and one to only watch. Whoever opens one gets a key of their own in exchange, so the
+host can see who is in, decide what each of them may do, and put someone out without disturbing the rest. On Wi-Fi the
+connection is encrypted with a certificate of our own; the links carry its fingerprint. Ending the share ends all keys.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
+from pathlib import Path
 
 from . import system
 
@@ -28,27 +34,115 @@ def lan_address() -> str:
             return ""
 
 
+def certificate() -> tuple[Path, Path, str]:
+    """(certificate, key, SHA-256 of the certificate) of this computer, made the first time it's needed."""
+    home = system.cache_dir() / "tls"
+    cert, key = home / "cert.pem", home / "key.pem"
+    if not (cert.exists() and key.exists() and time.time() - cert.stat().st_mtime < 300 * 86400):
+        git = shutil.which("git")
+        beside = [p / sub / "openssl.exe" for p in Path(git).resolve().parents for sub in ("usr/bin", "mingw64/bin")] if git and system.WINDOWS else []
+        exe = shutil.which("openssl") or next((str(p) for p in beside if p.exists()), "")
+        if not exe:
+            raise OSError("sharing on Wi-Fi is encrypted, and that needs openssl, which isn't installed. Install it, or share over the internet")
+        home.mkdir(parents=True, exist_ok=True)
+        home.chmod(0o700)
+        conf = home / "openssl.cnf"
+        system.write(conf, "[req]\nprompt = no\ndistinguished_name = dn\nx509_extensions = ext\n[dn]\nCN = AgentOS\n[ext]\nsubjectAltName = DNS:agentos.local\n")
+        p = subprocess.run([exe, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "365",
+                            "-config", str(conf), "-keyout", str(key), "-out", str(cert)], capture_output=True, encoding="utf-8", errors="replace")
+        if p.returncode:
+            raise OSError(f"openssl couldn't make a certificate: {p.stderr.strip()[-300:]}")
+        key.chmod(0o600)
+    return cert, key, hashlib.sha256(ssl.PEM_cert_to_DER_cert(system.read(cert))).hexdigest()
+
+
+CAN = {"chat": "talk to the orchestrator", "approve": "approve plans", "team": "change the team", "lend": "use their own agents and accounts"}
+
+
+@dataclass
+class Person:
+    id: str
+    name: str
+    role: str  # "team" or "watch"
+    token: str
+    can: list[str]
+
+
 class Share:
-    def __init__(self, serve):
-        self.serve = serve  # (host) -> a running HTTP server that lets guests in
-        self.lock = threading.Lock()
-        self.state = {"mode": "off", "team": "", "watch": "", "error": ""}
-        self.tokens: dict[str, str] = {}  # token -> role
+    def __init__(self, serve, gone=lambda person: None):
+        self.serve = serve  # (host, certificate) -> a running HTTP server that lets guests in
+        self.gone = gone  # called with the name of someone who may no longer lend agents
+        self.lock = threading.RLock()
+        self.state = {"mode": "off", "team": "", "watch": "", "error": "", "fingerprint": ""}
+        self.invites: dict[str, str] = {}  # token -> role
+        self.guests: dict[str, Person] = {}
+        self.base = self.pin = ""
         self.server = self.tunnel = self.group = None
+
+    # ---- who may do what ----
+
+    def _token(self) -> str:
+        return secrets.token_urlsafe(16) + self.pin  # so whoever has the link can tell that it's really us
+
+    def _invite(self) -> None:
+        """New links. Whoever is in already has a key of their own, and stays."""
+        team, watch = self._token(), self._token()
+        self.invites = {team: "team", watch: "watch"}
+        self.state = {**self.state, "team": f"{self.base}/#{team}", "watch": f"{self.base}/#{watch}"}
+
+    def find(self, token: str) -> Person | None:
+        return next((p for p in list(self.guests.values()) if hmac.compare_digest(token.encode(), p.token.encode())), None)
+
+    def join(self, token: str, name: str) -> Person | None:
+        """Swap a link for a key of one's own. With such a key already, that's still who you are."""
+        with self.lock:
+            if p := self.find(token):
+                return p
+            role = next((r for t, r in self.invites.items() if hmac.compare_digest(token.encode(), t.encode())), "")
+            if not role or len(self.guests) >= 200:
+                return None
+            name = " ".join(name.split())[:40] or "A teammate"
+            taken, n, unique = {p.name for p in self.guests.values()}, 1, name
+            while unique in taken:
+                n += 1
+                unique = f"{name} {n}"
+            p = Person(secrets.token_hex(6), unique, role, self._token(), list(CAN) if role == "team" else [])
+            self.guests[p.id] = p
+            return p
+
+    def allow(self, who: str, can) -> None:
+        with self.lock:
+            if p := self.guests.get(who):
+                p.can = [c for c in CAN if c in can]
+                p.role = "team" if p.can else "watch"
+                if "lend" not in p.can:
+                    self.gone(p.name)
+
+    def remove(self, who: str) -> None:
+        """Someone is out: their key stops working now, and so do the links they came in with."""
+        with self.lock:
+            if p := self.guests.pop(who, None):
+                self.gone(p.name)
+                self._invite()
+
+    # ---- opening and closing ----
 
     def start(self, mode: str) -> dict:
         """Open the session to others: "wifi" for the same network, "internet" through a Cloudflare tunnel."""
         with self.lock:
             self._stop()
+            fingerprint = ""
             try:
                 if mode == "wifi":
                     address = lan_address()
                     if not address or address.startswith("127."):
                         raise OSError("this computer isn't on a network")
-                    self.server = self.serve("0.0.0.0")
-                    base = f"http://{address}:{self.server.server_address[1]}"
+                    cert, key, fingerprint = certificate()
+                    self.server = self.serve("0.0.0.0", (cert, key))
+                    self.pin = "." + fingerprint[:32]
+                    base = f"https://{address}:{self.server.server_address[1]}"
                 elif mode == "internet":
-                    self.server = self.serve("127.0.0.1")
+                    self.server = self.serve("127.0.0.1", None)
                     base = self._open_tunnel(self.server.server_address[1])
                 elif mode == "off":
                     return self.state
@@ -58,9 +152,9 @@ class Share:
                 self._stop()
                 self.state = {**self.state, "error": str(e)}
                 return self.state
-            team, watch = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-            self.tokens = {team: "team", watch: "watch"}
-            self.state = {"mode": mode, "team": f"{base}/#{team}", "watch": f"{base}/#{watch}", "error": ""}
+            self.base = base
+            self.state = {"mode": mode, "error": "", "fingerprint": fingerprint}
+            self._invite()
             return self.state
 
     def _open_tunnel(self, port: int) -> str:
@@ -93,8 +187,10 @@ class Share:
         return found[0]
 
     def _stop(self) -> None:
-        self.tokens = {}
-        self.state = {"mode": "off", "team": "", "watch": "", "error": ""}
+        for p in self.guests.values():
+            self.gone(p.name)
+        self.invites, self.guests, self.pin = {}, {}, ""
+        self.state = {"mode": "off", "team": "", "watch": "", "error": "", "fingerprint": ""}
         if self.group:
             self.group.ask()
             try:

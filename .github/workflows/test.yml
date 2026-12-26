@@ -26,6 +26,18 @@ jobs:
           PYTHONUNBUFFERED: "1"
       - run: pip install . && agentos --version
 
+  containers:  # the image we make for projects' commands, on a real Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: cd tests && PYTHONPATH=.. python -m unittest -v test_agentos.SandboxTests
+        env:
+          AGENTOS_TEST_IMAGE: default
+
   windows-clis:  # the vendors' real launchers, which differ from our fakes
     runs-on: windows-latest
     timeout-minutes: 15

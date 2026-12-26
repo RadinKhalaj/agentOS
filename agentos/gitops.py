@@ -210,7 +210,7 @@ def diff(wt: Path, base: str, skip=(), limit: int = 60_000) -> tuple[str, str]:
 def scrub(wt: Path) -> None:
     """Drop uncommitted leftovers in one of our worktrees. Ignored files (node_modules, .env) stay."""
     git(wt, "reset", "--hard")
-    git(wt, "clean", "-fdq")
+    git(wt, "clean", "-ffdq")  # twice: also repositories that a command made inside this one
 
 
 def conflict_markers(wt: Path, files: list[str]) -> list[str]:
@@ -232,21 +232,42 @@ def catch_up(wt: Path, branch: str, integ: str) -> list[str]:
     return files
 
 
-def integrate(wt: Path, branch: str, integ_wt: Path, integ: str, message: str) -> tuple[str, list[str] | str]:
+def integrate(wt: Path, branch: str, integ_wt: Path, integ: str, message: str, author: dict | None = None) -> tuple[str, list[str] | str]:
     """Land a task on the integration branch as a single commit.
 
-    Returns ("ok", ""), ("conflict", files) with markers left in the worktree, or ("hook", output).
+    Returns ("ok", commit), ("conflict", files) with markers left in the worktree, or ("hook", output).
     """
     if files := catch_up(wt, branch, integ):
         return "conflict", files
     git(wt, "reset", "--soft", integ)
     if _staged(wt):
-        p = git(wt, "commit", "-m", clean_message(message), check=False)
+        p = git(wt, "commit", *([f"--author={author['name']} <{author['email']}>"] if author else []), "-m", clean_message(message), check=False)
         if p.returncode:
             return "hook", (p.stdout + p.stderr).strip()[-4000:]
     scrub(integ_wt)
     git(integ_wt, "merge", "--ff-only", branch)
-    return "ok", ""
+    return "ok", out(integ_wt, "rev-parse", "HEAD")
+
+
+def where(wt: Path) -> tuple[str, str, bool]:
+    """(commit, its tree, whether there are changes on top of it) of a worktree."""
+    sha, tree = out(wt, "rev-parse", "HEAD", "HEAD^{tree}").split()
+    return sha, tree, bool(out(wt, "status", "--porcelain"))
+
+
+def already_merged(wt: Path, branch: str, integ: str) -> str:
+    """The commit, if this task's work got into the integration branch just before we were cut off."""
+    if _staged(wt) or git(wt, "merge-base", "--is-ancestor", branch, integ, check=False).returncode:
+        return ""
+    return out(wt, "rev-parse", branch)
+
+
+def stale_locks(root: Path, worktrees: list[Path], prefix: str) -> list[Path]:
+    """Lock files git left in our own worktrees and branches when it was killed. They'd block everything after."""
+    common = Path(out(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    dirs = [Path(p.stdout.strip()) for wt in worktrees
+            if (p := git(wt, "rev-parse", "--path-format=absolute", "--git-dir", check=False)).returncode == 0]
+    return [f for d in dirs if d != common for f in d.glob("*.lock")] + [*(common / "refs" / "heads" / prefix).glob("**/*.lock")]
 
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -322,3 +343,12 @@ def land(root: Path, base_branch: str, integ: str, title: str) -> str:
         git(root, "merge", "--abort", check=False, own=True)
         raise GitError(f"could not merge {integ} into {base_branch}:\n{reason}")
     return f"{n} commit{'s' if n != '1' else ''} landed on {base_branch}"
+
+
+def remote_repo(root: Path) -> str:
+    """Where `origin` is, as "host/owner/name", without any login that's written into the address. "" if it isn't on a server."""
+    url = git(root, "config", "remote.origin.url", check=False).stdout.strip()
+    m = re.fullmatch(r"(?:https?://|ssh://)(?:[^@/]*@)?([\w.-]+)/([\w.~-]+(?:/[\w.~-]+)+?)(?:\.git)?/?", url) or \
+        re.fullmatch(r"(?:[\w.-]+@)?([\w.-]+):([\w.~-]+(?:/[\w.~-]+)+?)(?:\.git)?/?", url)
+    repo = f"{m[1]}/{m[2]}".removesuffix(".git") if m else ""
+    return "" if re.search(r"(^|/)[.-]", repo) else repo

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -18,8 +19,9 @@ from unittest import mock
 from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
-from agentos import panes, share, system
-from agentos.adapters import ADAPTERS, LIMITED, OFFLINE, Turn, extract_json, run_agent, run_shell
+from agentos import orchestrator as O
+from agentos import faults, lend, panes, sandbox, share, system
+from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
 from agentos.orchestrator import Orchestrator, Store, edit_team, new_state, runs_dir
@@ -78,12 +80,15 @@ class Base(unittest.TestCase):
         patch = mock.patch.dict(os.environ, env, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        system.Group.notes, system.commands_elsewhere = None, ""  # a run in an earlier test set these
         self.stores = []
         self.addCleanup(lambda: [store.close() for store in self.stores])
         self.git("config", "--global", "user.name", "Dev")
         self.git("config", "--global", "user.email", "dev@example.com")
         self.git("config", "--global", "init.defaultBranch", "main")
         self.git("init", "-q")
+        (self.tmp / "config" / "agentos").mkdir(parents=True)  # SandboxTests is where containers are tested
+        (self.tmp / "config" / "agentos" / "config.toml").write_text('[sandbox]\ncontainers = "off"\n')
         self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER])
 
     def install(self, bin_, cli):
@@ -815,6 +820,110 @@ class GitTests(Base):
         self.assertEqual(self.git("status", "--porcelain"), "A  x")
 
 
+class GitWorkTests(Base):
+    """What happens to people's code, against real repositories."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "f.txt").write_text("one\ntwo\nthree\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "first")
+        self.integ, self.a, self.b = self.tmp / "integ", self.tmp / "a", self.tmp / "b"
+        for path, branch in ((self.integ, "integ"), (self.a, "a"), (self.b, "b")):
+            self.assertTrue(g.add_worktree(self.root, path, branch, "main"))
+
+    def merge(self, wt, name, **kw):
+        g.collapse(wt, name, "integ")
+        return g.integrate(wt, name, self.integ, "integ", f"Add {name}", **kw)
+
+    def test_worktrees_are_reused_and_removed(self):
+        self.assertFalse(g.add_worktree(self.root, self.a, "a", "main"))
+        (self.a / "x").write_text("1")
+        g.remove_worktree(self.root, self.a)
+        self.assertFalse(self.a.exists())
+        self.assertTrue(g.add_worktree(self.root, self.a, "a", "integ"))  # its branch was still there
+        g.remove_worktree(self.root, self.a)
+        g.delete_branch(self.root, "a")
+        self.assertNotIn("a", self.git("branch", "--format=%(refname:short)").split())
+
+    def test_one_commit_per_task_whatever_the_agent_did(self):
+        (self.a / "x").write_text("1")
+        self.git("add", "-A", cwd=self.a)
+        self.git("commit", "-qm", "own commit", cwd=self.a)
+        self.git("checkout", "-qb", "elsewhere", cwd=self.a)
+        (self.a / "y").write_text("2")
+        result, sha = self.merge(self.a, "a", author={"name": "Bo", "email": "bo@example.com"})
+        self.assertEqual((result, self.git("rev-parse", "integ")), ("ok", sha))
+        self.assertEqual(self.git("log", "--format=%s %an %cn", "main..integ"), "Add a Bo Dev")
+        self.assertEqual(self.git("show", "--format=", "--name-only", "integ").split(), ["x", "y"])
+        self.assertEqual(g.where(self.integ)[0::2], (sha, False))
+        self.assertFalse((self.root / "x").exists())  # the user's own checkout isn't touched
+
+    def test_conflicts_come_back_with_markers_and_can_be_resolved(self):
+        (self.a / "f.txt").write_text("one\nA\nthree\n")
+        (self.b / "f.txt").write_text("one\nB\nthree\n")
+        self.assertEqual(self.merge(self.a, "a")[0], "ok")
+        before = self.git("rev-parse", "integ")
+        self.assertEqual(self.merge(self.b, "b"), ("conflict", ["f.txt"]))
+        self.assertEqual(self.git("rev-parse", "integ"), before)
+        self.assertTrue(g.conflict_markers(self.b, ["f.txt"]))
+        (self.b / "f.txt").write_text("one\nA\nB\nthree\n")
+        self.assertFalse(g.conflict_markers(self.b, ["f.txt"]))
+        self.assertEqual(self.merge(self.b, "b")[0], "ok")
+        self.assertEqual((self.integ / "f.txt").read_text(), "one\nA\nB\nthree\n")
+        self.assertEqual(self.git("rev-list", "--count", "main..integ"), "2")
+
+    def test_a_commit_hook_can_refuse(self):
+        hook = self.root / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'no tabs please'; exit 1\n")
+        hook.chmod(0o755)
+        (self.a / "x").write_text("1")
+        result, why = self.merge(self.a, "a")
+        self.assertEqual(result, "hook")
+        self.assertIn("no tabs please", why)
+
+    def test_landing(self):
+        (self.a / "f.txt").write_text("changed\n")
+        self.merge(self.a, "a")
+        (self.root / "f.txt").write_text("the user is editing this\n")
+        with self.assertRaises(g.GitError):
+            g.land(self.root, "main", "integ", "x")
+        self.assertEqual((self.root / "f.txt").read_text(), "the user is editing this\n")
+        self.git("checkout", "-q", "f.txt")
+        self.git("checkout", "-qb", "other")
+        with self.assertRaisesRegex(g.GitError, "Switch to main"):
+            g.land(self.root, "main", "integ", "x")
+        self.git("checkout", "-q", "main")
+        self.assertIn("1 commit landed", g.land(self.root, "main", "integ", "x"))
+        self.assertEqual((self.root / "f.txt").read_text(), "changed\n")
+        self.assertEqual(g.land(self.root, "main", "integ", "x"), "nothing new to land")
+
+    def test_only_approved_commits_count_as_checked(self):
+        first = self.git("rev-parse", "HEAD")
+        self.assertEqual(g.unchecked_base(self.root, first), g.EMPTY_TREE)
+        g.approve(self.root, first)
+        self.assertIsNone(g.unchecked_base(self.root, first))
+        self.git("commit", "-q", "--allow-empty", "-m", "second")
+        second = self.git("rev-parse", "HEAD")
+        self.assertEqual(g.unchecked_base(self.root, second), first)
+        self.git("update-ref", "refs/remotes/origin/main", second)
+        self.assertIsNone(g.unchecked_base(self.root, second))
+
+    def test_where_the_project_lives(self):
+        for url, repo in (("https://github.com/o/r.git", "github.com/o/r"), ("git@github.com:o/r.git", "github.com/o/r"), ("ssh://git@host.org/o/r", "host.org/o/r"),
+                          ("https://me:key@github.com/o/r", "github.com/o/r"), ("/srv/r.git", ""), ("https://github.com/../r", ""), ("-oProxyCommand=x:o/r", "")):
+            self.git("config", "remote.origin.url", url)
+            self.assertEqual(g.remote_repo(self.root), repo, url)
+
+    def test_locks_left_by_a_crash(self):
+        lock = Path(self.git("rev-parse", "--absolute-git-dir", cwd=self.a)) / "index.lock"
+        lock.write_text("")
+        mine = self.root / ".git" / "index.lock"  # the user's own git may really be busy
+        mine.write_text("")
+        self.assertEqual(g.stale_locks(self.root, [self.a, self.b], "agentos/x"), [lock])
+
+
 class AdapterTests(Base):
     def test_readonly_and_autonomy_flags(self):
         cfg = config.load(None)
@@ -878,10 +987,17 @@ class AdapterTests(Base):
         self.assertEqual((self.root / ".agentos/prompt.md").read_text(encoding="utf-8"), "é" * 20_000)
 
     def test_error_kinds(self):
-        for text in ("You've hit your session limit", "429 Too Many Requests", "RESOURCE_EXHAUSTED"):
-            self.assertTrue(LIMITED.search(text), text)
-        for text in ("Error: Not logged in. Run `codex login`", "API key not valid. Please pass a valid API key."):
-            self.assertTrue(OFFLINE.search(text) and not LIMITED.search(text), text)
+        for kind, text in ((faults.LIMITED, "You've hit your session limit"), (faults.LIMITED, "429 Too Many Requests"),
+                           (faults.LIMITED, "RESOURCE_EXHAUSTED"), (faults.AUTH, "Error: Not logged in. Run `codex login`"),
+                           (faults.AUTH, "API key not valid. Please pass a valid API key."), (faults.MODEL, "unknown model: zed"),
+                           (faults.NETWORK, "getaddrinfo ENOTFOUND api.example.com"), (faults.NETWORK, "503 Service Unavailable"),
+                           (faults.CONTEXT, "Prompt is too long"), (faults.CONTEXT, "maximum context length is 200000, limit reached"),
+                           (faults.CRASH, "Segmentation fault"), (faults.CRASH, "FileNotFoundError: no such file")):
+            self.assertEqual(faults.classify(text), kind, text)
+        for text, wait in (("Try again in 20 minutes", 1200), ("retry after 30s", 30), ("resets in 2h 5m", 7500), ("limit reached", None),
+                           ("rate limited. Please retry in 1.5 hours", 5400)):
+            self.assertEqual(faults.fault(text, kind=faults.LIMITED).wait, wait, text)
+        self.assertAlmostEqual(faults.wait_time(f"usage limit reached|{int(time.time()) + 600}"), 600, delta=5)
 
     def test_extract_json(self):
         self.assertEqual(extract_json('Sure {x}:\n```json\n{"a": {"b": 1}}\n```'), {"a": {"b": 1}})
@@ -1004,12 +1120,20 @@ class WindowTests(Base):
 class ShareTests(Base):
     """Teammates in the same session at the same time, each from their own browser."""
 
-    def call(self, link, path, text=None, name=None):
+    def call(self, link, path, text=None, name=None, body=None):
         base, token = link.split("/#")
         headers = {"X-Token": token, **({} if name is None else {"X-Name": urllib.parse.quote(name)})}
-        req = urllib.request.Request(base + path, None if text is None else json.dumps({"text": text}).encode(), headers)
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as r:
+        req = urllib.request.Request(base + path, None if text is None and body is None else json.dumps(body or {"text": text}).encode(), headers)
+        trust = ssl.create_default_context(cafile=share.certificate()[0]) if base.startswith("https://127.") else None
+        if trust:
+            trust.check_hostname = False
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trust)).open(req, timeout=10) as r:
             return json.loads(r.read())
+
+    def enter(self, link, name):
+        """What the page does first: swap the link for a key of one's own."""
+        d = self.call(link, "/api/join", name=name, body={"name": name})
+        return f"{link.split('#')[0]}#{d['token']}"
 
     def refused(self, code, *a, **k):
         with self.assertRaises(urllib.error.HTTPError) as e:
@@ -1033,28 +1157,57 @@ class ShareTests(Base):
             links = self.call(dash.url, "/api/share", "wifi")
         # By number, like real links: Windows spends seconds on "localhost", and people who are quiet that long aren't "here".
         team, watch = (links[k].replace("localhost", "127.0.0.1") for k in ("team", "watch"))
-        for name in ("Bo", "Zoë"):
-            d = self.call(team, "/api/state", name=name)
+        self.refused(403, team, "/api/state")  # a link only lets you in
+        bo, zoe, judge = self.enter(team, "Bo"), self.enter(team, "Zoë"), self.enter(watch, "Judge")
+        self.assertEqual(self.enter(bo, "Someone else"), bo)  # already in: still the same person
+        for link in (bo, zoe):
+            d = self.call(link, "/api/state", name="ignored")
             self.assertEqual((d["role"], d["live"], d["host"], "share" in d), ("team", True, "Ana", False))
-        d = self.call(watch, "/api/state", name="Judge")
+        d = self.call(judge, "/api/state", name="")
         self.assertEqual((d["role"], d["live"]), ("watch", False))
         self.assertEqual({(p["name"], p["role"]) for p in d["people"]},
                          {("Ana", "host"), ("Bo", "team"), ("Zoë", "team"), ("Judge", "watch")})
-        self.call(team, "/api/message", "make it blue", "Bo")
-        self.call(team, "/api/message", "and bigger", "Zoë")
+        self.call(bo, "/api/message", "make it blue", "Zoë")  # nobody can speak as someone else
+        self.call(zoe, "/api/message", "and bigger")
         self.call(dash.url, "/api/message", "fine")
         self.assertEqual(sent, [("message", "make it blue", "Bo"), ("message", "and bigger", "Zoë"), ("message", "fine", "")])
-        for link, kind in ((watch, "message"), (watch, "approve"), (team, "stop"), (team, "share"), (watch, "share")):
-            self.refused(403, link, f"/api/{kind}", "x", "Bo")
+        for link, kind in ((judge, "message"), (judge, "approve"), (bo, "stop"), (bo, "share"), (bo, "people"), (judge, "lend/offer")):
+            self.refused(403, link, f"/api/{kind}", "x")
         self.assertEqual(len(sent), 3)
         # The host's key is no use from outside, and a guest's isn't on the host's own address.
         self.refused(403, team.split("#")[0] + "#" + dash.token, "/api/state")
-        self.refused(403, dash.base + "/#" + team.split("#")[1], "/api/state")
-        again = self.call(dash.url, "/api/share", "wifi" if share.lan_address() else "off")
-        self.assertNotEqual(again["team"], team)
+        self.refused(403, dash.base + "/#" + bo.split("#")[1], "/api/state")
+
+        # The host decides what each may do, and can put someone out.
+        ids = {p["name"]: p["id"] for p in self.call(dash.url, "/api/state")["share"]["guests"]}
+        self.call(dash.url, "/api/people", body={"id": ids["Bo"], "can": ["approve", "nonsense"]})
+        self.refused(403, bo, "/api/message", "still here?")
+        self.call(bo, "/api/approve", "")
+        got = self.call(dash.url, "/api/people", body={"id": ids["Bo"], "op": "remove"})
+        self.refused(403, bo, "/api/state")
+        self.refused(403, team, "/api/join", body={"name": "Bo again"})  # with the old link neither
+        self.call(zoe, "/api/message", "me too")
+        self.assertNotEqual(got["team"].split("#")[1], team.split("#")[1])
+
         self.call(dash.url, "/api/share", "off")
         with self.assertRaises(OSError):
-            self.call(team, "/api/state")
+            self.call(zoe, "/api/state")
+
+    def test_wifi_is_encrypted_and_the_link_proves_who_it_is(self):
+        dash = self.dashboard([])
+        with mock.patch("agentos.share.lan_address", return_value="localhost"):
+            team = dash.share.start("wifi")["team"].replace("localhost", "127.0.0.1")
+        self.assertTrue(team.startswith("https://"))
+        self.assertEqual(lend.Link(team).post("/api/join", {"name": "Bo"})["name"], "Bo")
+        with self.assertRaisesRegex(lend.Refused, "isn't the computer"):
+            lend.Link(team[:-4] + ("0000" if team[-4:] != "0000" else "1111")).post("/api/join", {"name": "Bo"})
+        for bad in ("http://192.168.1.4:80/#abc", "nonsense", team.replace("https", "http").replace("127.0.0.1", "192.168.1.4")):
+            with self.assertRaises(lend.Refused):
+                lend.Link(bad)
+        if not system.WINDOWS:
+            self.assertEqual(share.certificate()[1].stat().st_mode & 0o077, 0)
+        with mock.patch("agentos.share.certificate", side_effect=OSError("no openssl")):  # never without
+            self.assertEqual((dash.share.start("wifi")["mode"], dash.share.state["error"]), ("off", "no openssl"))
 
     def test_over_the_internet(self):
         dash = self.dashboard([])
@@ -1072,13 +1225,13 @@ class ShareTests(Base):
             got = dash.share.start("internet")
         with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
              mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(broken)], **k)):
-            other = share.Share(lambda address: dash.serve(address, 0, guests=True))
+            other = share.Share(lambda address, tls: dash.serve(address, 0, guests=True, tls=tls))
             self.assertIn("no such host", other.start("internet")["error"])
         self.assertTrue(got["team"].startswith("https://some-words-here.trycloudflare.com/#"), got)
         tunnel = dash.share.tunnel
         dash.share.stop()
         self.assertIsNotNone(tunnel.poll())
-        self.assertEqual(dash.share.tokens, {})
+        self.assertEqual((dash.share.invites, dash.share.guests), ({}, {}))
 
     def test_the_orchestrator_knows_who_is_speaking(self):
         self.replies(plan=[plan(task("a", "SH: sleep 2; echo 1 > a.txt"))], steer=[STEER])
@@ -1090,6 +1243,269 @@ class ShareTests(Base):
         self.assertIn("Bo, a teammate of the user, says: make it blue", asked[0])
         self.assertIn("Zoë, a teammate of the user, says: make it red", asked[1])
         self.assertEqual([c["by"] for c in s["chat"] if c["who"] == "you"], ["Bo", "Zoë"])
+
+
+class LendTests(Base):
+    """Teammates working with their own accounts, from their own computers."""
+
+    def lending(self, dash, **people):
+        """Coroutines that do what `agentos join` does on each person's computer."""
+        cfg = config.load(None)
+        out = []
+        for name, (agents, repo) in people.items():
+            link = lend.Link(dash.share.state["team"].replace("localhost", "127.0.0.1"))
+            link.token = link.post("/api/join", {"name": name})["token"]
+            out.append(lend.Lender(link, {a: cfg.agents[a] for a in agents}, (), {"name": name, "email": f"{name.lower()}@example.com"},
+                                   repo, "main" if repo else "", say=self.said.append))
+        return out
+
+    def play(self, orch, lenders, dash, during=None):
+        async def go():
+            jobs = [asyncio.create_task(x.run()) for x in lenders]
+            while len(dash.helpers.summary()) < len(lenders):
+                await asyncio.sleep(0.02)
+            run = asyncio.create_task(orch.execute())
+            if during:
+                await during(jobs)
+            await asyncio.wait_for(run, 60)
+            for j in jobs:
+                j.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+        asyncio.run(go())
+        return orch.s
+
+    def shared(self, by, **run):
+        self.said = []
+        orch = self.make(**run)
+        orch.s["by"] = by
+        dash = Dashboard(self.store, 0, lambda *a: None, host="Ana")
+        self.addCleanup(dash.close)
+        orch.helpers = dash.helpers
+        with mock.patch("agentos.share.lan_address", return_value="localhost"):
+            dash.share.start("wifi")
+        return orch, dash
+
+    def remote(self):
+        """A stand-in for the project's repository on GitHub."""
+        bare = self.tmp / "hub" / "team" / "app.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        self.git("config", "--global", f"url.{(self.tmp / 'hub').as_uri()}/.insteadOf", "https://github.com/")
+        g.ensure_commit(self.root)
+        self.git("remote", "add", "origin", "https://ana:secret@github.com/team/app.git")
+        self.git("push", "-q", "--no-verify", bare.as_uri(), "main")
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        return bare
+
+    def test_own_account_then_the_hosts_then_another_teammates_and_pushed_as_them(self):
+        bare = self.remote()
+        self.assertEqual(g.remote_repo(self.root), "github.com/team/app")  # and not the login in it
+        (self.root / ".env").write_text("KEY=1")
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; ls -a > ls.txt", "opus"), task("b", "SH: echo 1 > b.txt", "grok"),
+                                task("c", "SH: echo 1 > c.txt", "astra"))])
+        orch, dash = self.shared("Bo")
+        orch.agents.pop("astra")  # the host has no Codex
+        s = self.play(orch, self.lending(dash, Bo=(["opus"], "github.com/team/app"), Cy=(["opus", "astra"], "")), dash)
+        self.assertEqual(s["status"], "done", s["error"])
+        tasks = self.by_id(s)
+        self.assertEqual([(tasks[i]["agent"], tasks[i]["on"]) for i in "abc"], [("opus", "Bo"), ("grok", ""), ("astra", "Cy")])
+        self.assertNotIn(".env", (self.root / "ls.txt").read_text().split())  # secrets stay with the host
+        self.assertEqual({p.name for p in self.root.glob("?.txt")}, {"a.txt", "b.txt", "c.txt"})
+        # Reviews decide what is merged, so they run on the host's computer.
+        self.assertFalse([c for c in self.calls() if "lent" in Path(c["cwd"]).parts and ("--json-schema" in c["args"] or "verdict" in c["prompt"])])
+        # Bo asked for all of it, so it's all theirs, and it went out from their computer.
+        self.assertEqual(self.git("rev-parse", "main", cwd=bare), self.git("rev-parse", "HEAD"), [e["text"] for e in self.store.events if e["kind"] == "warn"])
+        self.assertEqual(set(self.git("log", "-3", "--format=%an <%ae>", "main", cwd=bare).splitlines()), {"Bo <bo@example.com>"})
+        self.assertIn("by Bo", s["pushed"])
+        self.assertEqual(s["cost"] > 0, True)
+        self.assertEqual(set(s["lent"]), {"Bo", "Cy"})
+
+    def test_the_hosts_own_requests_use_the_hosts_account_and_are_not_pushed(self):
+        bare = self.remote()
+        before = self.git("rev-parse", "main", cwd=bare)
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))])
+        orch, dash = self.shared("")
+        s = self.play(orch, self.lending(dash, Bo=(["opus"], "github.com/team/app")), dash)
+        self.assertEqual((s["status"], self.by_id(s)["a"]["on"]), ("done", ""))
+        self.assertEqual(self.git("rev-parse", "main", cwd=bare), before)
+        self.assertEqual(self.git("log", "-1", "--format=%an"), "Dev")
+
+    def test_never_pushed_without_agreement_or_over_others_work(self):
+        bare = self.remote()
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))])
+        orch, dash = self.shared("Bo")
+        s = self.play(orch, self.lending(dash, Bo=(["opus"], "")), dash)
+        self.assertTrue(any("hasn't agreed" in e["text"] for e in self.store.events))
+        # Someone else pushed meanwhile: theirs stays.
+        other = self.tmp / "other"
+        self.git("clone", "-q", str(bare), str(other))
+        self.git("commit", "-q", "--allow-empty", "-m", "theirs", cwd=other)
+        self.git("push", "-q", "origin", "main", cwd=other)
+        sha = self.git("rev-parse", "main", cwd=bare)
+        self.replies(plan=[plan(task("a", "SH: echo 2 > a.txt", "opus"))])
+        orch, dash = self.shared("Bo")
+        (self.fake / "plan.json.n").unlink(missing_ok=True)
+        s = self.play(orch, self.lending(dash, Bo=(["opus"], "github.com/team/app")), dash)
+        self.assertEqual(self.git("rev-parse", "main", cwd=bare), sha)
+        self.assertNotIn("pushed", s)
+
+    def test_a_computer_that_leaves_mid_task_is_replaced(self):
+        self.replies(plan=[plan(task("a", "SH: [ -f $FAKE/x ] || { touch $FAKE/x; sleep 30; }; echo 1 > a.txt", "opus"))])
+        orch, dash = self.shared("Bo")
+
+        async def leave(jobs):
+            while not (self.fake / "x").exists():
+                await asyncio.sleep(0.02)
+            jobs[0].cancel()
+        s = self.play(orch, self.lending(dash, Bo=(["opus"], "")), dash, leave)
+        self.assertEqual((s["status"], self.by_id(s)["a"]["agent"], self.by_id(s)["a"]["on"]), ("done", "opus", ""))
+
+    def test_a_limit_on_one_account_moves_the_work_to_another(self):
+        orch, dash = self.shared("Bo")
+        dash.helpers.offer("Bo", {"agents": [{"name": "opus", "cli": "claude"}]})
+        orch.meet_helpers()
+        self.assertEqual([a.lender for a in orch.accounts("opus", "Bo")], ["Bo", ""])
+        self.assertEqual([a.lender for a in orch.accounts("opus")], ["", "Bo"])
+        orch.cooling["opus@Bo"] = time.time() + 60
+        self.assertEqual(orch.choose("opus", "Bo").lender, "")
+        orch.offline["opus"] = "not logged in"
+        self.assertTrue(not orch.usable("opus") and not orch.lost("opus"))
+        orch.cooling.clear()
+        self.assertEqual(orch.choose("opus").lender, "Bo")
+
+    def test_what_comes_back_can_not_touch_git_itself(self):
+        g.ensure_commit(self.root)
+        base = lend.snapshot(self.root)
+        (self.root / "evil").write_text("gitdir: /elsewhere")
+        tree = subprocess.run(["git", "mktree"], input=f"100644 blob {self.git('hash-object', '-w', 'evil')}\t.git\n".encode(),
+                              cwd=self.root, capture_output=True, check=True)
+        bad = self.git("commit-tree", tree.stdout.decode().strip(), "-p", base, "-m", "x")
+        other = self.tmp / "clean"
+        self.git("clone", "-q", str(self.root), str(other))
+        with self.assertRaisesRegex(g.GitError, "git"):
+            lend.unpack(other, lend.pack(self.root, bad))
+
+
+IMAGE = os.environ.get("AGENTOS_TEST_IMAGE", "")  # any small Linux image, or "default" to build ours
+
+
+class SandboxTests(Base):
+    settings = {"containers": "auto", "image": "", "network": True, "memory": ""}
+
+    def test_without_an_engine(self):
+        said = []
+        with mock.patch("agentos.sandbox.engine", return_value=("", "Docker isn't installed")):
+            box = sandbox.Sandbox(self.settings, "r", lambda k, t: said.append(t))
+            self.assertEqual(asyncio.run(box.run("echo hi", self.root)), (True, "hi"))
+            self.assertIn("directly on this computer", said[0])  # never silently
+            strict = sandbox.Sandbox({**self.settings, "containers": "always"}, "r")
+            with self.assertRaisesRegex(sandbox.SandboxError, "isn't installed"):
+                asyncio.run(strict.run("touch ran", self.root))
+        self.assertFalse((self.root / "ran").exists())
+
+    def test_a_run_that_must_be_contained_stops_without_an_engine(self):
+        orch = self.make()
+        orch.box = sandbox.Sandbox({**self.settings, "containers": "always"}, "r")
+        with mock.patch("agentos.sandbox.engine", return_value=("", "docker isn't running")):
+            s = self.go(orch)
+        self.assertEqual(s["status"], "failed")
+        self.assertIn("docker isn't running", s["error"])
+
+    @unittest.skipUnless(IMAGE and sandbox.engine()[0], "needs a container engine and AGENTOS_TEST_IMAGE")
+    def test_in_a_real_container(self):
+        g.ensure_commit(self.root)
+        wt = self.tmp / "wt"
+        g.add_worktree(self.root, wt, "x", "HEAD")
+        box = sandbox.Sandbox({**self.settings, "image": "" if IMAGE == "default" else IMAGE, "network": False}, "test-run")
+
+        async def go():
+            async def sh(cmd, timeout=60):
+                return await box.run(cmd, wt, timeout)
+            self.assertEqual((await sh("echo made > file; cat file"))[1].strip(), "made")
+            self.assertEqual((wt / "file").read_text(), "made\n")
+            if hasattr(os, "getuid"):
+                self.assertEqual((wt / "file").stat().st_uid, os.getuid())
+            self.assertFalse((await sh("exit 3"))[0])
+            self.assertFalse((await sh(f"ls '{self.root}'"))[0])  # nothing else of this computer
+            self.assertFalse((await sh("echo x > .git"))[0])
+            self.assertFalse((await sh("wget -T 3 -q -O- http://example.com"))[0])  # network = false
+            self.assertEqual((await sh("env"))[1].count(str(self.fake)), 0)
+            if IMAGE == "default":
+                ok, text = await sh("node -v && npm -v && python3 -m venv /tmp/v && pip --version && git --version && make -v && gcc --version && jq --version")
+                self.assertTrue(ok, text)
+                self.assertTrue((await sh("mkdir -p ~/.local/lib && touch ~/.local/lib/kept"))[0])
+                self.assertTrue((await sh("ls ~/.local/lib/kept"))[0])  # what setup installs is there for the checks
+            ok, text = await sh("sleep 40", 2)
+            self.assertTrue(not ok and "timed out" in text)
+        asyncio.run(go())
+        left = subprocess.run([box.exe, "ps", "-aq", "--filter", "label=agentos.run=test-run"], capture_output=True, text=True).stdout
+        self.assertEqual(left, "")
+        box.drop(wt)
+
+
+class RecoveryTests(Base):
+    """Crashes, power cuts and other surprises."""
+
+    def test_run_ids(self):
+        ids = [O.new_run_id() for _ in range(500)]
+        self.assertEqual(len(set(ids)), 500)
+        self.assertEqual([i[:18] for i in ids], sorted(i[:18] for i in ids))
+        # Older ones had no year, so names alone put December after next January.
+        for name, created in (("1231-235900", 100), ("0101-000100", 200), ("broken", None)):
+            path = runs_dir(self.root) / name
+            path.mkdir(parents=True)
+            (path / "state.json").write_text(json.dumps({"created": created}) if created else "{")
+        self.assertEqual(O.latest_run(self.root).name, "0101-000100")
+
+    def crash(self, orch, when):
+        """Stop the way a power cut does: nothing is cleaned up."""
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not when(orch.s):
+                await asyncio.sleep(0.01)
+            self.at_crash = json.loads(json.dumps(orch.s))
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        asyncio.run(run())
+
+    def test_cut_off_run_goes_on_where_it_was(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: [ -f $FAKE/x ] || { touch $FAKE/x; sleep 30; }; echo 1 > b.txt", deps=["a"]))])
+        orch = self.make()
+        self.crash(orch, lambda s: (self.fake / "x").exists())
+        self.assertTrue(O.unfinished(self.at_crash))
+        self.assertFalse(O.unfinished(orch.s))  # stopping it properly isn't a crash
+        s = self.at_crash
+        O.ready_to_resume(s)
+        # Git was killed halfway, too.
+        gitdir = Path(self.git("rev-parse", "--absolute-git-dir", cwd=orch.integ_wt))
+        (gitdir / "index.lock").write_text("")
+        store = Store(self.store.path, s)
+        self.stores.append(store)
+        again = Orchestrator(self.root, config.load(self.root), store, auto_approve=True)
+        s = self.go(again)
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]]), ("done", ["done", "done"]), s["error"])
+        self.assertEqual(sum("handoff" in e["text"] and e["task"] == "a" and e["kind"] == "text" for e in store.events) <= 1, True)
+
+    @unittest.skipIf(system.WINDOWS, "there, they end with us")
+    def test_processes_left_running_are_ended(self):
+        notes = self.tmp / "running"
+        p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        notes.mkdir()
+        (notes / str(p.pid)).write_text(system._born(p.pid))
+        (notes / "1").write_text("another process had this number")
+        self.assertEqual(system.reap(notes), 1)
+        self.assertEqual(p.wait(5), -9)
+        self.assertEqual(list(notes.iterdir()), [])
+
+    def test_the_commit_of_every_check_is_recorded(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify="test -f a.txt"), verify="test -f a.txt")])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual([c["what"] for c in s["checks"]], ["check", "combined"])
+        for c in s["checks"]:
+            self.git("cat-file", "-e", f"{c['sha']}^{{commit}}")
+            self.assertTrue(c["ok"] and not c["loose"], c)
+        self.assertEqual(s["checks"][-1]["sha"], s["approved_sha"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), s["approved_sha"])
 
 
 class AppTests(Base):
@@ -1209,9 +1625,21 @@ class MiscTests(Base):
     def test_config_errors_are_explained(self):
         for bad, msg in [({"run": {"max_agent": 3}}, "max_agent"), ({"run": {"review": False}}, "no longer exists"), ({"run": {"autonomy": "x"}}, "guarded"),
                          ({"agents": {"z": {"cli": "zed"}}}, "zed"), ({"orchestrator": {"agent": "zz"}}, "zz"),
-                         ({"run": {"max_agents": "4"}}, "should be int"), ({"agents": {"opus": {"modle": "x"}}}, "modle")]:
+                         ({"run": {"max_agents": "4"}}, "a whole number"), ({"agents": {"opus": {"modle": "x"}}}, "modle")]:
             with self.assertRaisesRegex(config.ConfigError, msg):
                 config.build(config._merge(config.DEFAULTS, bad))
+        path = self.root / ".agentos" / "config.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[run]\nmax_agents = true\nport = 99999\nautonmy = "yolo"\n[agents.opus]\nmax_parallel = 0\neffort = 3\n[agents.new]\nmodel = "x"\n'
+                        '[project]\ncopy = [1]\n[projct]\n')
+        with self.assertRaises(config.ConfigError) as e:  # all at once, and in which file
+            config.load(self.root)
+        for part in (str(path), "max_agents should be a whole number", "from 1 to 65535", "Did you mean autonomy", "opus.max_parallel", "opus.effort should be text",
+                     "agents.new needs a cli", "project.copy should be a list", "Did you mean project"):
+            self.assertIn(part, str(e.exception))
+        path.write_text("[run\n")
+        with self.assertRaisesRegex(config.ConfigError, "config.toml"):
+            config.load(self.root)
 
     def test_template_is_valid(self):
         path = self.root / ".agentos/config.toml"

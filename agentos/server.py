@@ -6,6 +6,8 @@ import hmac
 import json
 import os
 import secrets
+import ssl
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import system
 from .orchestrator import Store
+from .lend import LIMIT, Helpers
 from .share import People, Share
 
 UI = Path(__file__).with_name("ui.html")
@@ -23,10 +26,15 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = not system.WINDOWS  # there it would let two dashboards share one port
 
+    def handle_error(self, request, client_address):
+        """Browsers hang up all the time, most of all on a certificate they don't know yet."""
+        if not isinstance(sys.exception(), OSError):
+            super().handle_error(request, client_address)
+
 
 HOST, TEAM, WATCH = "host", "team", "watch"
-KINDS = {"message", "approve", "stop", "lead", "team", "talk", "size"}
-HOST_ONLY = {"stop"}  # it's their computer
+# What each needs. Stopping is for the host only: it's their computer.
+KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "stop": HOST}
 
 
 class Dashboard:
@@ -37,39 +45,61 @@ class Dashboard:
     The host's token only works on this machine; guests come in through `share` with tokens of their own.
     """
 
-    def __init__(self, store: Store, port: int, send=None, host: str = "", sharable: bool = True):
-        self.token = secrets.token_urlsafe(16)
+    def __init__(self, store: Store, port: int, send=None, host: str = "", sharable: bool = True, again: Path | None = None):
+        self.token, port = self.resume(again) or (secrets.token_urlsafe(16), port)
         self.store, self.send = store, send  # both change when one window goes from run to run
         self.lobby: dict | None = None  # set while waiting for a goal: who can lead, and who is going to
         self.host = host or "The host"
         self.sharable = sharable
+        self.project = {"repo": "", "branch": ""}  # where the work goes in the end
         self.home = os.environ.pop("AGENTOS_HOME", "")  # the desktop app's start screen, if that is where we came from
         self.people = People()
-        self.share = Share(lambda address: self.serve(address, 0, guests=True))
+        self.helpers = Helpers()  # teammates' computers that lend their agents
+        self.share = Share(lambda address, tls: self.serve(address, 0, guests=True, tls=tls), self.helpers.leave)
         self.httpd = self.serve("127.0.0.1", port)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.url = f"{self.base}/#{self.token}"
 
-    def role(self, token: str, guests: bool) -> str:
-        """Who a token belongs to, or nothing if it isn't valid here."""
-        known = self.share.tokens.copy() if guests else {self.token: HOST}
-        return next((role for t, role in known.items() if hmac.compare_digest(token.encode(), t.encode())), "")
+    @staticmethod
+    def resume(again: Path | None) -> tuple[str, int] | None:
+        """After a crash, come back at the same address with the same key, so the page that's still open goes on by itself."""
+        try:
+            info = json.loads(system.read(again))
+            return info["token"], int(info["base"].rsplit(":", 1)[1])
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            return None
 
-    def view(self, role: str, since: int) -> bytes:
+    def view(self, role: str, since: int, can=(), me: str = "") -> bytes:
         store = self.store
-        extra = {"live": self.send is not None and role != WATCH, "role": role, "host": self.host, "lobby": self.lobby,
+        extra = {"live": self.send is not None and role != WATCH, "role": role, "lends": me in self.helpers.summary(), "can": list(can), "me": me, "host": self.host, "lobby": self.lobby,
                  "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000]}
-        if role == HOST and self.sharable:
-            extra["share"] = self.share.state
         if role == HOST:
             extra["home"] = self.home
+            if self.sharable:
+                extra["share"] = self.sharing()
         return f'{{"state":{store.snapshot},{json.dumps(extra)[1:]}'.encode()
 
-    def serve(self, address: str, port: int, guests: bool = False) -> Server:
+    def sharing(self) -> dict:
+        """For the host only."""
+        here, lent = {p["name"] for p in self.people.here()}, self.helpers.summary()
+        return {**self.share.state, "guests": [{"id": p.id, "name": p.name, "can": p.can, "here": p.name in here, "lends": lent.get(p.name, [])}
+                                               for p in list(self.share.guests.values())]}
+
+    def serve(self, address: str, port: int, guests: bool = False, tls=None) -> Server:
         dash = self
+        context = None
+        if tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*tls)
 
         class Handler(BaseHTTPRequestHandler):
             timeout = 30
+
+            def setup(self):
+                if context:  # here and not when accepting, so a slow visitor only holds up their own thread
+                    self.request.settimeout(self.timeout)
+                    self.request = context.wrap_socket(self.request, server_side=True)
+                super().setup()
 
             def log_message(self, *a):
                 pass
@@ -85,13 +115,43 @@ class Dashboard:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def who(self) -> tuple[str, str]:
-                """(role, name) of the caller. Replies and returns no role if they aren't allowed in."""
-                role = dash.role(self.headers.get("X-Token", ""), guests)
-                if not role:
-                    self.reply(403, b'{"error":"bad token"}')
-                name = " ".join(unquote(self.headers.get("X-Name", "")).split())[:40]
-                return role, "" if role == HOST else name or "A teammate"
+            def who(self) -> bool:
+                """Work out who is calling. Replies if they aren't allowed in."""
+                token = self.headers.get("X-Token", "")
+                self.person = dash.share.find(token) if guests else None
+                if self.person:
+                    self.role, self.name, self.can = self.person.role, self.person.name, self.person.can
+                elif not guests and hmac.compare_digest(token.encode(), dash.token.encode()):
+                    self.role, self.name, self.can = HOST, "", [*KINDS.values()]
+                else:
+                    self.refuse("bad token")
+                    return False
+                return True
+
+            def body(self, limit: int) -> dict | None:
+                try:
+                    size = int(self.headers.get("Content-Length") or 0)
+                    if not 0 <= size <= limit:
+                        raise ValueError
+                    data = json.loads(self.rfile.read(size) or b"{}")
+                    if isinstance(data, dict):
+                        return data
+                except ValueError:
+                    pass
+                self.close_connection = True
+                self.reply(400, b'{"error":"bad request"}')
+                return None
+
+            def refuse(self, why: str) -> None:
+                """Reads what they sent first, or their side may only see a broken connection."""
+                size = self.headers.get("Content-Length") or "0"
+                if size.isdigit() and int(size) <= 100_000:
+                    self.rfile.read(int(size))
+                self.close_connection = True
+                self.json({"error": why}, 403)
+
+            def json(self, data, code=200):
+                self.reply(code, json.dumps(data).encode())
 
             def do_GET(self):
                 url = urlparse(self.path)
@@ -99,42 +159,77 @@ class Dashboard:
                     return self.reply(200, UI.read_bytes(), "text/html; charset=utf-8")
                 if url.path != "/api/state":
                     return self.reply(404, b"{}")
-                role, name = self.who()
-                if not role:
+                if not self.who():
                     return
                 if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`
-                    dash.people.saw(name or dash.host, role)
+                    dash.people.saw(self.name or dash.host, self.role)
                 try:
                     since = max(0, int(parse_qs(url.query).get("since", ["0"])[0]))
                 except ValueError:
                     since = 0
-                self.reply(200, dash.view(role, since))
+                self.reply(200, dash.view(self.role, since, self.can, self.name))
 
             def do_POST(self):
-                role, name = self.who()
-                if not role:
-                    return
                 kind = self.path.removeprefix("/api/")
-                try:
-                    size = min(int(self.headers.get("Content-Length") or 0), 100_000)
-                    text = str(json.loads(self.rfile.read(size) or b"{}").get("text", "")).strip()
-                except (ValueError, AttributeError):
-                    return self.reply(400, b'{"error":"bad request"}')
-                if kind == "share" and dash.sharable:
-                    if role != HOST:
-                        return self.reply(403, b'{"error":"only the host can share"}')
-                    return self.reply(200, json.dumps(dash.share.start(text)).encode())
+                if kind == "join" and guests:  # the one thing a link is good for
+                    d = self.body(10_000)
+                    if d is not None:
+                        p = dash.share.join(self.headers.get("X-Token", ""), str(d.get("name", "")))
+                        self.json({"token": p.token, "name": p.name, "can": p.can, **dash.project} if p else {"error": "bad token"}, 200 if p else 403)
+                    return
+                if not self.who():
+                    return
+                if kind.startswith("lend/"):
+                    return self.lend(kind[5:])
+                d = self.body(100_000)
+                if d is None:
+                    return
+                text = str(d.get("text", "")).strip()
+                if kind in ("share", "people") and dash.sharable:
+                    if self.role != HOST:
+                        return self.json({"error": "only the host can do that"}, 403)
+                    if kind == "share":
+                        dash.share.start(text)
+                    elif d.get("op") == "remove":
+                        dash.share.remove(str(d.get("id")))
+                    elif isinstance(d.get("can"), list):
+                        dash.share.allow(str(d.get("id")), d["can"])
+                    return self.json(dash.sharing())
                 if kind not in KINDS or (kind in ("lead", "size") and not dash.lobby):
                     return self.reply(404, b"{}")
-                if role == WATCH or role != HOST and kind in HOST_ONLY:
-                    return self.reply(403, b'{"error":"your link doesn\'t allow that"}')
+                if KINDS[kind] not in self.can:
+                    return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
                 send = dash.send
                 if send is None:
                     return self.reply(409, b'{"error":"this run is not active"}')
                 if kind == "message" and not text:
                     return self.reply(400, b'{"error":"empty message"}')
-                send(kind, text, name)
+                send(kind, text, self.name)
                 self.reply(200, b"{}")
+
+            def lend(self, what: str):
+                """A teammate's computer, offering its agents and working for us."""
+                if not self.person or "lend" not in self.can:
+                    return self.refuse(f"{dash.host} hasn't given you permission to use your own accounts here")
+                d = self.body(LIMIT)
+                if d is None:
+                    return
+                who = self.person.name
+                try:
+                    if what == "offer":
+                        dash.helpers.offer(who, d)
+                        self.json({})
+                    elif what == "next":
+                        self.json(dash.helpers.next(who) or {})
+                    elif what == "report":
+                        self.json(dash.helpers.report(who, d))
+                    elif what == "leave":
+                        dash.helpers.leave(who)
+                        self.json({})
+                    else:
+                        self.reply(404, b"{}")
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    self.reply(400, b'{"error":"bad request"}')
 
         for candidate in [*(range(port, port + 20) if port else ()), 0]:
             try:

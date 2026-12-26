@@ -113,12 +113,17 @@ def shell() -> list[str]:
     raise LaunchError("Git Bash not found. Install Git for Windows from https://git-scm.com")
 
 
+commands_elsewhere = ""  # set when setup, checks and tests run in a container
+
+
 def describe() -> str:
     """For the models: what commands on this machine can count on."""
     system = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
     tools = [t for t in ("python3", "python", "node", "npm", "pnpm", "bun", "uv", "go", "cargo", "docker")
              if (p := shutil.which(t)) and "WindowsApps" not in p]  # those are Store adverts, not Python
     how = "Git Bash (POSIX syntax, not cmd or PowerShell)" if WINDOWS else "sh"
+    if commands_elsewhere:
+        return f"The computer you are on runs {system}. {commands_elsewhere}"
     return f"This machine runs {system}. Commands run in {how}. Installed: {', '.join(tools) or 'no common tools'}."
 
 
@@ -159,9 +164,19 @@ class Group:
 
     SPAWN = {"creationflags": 0x00000200} if WINDOWS else {"start_new_session": True}  # new process group
 
+    notes: Path | None = None  # where to write down what is running, so a later start can clean up after a crash
+
     def __init__(self, pid: int):
         self.pid = pid
         self.job = None
+        self.note = None
+        if Group.notes and not WINDOWS:  # Windows ends them by itself, see below
+            try:
+                Group.notes.mkdir(parents=True, exist_ok=True)
+                self.note = Group.notes / str(pid)
+                write(self.note, _born(pid))
+            except OSError:
+                pass
         if WINDOWS:
             self.job = _k32.CreateJobObjectW(None, None)
             limits = _JobLimits(LimitFlags=0x2000)  # end them all if we disappear, e.g. the window is closed
@@ -181,6 +196,8 @@ class Group:
     def end(self) -> None:
         if not WINDOWS:
             self._signal(signal.SIGKILL)
+            if self.note:
+                self.note.unlink(missing_ok=True)
         elif self.job:
             _k32.TerminateJobObject(self.job, 1)
             _k32.CloseHandle(self.job)
@@ -191,3 +208,27 @@ class Group:
             os.killpg(self.pid, sig)
         except (ProcessLookupError, PermissionError):
             pass
+
+
+def _born(pid: int) -> str:
+    """When a process started. A number can be used again by another process; the two together can't."""
+    try:
+        return subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                              env={**os.environ, "LC_ALL": "C", "TZ": "UTC"}).stdout.strip()
+    except OSError:
+        return ""
+
+
+def reap(notes: Path) -> int:
+    """End what a crashed run left running. Returns how many there were."""
+    n = 0
+    for note in notes.glob("*") if notes.is_dir() and not WINDOWS else ():
+        born = read(note)
+        if note.name.isdigit() and born and _born(int(note.name)) == born:
+            try:
+                os.killpg(int(note.name), signal.SIGKILL)
+                n += 1
+            except (ProcessLookupError, PermissionError):
+                pass
+        note.unlink(missing_ok=True)
+    return n
