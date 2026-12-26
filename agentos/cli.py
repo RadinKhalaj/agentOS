@@ -26,7 +26,7 @@ from . import system
 from .adapters import Turn, run_agent
 from .panes import NAMES as MULTIPLEXERS, Panes, PanesError
 from .gate import check_commit, pushed
-from .orchestrator import DROPPED, Orchestrator, Store, edit_team, latest_run, new_state, runs_dir
+from .orchestrator import DROPPED, LEAD, Orchestrator, Store, edit_lead, edit_team, latest_run, new_state, runs_dir
 from .server import Dashboard
 
 COLORS = {"dim": "2", "bold": "1", "red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36"}
@@ -143,16 +143,20 @@ async def window(root: Path, cfg: config.Config, args) -> int:
             "tasks": [], "plan": None, "orchestrator": leaders[0], "integration": None, "cost": 0, "tokens": 0,
             "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
     dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"])
-    print(f"Open {paint(dash.url, 'bold')} and tell the orchestrator what to build. Ctrl-C to quit.")
-    if not args.no_open:
-        webbrowser.open(dash.url)
-    code = 0
+    code = None
     try:
         while True:
             on_stop(loop, lambda _: me.cancel())
-            lobby = dash.lobby = {"leaders": leaders, "lead": cfg.leaders()[0], "repo": root.name, "team": [], "size": args.agents,
+            lobby = dash.lobby = {"leaders": leaders, "lead": cfg.leaders()[0], "leader": cfg.orchestrator, "repo": root.name, "team": [], "size": args.agents,
                                   "models": {n: a.model for n, a in cfg.installed().items()}}
             dash.send = lambda kind, text: loop.call_soon_threadsafe(inbox.put_nowait, (kind, text))
+            if code is None:  # only now is it ready to take a click
+                code = 0
+                print(f"Open {paint(dash.url, 'bold')} and tell the orchestrator what to build. Ctrl-C to quit.")
+                if not args.no_open:
+                    webbrowser.open(dash.url)
+            else:
+                print("Ready for the next one. Ctrl-C to quit.")
             while True:
                 kind, text = await inbox.get()
                 if kind == "message":
@@ -164,7 +168,10 @@ async def window(root: Path, cfg: config.Config, args) -> int:
                 elif kind == "team":
                     try:
                         e = json.loads(text)
-                        if e.get("op") == "remove":
+                        if e.get("id") == LEAD and e.get("op") != "add":
+                            edit_lead(cfg.orchestrator, e, lobby["models"])
+                            lobby["lead"] = cfg.leaders()[0]
+                        elif e.get("op") == "remove":
                             lobby["team"] = [m for m in lobby["team"] if m["id"] != e.get("id")]
                         else:
                             edit_team(lobby["team"], e, lobby["models"])
@@ -174,11 +181,11 @@ async def window(root: Path, cfg: config.Config, args) -> int:
             ensure_idle(root)
             state = new_state(root, text, args.time, lobby["team"], lobby["size"])
             code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
+            cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if v or k != "agent"})  # it stays as they left it
             if args.quit:
                 return code
-            print("Ready for the next one. Ctrl-C to quit.")
     except asyncio.CancelledError:
-        return code
+        return code or 0
     finally:
         dash.close()
 
@@ -380,6 +387,8 @@ def cmd_resume(args) -> int:
     for t in s["tasks"]:  # give everything unfinished another go
         if t["status"] != "done" and t["error"] != DROPPED:
             t.update(status="pending", tried=[], revisions=0, conflicts=0, kept_branch="")
+    if args.orchestrator and "lead" in s:
+        s["lead"]["agent"] = ""  # what they ask for now wins over what they chose during the run
     s["status"] = "running" if s["approved"] else "approval" if s["tasks"] else "planning"
     s.update(ended=None, error="")
     return asyncio.run(drive(root, load_config(root, args), store, args))
@@ -477,6 +486,7 @@ def cmd_team(args) -> int:
              "model": args.model, "effort": args.effort, "instructions": args.brief}
         return cmd_send("team", json.dumps(e))
     s = Store.peek(pick_run(root, None))
+    print(f"{paint(LEAD.ljust(18), 'yellow')} designs, tests and reviews {paint('on ' + (s['orchestrator'] or '?'), 'dim')}")
     for m in s.get("team", []):
         if not m.get("gone"):
             todo = [t["title"] for t in s["tasks"] if t["owner"] == m["id"] and t["status"] != "done"]
@@ -660,7 +670,7 @@ def main() -> None:
     running(sp)
     sp = sub.add_parser("say", help="message the orchestrator of the active run")
     sp.add_argument("text", nargs="+")
-    sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID")
+    sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID, set orchestrator")
     sp.add_argument("op", nargs="?", choices=("add", "set", "remove"))
     sp.add_argument("who", nargs="*", help="the new agent's role, or an existing one's id")
     sp.add_argument("-m", "--model", help="which agent does the work: opus, astra, grok, ...")

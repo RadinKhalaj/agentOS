@@ -400,6 +400,45 @@ class EditedTeamTests(Base):
         self.assertIn("second-pair-of-hands", {t["owner"] for t in s["tasks"]})
         self.assertIn("Second pair of hands on a team", "".join(c["prompt"] for c in self.calls() if c["cli"] == "grok"))
 
+    def test_new_orchestrator_takes_over_mid_run(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 1; echo 1 > a.txt"))])
+        edit = {"op": "change", "id": "orchestrator", "model": "grok", "effort": "high", "instructions": "Be strict about typos."}
+        s = self.go_and(self.make(), edit)
+        self.assertEqual((s["status"], s["orchestrator"], s["lead"]["effort"]), ("done", "grok", "high"))
+        led = [c for c in self.calls() if "How the user wants you to lead" in c["prompt"]]
+        self.assertEqual({c["cli"] for c in led}, {"grok"})
+        self.assertGreaterEqual(len(led), 2)  # tests or review of the task, and the final look
+        self.assertIn("Be strict about typos.", led[0]["prompt"])
+
+    def test_orchestrator_swapped_while_it_is_thinking(self):
+        async def run():
+            orch = self.make()
+            real, asked = orch.call, []
+
+            async def call(agent, turn, task=""):
+                asked.append(agent.name)
+                if len(asked) == 1:
+                    await asyncio.sleep(60)
+                return await real(agent, turn, task)
+            orch.call = call
+            job = asyncio.create_task(orch.execute())
+            while not asked:
+                await asyncio.sleep(0.02)
+            orch.submit("team", json.dumps({"op": "change", "id": "orchestrator", "model": "grok"}))
+            await asyncio.wait_for(job, 40)
+            return orch.s, asked
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        s, asked = asyncio.run(run())
+        self.assertEqual((s["status"], asked[1]), ("done", "grok"))
+
+    def test_orchestrator_cannot_be_removed_and_can_be_changed_by_chat(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 1; echo 1 > a.txt"))],
+                     steer=[{**STEER, "change": [{"id": "orchestrator", "model": "astra", "effort": "default"}]}])
+        s = self.go_and(self.make(), {"op": "remove", "id": "orchestrator"}, {"op": "change", "id": "orchestrator", "model": "nope"},
+                        ("message", "let astra lead"))
+        self.assertEqual((s["status"], s["orchestrator"]), ("done", "astra"))
+        self.assertEqual(sum("the orchestrator wasn't changed" in e["text"] for e in self.store.events), 2)
+
     def test_task_that_needed_the_others_waits_and_tries_again(self):
         self.replies(plan=[plan(task("tests", "SH: echo x >> t.txt", verify="test -f lib.txt"),
                                 task("lib", "SH: sleep 3; echo 1 > lib.txt"))])
@@ -506,14 +545,11 @@ class ReviewGateTests(Base):
         orch = self.make()
         orch.cfg.orchestrator.update(agent="opus", fallback=[])
         with mock.patch("agentos.orchestrator.COOLDOWN", 1):
-            real = asyncio.sleep
-
-            async def sleep(n, *a):
-                if (self.fake / "claude.fail").exists() and n > 0.9:  # the limit lifts while we wait
+            def lift(ev):  # the limit lifts while we wait
+                if "waiting" in ev["text"]:
                     (self.fake / "claude.fail").unlink()
-                await real(n, *a)
-            with mock.patch("agentos.orchestrator.asyncio.sleep", sleep):
-                s = self.go(orch)
+            orch.on_event = lift
+            s = self.go(orch)
         self.assertEqual(s["status"], "done", s["error"])
         self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
 
@@ -783,14 +819,17 @@ class WindowTests(Base):
 
         call("/api/lead", "grok")
         call("/api/team", json.dumps({"op": "add", "role": "Painter", "model": "astra"}))
+        call("/api/team", json.dumps({"op": "change", "id": "orchestrator", "instructions": "Keep it small."}))
         d = wait(lambda d: d["lobby"]["team"])
         self.assertEqual((d["state"]["status"], d["lobby"]["lead"]), ("idle", "grok"))
+        self.assertEqual(wait(lambda d: d["lobby"]["leader"]["instructions"])["lobby"]["leader"]["agent"], "grok")
         for name in ("a", "b"):  # one window, one job after another
             call("/api/message", f"build {name}")
             wait(lambda d: d["state"]["status"] == "approval" and d["state"]["goal"] == f"build {name}")
             call("/api/approve", "")
             d = wait(lambda d: d["lobby"] and d["state"]["ended"])
             self.assertEqual((d["state"]["status"], d["state"]["orchestrator"]), ("done", "grok"), d["state"]["error"])
+            self.assertEqual(d["state"]["lead"]["instructions"], "Keep it small.")
             self.assertTrue((self.root / f"{name}.txt").exists())
             time.sleep(1)
 

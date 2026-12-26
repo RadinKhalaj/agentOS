@@ -81,11 +81,14 @@ in the middle of the run.
 - **Add an agent** with a role, a model and a brief. The orchestrator finds work for them.
 - **Click an agent** to change its model, effort, role or brief, or to remove it. Its unfinished work moves to the others,
   who carry on from its files. The last agent can't be removed.
+- **Click the orchestrator** to put another model in charge, change how hard it thinks, or tell it how to lead ("keep the
+  team small", "be strict about accessibility"). This works at any moment, even while it's thinking: the new one takes over
+  with the plan, tests and history intact. It always has to test and review everything, whatever you tell it.
 - **Pick a team size** next to the chat box, or `-n 3` on the command line.
 - Or just say it: "do this with two agents", "put Grok on the frontend".
 
 From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
-`agentos team remove ID`.
+`agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`.
 
 ### From the terminal
 
@@ -183,6 +186,7 @@ same file at `~/.config/agentos/config.toml` (Windows: `%APPDATA%\agentos\config
 ```toml
 [orchestrator]
 agent = "openai"                      # or leave it on "auto"
+instructions = "Keep the team small"  # how it should lead
 
 [run]
 max_agents = 8                        # the most the orchestrator may hire

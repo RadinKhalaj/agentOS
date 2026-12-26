@@ -43,7 +43,7 @@ REMOVED = {"run.max_parallel": "it's now run.max_agents: the orchestrator picks 
            "run.review": "every change is now tested and reviewed by the orchestrator before it is merged"}
 
 DEFAULTS = {
-    "orchestrator": {"agent": "auto", "fallback": ["auto"]},
+    "orchestrator": {"agent": "auto", "fallback": ["auto"], "effort": "", "instructions": ""},
     "run": {
         "max_agents": 8,
         "max_revisions": 2,
@@ -97,6 +97,8 @@ TEMPLATE = """\
 agent = "auto"          # designs the team, writes the tests, reviews every change. Any agent below, from any
                         # vendor: "opus", "astra", "neon", "grok"... "auto" = the best one you have installed
 fallback = ["auto"]     # who takes over if it's rate limited. "auto" = any other; [] = wait for it instead
+effort = ""             # how hard it thinks: "low", "medium" or "high". Empty = as set for that agent below
+instructions = ""       # how you want it to lead, e.g. "Keep the team small. Be strict about accessibility."
 
 [run]
 max_agents = 8          # ceiling on team size; the orchestrator decides how many it actually needs
@@ -204,6 +206,8 @@ def build(data: dict) -> Config:
             want = type(DEFAULTS[section][key])
             if not (isinstance(val, want) or (want is int and type(val) is float)):
                 raise ConfigError(f"{section}.{key} should be {want.__name__}, got {val!r}")
+    if data["orchestrator"]["effort"] not in ("", "low", "medium", "high"):
+        raise ConfigError('orchestrator.effort must be "low", "medium" or "high"')
     if data["run"]["autonomy"] not in ("guarded", "yolo"):
         raise ConfigError('run.autonomy must be "guarded" or "yolo"')
     if data["run"]["land"] not in ("auto", "manual"):

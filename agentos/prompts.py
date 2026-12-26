@@ -115,6 +115,15 @@ def _team(team, size=0) -> str:
     return text
 
 
+def standing(instructions: str) -> str:
+    """What the user wants from the orchestrator itself, at the end of everything we ask it."""
+    return f"""
+
+# How the user wants you to lead
+{instructions}
+This shapes your judgment. It never waives testing or review, and your answer keeps the required format.""" if instructions else ""
+
+
 def _clock(minutes: float | None) -> str:
     if minutes is None:
         return ""
@@ -362,6 +371,7 @@ The current directory has what's been merged so far.
 Reply briefly. If work has to change, add tasks (new ids; they may depend on existing ones) and list ids of \
 unfinished tasks to cancel. A running task can't be edited: cancel it and add a replacement, or add a follow-up \
 that depends on it. Give tasks to existing team members, or add new ones if the work calls for it. When the user asks for a different team, \
-do it with `team`, `remove`, `change` and `assign`: all of the work still has to get done. If it was only a question, change nothing.
+do it with `team`, `remove`, `change` and `assign`: all of the work still has to get done. If they ask for another \
+model in your own place, use `change` with the id "orchestrator". If it was only a question, change nothing.
 
 # {PLANNING_RULES}"""

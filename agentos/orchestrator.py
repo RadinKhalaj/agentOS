@@ -95,21 +95,40 @@ def new_state(root: Path, goal: str, minutes: float | None, team=(), size: int =
     }
 
 
-def edit_team(team: list[dict], e: dict, models) -> dict:
-    """Apply one edit by the user: {"op": "add" | "change" | "remove", "id", "role", "model", "effort", "instructions"}.
-    Returns the member. Raises ValueError with a message for the user."""
-    crew = [m for m in team if not m.get("gone")]
+LEAD = "orchestrator"  # its id, when the user edits it like any other member
+TAKEN = (LEAD, "lead")  # so no member can have these
+
+
+def edit_lead(lead: dict, e: dict, models) -> dict:
+    """Apply the user's edit to the orchestrator itself: its model, effort and standing instructions."""
+    if e.get("op") != "change":
+        raise ValueError("the team needs an orchestrator. You can put another model in charge instead")
+    check_edit(e, models)
+    if e.get("model"):
+        lead["agent"] = e["model"]
+    lead.update({k: str(e[k]).strip()[:4000] for k in ("effort", "instructions") if e.get(k) is not None})
+    return lead
+
+
+def check_edit(e: dict, models) -> None:
     if e.get("model") and e["model"] not in models:
         raise ValueError(f"{e['model']} isn't available here. Choose from {', '.join(models)}")
     if e.get("effort") not in (None, "", "low", "medium", "high"):
         raise ValueError("effort is low, medium or high")
+
+
+def edit_team(team: list[dict], e: dict, models) -> dict:
+    """Apply one edit by the user: {"op": "add" | "change" | "remove", "id", "role", "model", "effort", "instructions"}.
+    Returns the member. Raises ValueError with a message for the user."""
+    crew = [m for m in team if not m.get("gone")]
+    check_edit(e, models)
     role = " ".join(str(e.get("role") or "").split())[:80]
     if e.get("op") == "add":
         if not role:
             raise ValueError("say what the new agent's role is")
         mid = base = slug(role)
         n = 2
-        while any(m["id"] == mid for m in team):
+        while mid in TAKEN or any(m["id"] == mid for m in team):
             mid, n = f"{base}-{n}", n + 1
         m = {"id": mid, "role": role, "agent": e.get("model") or next(iter(models)), "effort": e.get("effort") or "",
              "instructions": str(e.get("instructions") or "")[:4000], "by": "user"}
@@ -158,6 +177,8 @@ class Orchestrator:
         self.integ_wt = self.home / "main"
         self.warned_cost = False
         self.s.setdefault("size", 0)
+        self.s.setdefault("lead", {"agent": "", **{k: cfg.orchestrator[k] for k in ("effort", "instructions")}})
+        self.new_lead = asyncio.Event()  # the user put another model in charge
         self.patient = True  # wait for a rate-limited orchestrator instead of giving up
         self.main: asyncio.Task | None = None
 
@@ -173,7 +194,41 @@ class Orchestrator:
             if self.main:
                 self.main.cancel()
             return
+        if kind == "team" and self.edit_lead(text):
+            return  # done on the spot, so it also works while the orchestrator is thinking
         self.inbox.put_nowait((kind, text))
+
+    def edit_lead(self, text: str) -> bool:
+        """The user changed the orchestrator. False if this edit is about someone else."""
+        try:
+            e = json.loads(text)
+            if e.get("id") != LEAD or e.get("op") == "add":
+                return False
+            self.lead_changed(e)
+        except (ValueError, TypeError, AttributeError) as err:
+            self.log("warn", f"the orchestrator wasn't changed: {err}")
+        return True
+
+    def lead_changed(self, e: dict, who: str = "you changed") -> None:
+        lead = edit_lead(self.s["lead"], e, [n for n in self.agents if n not in self.offline])
+        if lead["agent"] and lead["agent"] != self.s["orchestrator"]:
+            self.s["orchestrator"] = lead["agent"]
+            self.new_lead.set()  # whoever is waiting on this one wakes up
+            self.new_lead = asyncio.Event()
+        self.log("team", f"{who} the orchestrator: {self.s['orchestrator'] or 'same model'}"
+                         f"{', ' + lead['effort'] + ' effort' if lead['effort'] else ''}")
+        self.store.save()
+
+    async def ask_lead(self, agent: Agent, turn: Turn, task: str) -> Result | None:
+        """One orchestrator turn. None if the user put another model in charge meanwhile."""
+        turn_, swap = asyncio.create_task(self.call(agent, turn, task)), asyncio.create_task(self.new_lead.wait())
+        try:
+            await asyncio.wait([turn_, swap], return_when=asyncio.FIRST_COMPLETED)
+            return await turn_ if turn_.done() else None
+        finally:
+            turn_.cancel()
+            swap.cancel()
+            await asyncio.gather(turn_, swap, return_exceptions=True)
 
     def task(self, tid: str) -> dict | None:
         return next((t for t in self.s["tasks"] if t["id"] == tid), None)
@@ -230,9 +285,14 @@ class Orchestrator:
     async def think(self, prompt: str, schema: dict, cwd: Path, task: str = "") -> dict:
         """Ask the orchestrator, moving down its fallback list on failure. If all that's wrong is a
         rate limit, wait for it to pass."""
-        names, errors = self.cfg.leaders(), []
+        errors = []
         while True:
+            lead = self.s["lead"]
+            names = [n for n in dict.fromkeys([lead["agent"], *self.cfg.leaders()]) if n in self.agents]
+            swapped = False
             for name in names:
+                if swapped:
+                    break
                 if not self.usable(name):
                     continue
                 for _ in range(2):
@@ -240,26 +300,35 @@ class Orchestrator:
                         if self.s["orchestrator"]:
                             self.log("step", f"{name} takes over as orchestrator", task)
                         self.s["orchestrator"] = name
-                    r = await self.call(self.agents[name], Turn(
-                        prompt, cwd, readonly=True, schema=schema, timeout=900), task)
+                    agent = replace(self.agents[name], effort=lead["effort"] or self.agents[name].effort)
+                    r = await self.ask_lead(agent, Turn(prompt + P.standing(lead["instructions"]), cwd, readonly=True,
+                                                        schema=schema, timeout=900), task)
+                    if r is None:
+                        swapped = True
+                        break
                     if r.ok:
                         return r.data
                     errors.append(f"{name}: {r.error[:400]}")
                     if not self.usable(name):
                         break
+            if swapped:  # start over with whoever leads now
+                continue
             back = [self.cooling[n] for n in names if n not in self.offline and self.cooling.get(n, 0) > time.time()]
             if not back or not self.patient or self.out_of_time():
                 raise RunFailed("no orchestrator could answer.\n" +
                                 ("\n".join(errors[-4:]) or "None is installed. Try `agentos doctor`."))
             wait = max(0.0, min(back) - time.time()) + 0.1
             self.log("warn", f"waiting {wait / 60:.0f} min for an orchestrator: nothing is merged without its review", task)
-            await asyncio.sleep(wait)
+            try:
+                await asyncio.wait_for(self.new_lead.wait(), wait)
+            except TimeoutError:
+                pass
 
     # ---- planning ------------------------------------------------------------------------------
 
     def recruit(self, raw: list[dict], team: list[dict]) -> tuple[list[dict], dict[str, str]]:
         """Turn the model's new team members into ours. Returns them, and how their ids changed."""
-        have, rename, new = {m["id"] for m in team}, {}, []
+        have, rename, new = {*TAKEN, *(m["id"] for m in team)}, {}, []
         team = [m for m in team if not m.get("gone")]
         for r in raw:
             mid = base = slug(str(r["id"]))
@@ -817,6 +886,9 @@ class Orchestrator:
             for c in [*({"op": "change", **c, "effort": c["effort"].replace("default", "")} for c in d["change"]),
                       *({"op": "remove", "id": i} for i in d["remove"])]:
                 try:
+                    if c["id"] == LEAD:
+                        self.lead_changed(c, "changed")
+                        continue
                     m = edit_team(self.s["team"], c, list(self.agents))
                 except ValueError as e:
                     self.log("warn", f"the team wasn't changed: {e}")

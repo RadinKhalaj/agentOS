@@ -148,7 +148,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
     <div id="players"></div><button class="btn" id="add" hidden>Add an agent</button></div>
   <div id="rail" hidden></div>
   <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><button class="btn" id="askabout">Ask the orchestrator about this</button></header>
-    <form id="edit" hidden><label class="wide">Role<input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
+    <form id="edit" hidden><label class="wide" id="rolebox">Role<input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
       <label>Runs on<select id="emodel"></select></label><label>Thinks<select id="eeffort"><option value="">as usual</option><option value="low">quickly</option><option value="medium">normally</option><option value="high">hard</option></select></label>
       <label class="wide">Brief<textarea id="ebrief" placeholder="What to focus on, what to avoid"></textarea></label>
       <div class="acts wide"><button class="btn go" id="esave">Save changes</button><button class="btn" type="button" id="eremove">Remove from the team</button></div></form>
@@ -277,13 +277,15 @@ function closer() {
   if (adding && !editable()) look = null
   $("look").hidden = !look; if (!look) return
   // Fill the form when it opens, not on every update, or it would undo what's being typed.
-  const form = $("edit"), can = editable() && (adding || m && !m.gone)
+  const boss = look === "lead", mine = boss ? { ...(lobby ? lobby.leader : S.lead), agent: S.orchestrator } : m
+  const form = $("edit"), can = boss ? live && connected && !!(lobby || S.lead && !S.ended) : editable() && (adding || m && !m.gone)
   if (can && form.dataset.for !== look) {
     form.dataset.for = look; $("emodel").replaceChildren(...Object.entries(models()).map(([n, x]) => new Option(`${n} (${x})`, n)))
-    $("erole").value = m?.role || ""; $("emodel").value = m?.agent || $("emodel").options[0]?.value; $("eeffort").value = m?.effort || ""; $("ebrief").value = m?.instructions || ""
+    $("erole").value = m?.role || ""; $("emodel").value = mine?.agent || $("emodel").options[0]?.value; $("eeffort").value = mine?.effort || ""; $("ebrief").value = mine?.instructions || ""
+    $("rolebox").hidden = boss; $("erole").required = !boss; $("ebrief").placeholder = boss ? "How to lead: keep the team small, be strict about accessibility" : "What to focus on, what to avoid"
   }
   form.hidden = !can; if (!can) form.dataset.for = ""
-  $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = adding || crew().length < 2 && S.status !== "idle"; $("log").hidden = adding || S.status === "idle"
+  $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = boss || adding || crew().length < 2 && S.status !== "idle"; $("log").hidden = adding || S.status === "idle"
   set($("who"), adding ? "Add an agent" : m ? m.role : "Orchestrator")
   set($("what"), adding ? "The orchestrator finds work for them and checks everything they do." : m ? [m.agent, m.effort && m.effort + " effort", "takes orders only from the orchestrator"].filter(Boolean).join(", ") : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything`)
   $("askabout").hidden = !m || !live || S.status === "idle"
@@ -388,7 +390,7 @@ $("askabout").onclick = () => { $("text").value = `About the ${$("who").textCont
 $("welcome").prepend(document.querySelector(".mark").cloneNode(true)); $("welcome").querySelectorAll(".mark path").forEach((p, i) => p.style.setProperty("--i", i + 1))
 $("add").onclick = () => { open("+"); $("erole").focus() }
 $("edit").onsubmit = async e => { e.preventDefault(); const adding = look === "+"
-  await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : look, role: $("erole").value, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
+  await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : look === "lead" ? "orchestrator" : look, role: $("erole").value, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
 $("eremove").onclick = async () => { await post("team", JSON.stringify({ op: "remove", id: look })); shut() }
 $("size").onchange = e => post("size", e.target.value)
 $("leads").onchange = e => post("lead", e.target.value)
