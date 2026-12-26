@@ -60,12 +60,24 @@ def wait(what: str, ready, seconds: int = 60):
 
 
 def see(text: str, seconds: int = 60):
-    return wait(f"it says {text!r}", lambda: next((s for s in screen() if text.lower() in s[0].lower()), None), seconds)
+    return wait(f"it says {text!r}", lambda: next((s for s in screen() if re.search(rf"\b{re.escape(text)}", s[0], re.I)), None), seconds)
 
 
 def tap(text: str) -> None:
     _, x, y, _ = see(text)
     adb("shell", "input", "tap", str(x), str(y))
+
+
+def write(text: str) -> None:
+    """Into the only field on the screen, once it takes text: an emulator can be slow to get there."""
+    def ready():
+        x, y = next((s[1:3] for s in screen() if s[3] == "android.widget.EditText"), (0, 0))
+        if x:
+            adb("shell", "input", "tap", str(x), str(y))
+            time.sleep(1)
+        return "mInputShown=true" in adb("shell", "dumpsys", "input_method")
+    wait("the keyboard is up", ready)
+    adb("shell", "input", "text", text)
 
 
 def noted(text: str):
@@ -86,9 +98,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 
     adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain", "-n", f"{APP}/.Main", "--es", "android.intent.extra.TEXT", f"'Join us: {link}'")
     see("Join the session")
-    field = next(s for s in screen() if s[3] == "android.widget.EditText")
-    adb("shell", "input", "tap", str(field[1]), str(field[2]))
-    adb("shell", "input", "text", "Bo")
+    write("Bo")
+    see("Bo")
     shot("2-join")
     adb("shell", "input", "keyevent", "ENTER")
     wait("Bo is in", lambda: any(p.name == "Bo" for p in dash.share.guests.values()))
@@ -100,9 +111,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     tap("Use my API key")
     see("Models to use")
     adb("emu", "screenrecord", "screenshot", str(shots.resolve() / "4-key.png"), check=False)  # the app keeps it out of normal screenshots
-    field = next(s for s in screen() if s[3] == "android.widget.EditText")
-    adb("shell", "input", "tap", str(field[1]), str(field[2]))
-    adb("shell", "input", "text", "sk-ant-wrong")
+    write("sk-ant-wrong")
     adb("shell", "input", "keyevent", "BACK")  # the keyboard
     tap("Save")
     see("That key doesn't work")
