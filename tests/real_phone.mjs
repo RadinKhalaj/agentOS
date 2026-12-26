@@ -83,7 +83,7 @@ try {
   const [kind, said, who] = await ask("heard")
   assert(kind === "message" && who === "Bo" && said.startsWith("Look at the attached files.") && said.endsWith("- .agentos/files/our idea.txt"), said)
   assert.deepEqual(await ask("file"), [["our idea.txt", "a duck"]])
-  assert.equal(await inside.locator("#clips > span").count(), 0)
+  await inside.locator("#clips > span").waitFor({ state: "detached" })
   ok("sent a file")
   await inside.locator("#mineown").click()
   await see("In use")
