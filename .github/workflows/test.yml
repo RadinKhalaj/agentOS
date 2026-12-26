@@ -37,11 +37,11 @@ jobs:
       - run: cd tests && PYTHONPATH=.. python -m unittest -v test_agentos.SandboxTests
         env:
           AGENTOS_TEST_IMAGE: default
+      - run: python tests/real_osv.py
       - run: |  # a real tunnel, the way a network without UDP gets one
           curl -sSfL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x /usr/local/bin/cloudflared
           python tests/real_tunnel.py
-      - run: python tests/real_osv.py
 
   windows-clis:  # the vendors' real launchers, which differ from our fakes
     runs-on: windows-latest
