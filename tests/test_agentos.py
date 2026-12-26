@@ -17,6 +17,7 @@ from unittest import mock
 
 from agentos import config
 from agentos import gitops as g
+from agentos import app as desktop
 from agentos import panes, share, system
 from agentos.adapters import ADAPTERS, LIMITED, OFFLINE, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
@@ -1071,6 +1072,74 @@ class ShareTests(Base):
         self.assertIn("Bo, a teammate of the user, says: make it blue", asked[0])
         self.assertIn("Zoë, a teammate of the user, says: make it red", asked[1])
         self.assertEqual([c["by"] for c in s["chat"] if c["who"] == "you"], ["Bo", "Zoë"])
+
+
+class AppTests(Base):
+    """The start screen of the desktop app. tests/real_app.py tries the icon and the window."""
+
+    def setUp(self):
+        super().setUp()
+        home = mock.patch.object(desktop.Path, "home", return_value=self.tmp)
+        home.start()
+        self.addCleanup(home.stop)
+        self.app = desktop.App()
+        self.addCleanup(self.app.close)
+
+    def test_projects_open_close_and_continue(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 30"))])
+        call = lambda link, path, text=None: ShareTests.call(self, link, path, text)  # noqa: E731
+        url = self.app.act("new", {"name": "My game!"})["url"]
+        root = self.tmp / "AgentOS" / "My game"
+        d = call(url, "/api/state")
+        self.assertEqual((d["state"]["status"], d["home"]), ("idle", self.app.url))
+        self.assertEqual(self.app.act("open", {"path": str(root)})["url"], url)  # not a second one
+        self.assertEqual([(p["name"], p["unfinished"]) for p in desktop.projects()], [("My game", False)])
+        call(url, "/api/message", "a game")
+
+        def until(status):
+            for _ in range(200):
+                if call(url, "/api/state")["state"]["status"] == status:
+                    return
+                time.sleep(0.1)
+            self.fail(f"never {status}")
+        until("approval")
+        call(url, "/api/approve", "")
+        until("running")
+        self.app.open[str(desktop.existing(str(root)))].close()
+        p = desktop.projects()[0]
+        self.assertEqual((p["goal"], p["status"], p["unfinished"]), ("a game", "stopped", True))
+        url = self.app.act("open", {"path": p["path"], "resume": True})["url"]
+        until("running")
+
+    def test_what_cannot_be_opened_is_explained(self):
+        (self.tmp / "plain").mkdir()
+        for kind, d, why in (("new", {"name": " ../ "}, "a name"), ("open", {"path": "nope"}, "doesn't exist"),
+                             ("open", {"path": str(self.tmp / "plain")}, "isn't a git project")):
+            with self.assertRaisesRegex(desktop.AppError, why):
+                self.app.act(kind, d)
+        g.git(self.tmp, "init", "-q")
+        with self.assertRaisesRegex(desktop.AppError, "home folder"):
+            self.app.act("open", {"path": str(self.tmp / "plain")})
+        g.ensure_commit(self.root)
+        g.git(self.root, "checkout", "-q", "--detach")
+        with self.assertRaisesRegex(desktop.AppError, "HEAD is detached"):
+            self.app.act("open", {"path": str(self.root)})
+        ShareTests.refused(self, 403, self.app.base + "/#wrong", "/api/home")
+
+    call = lambda self, *a, **k: ShareTests.call(self, *a, **k)  # noqa: E731
+
+    def test_icons(self):
+        desktop.mac_app(self.tmp / "AgentOS.app", ["/some where/python", "-m", "agentos", "app"])
+        script = (self.tmp / "AgentOS.app/Contents/MacOS/AgentOS").read_text(encoding="utf-8")
+        self.assertIn("exec '/some where/python' -m agentos app", script)
+        self.assertTrue((self.tmp / "AgentOS.app/Contents/Resources/icon.icns").read_bytes().startswith(b"icns"))
+        if sys.platform == "linux":
+            with mock.patch("agentos.app.shutil.which", return_value=None), mock.patch.dict(os.environ, {"XDG_DATA_HOME": ""}):
+                (self.tmp / "Desktop").mkdir()
+                made = desktop.install()
+                self.assertEqual(len(made), 2)
+                self.assertIn('"agentos" "app"', made[0].read_text())
+                self.assertEqual(desktop.uninstall(), made)
 
 
 class PaneTests(Base):

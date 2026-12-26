@@ -43,6 +43,7 @@ class Dashboard:
         self.lobby: dict | None = None  # set while waiting for a goal: who can lead, and who is going to
         self.host = host or "The host"
         self.sharable = sharable
+        self.home = os.environ.pop("AGENTOS_HOME", "")  # the desktop app's start screen, if that is where we came from
         self.people = People()
         self.share = Share(lambda address: self.serve(address, 0, guests=True))
         self.httpd = self.serve("127.0.0.1", port)
@@ -60,6 +61,8 @@ class Dashboard:
                  "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000]}
         if role == HOST and self.sharable:
             extra["share"] = self.share.state
+        if role == HOST:
+            extra["home"] = self.home
         return f'{{"state":{store.snapshot},{json.dumps(extra)[1:]}'.encode()
 
     def serve(self, address: str, port: int, guests: bool = False) -> Server:

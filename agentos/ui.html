@@ -154,7 +154,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <h1 id="goal">AgentOS</h1>
   <span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
   <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
-  <span id="here" aria-label="Here now"></span><button class="btn" id="share" hidden>Share</button><button class="btn" id="stop" hidden>Stop</button>
+  <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="share" hidden>Share</button><button class="btn" id="stop" hidden>Stop</button>
 </header>
 <div id="stage">
   <div id="hall"><svg id="wires" aria-hidden="true"></svg><svg id="links" aria-hidden="true"></svg>
@@ -185,7 +185,7 @@ const $ = id => document.getElementById(id), token = location.hash.slice(1)
 const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", merging: "merging" }
 const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, skew = 0, me = localStorage.getItem("agentos-name") || ""
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, home = "", leaving = false, skew = 0, me = localStorage.getItem("agentos-name") || ""
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -422,6 +422,7 @@ function draw() {
   stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${S.tokens < 1000 ? S.tokens : (S.tokens / 1000).toFixed(0) + "k"} tokens`)
+  $("home").hidden = !home && !(role && role !== "host" && inApp); set($("home"), home ? "Projects" : "Leave")
   $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
@@ -448,7 +449,7 @@ async function poll() {
   try {
     const d = await api("/api/state?since=" + events.length)
     if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
-    S = d.state; live = d.live; lobby = d.lobby; role = d.role; host = d.host; here = d.people; share = d.share || null; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
+    S = d.state; live = d.live; lobby = d.lobby; role = d.role; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
     if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = true; return }
@@ -459,6 +460,11 @@ async function poll() {
   }
   setTimeout(poll, 1000)
 }
+/* ---- the desktop app ---- */
+const inApp = matchMedia("(display-mode: standalone)").matches && history.length > 1
+$("home").onclick = () => { leaving = true; if (home) location.href = home; else history.back() }
+addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.status !== "idle" && !leaving) e.preventDefault() })
+
 /* ---- working together ---- */
 const guest = () => role ? role !== "host" : !["127.0.0.1", "localhost"].includes(location.hostname)
 let sharebusy = false

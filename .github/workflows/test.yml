@@ -36,3 +36,7 @@ jobs:
           python-version: "3.13"
       - run: npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli @xai-official/grok
       - run: python tests/real_launchers.py
+      - run: |  # the desktop app: a real icon and a real window
+          git config --global user.name Tester; git config --global user.email tester@example.com
+          pip install .
+          python tests/real_app.py

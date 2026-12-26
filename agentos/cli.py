@@ -20,7 +20,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, config
+from . import __version__, app, config
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
@@ -390,6 +390,7 @@ def cmd_run(args) -> int:
         print("Empty repository: created an initial commit to branch from.")
     if g.out(root, "status", "--porcelain", "--ignore-submodules"):
         print(paint("You have uncommitted changes. Agents start from the last commit and won't see them.", "yellow"))
+    app.remember(root)
     args.quit = False
     if not goal:
         return asyncio.run(window(root, cfg, args))
@@ -527,6 +528,21 @@ def cmd_team(args) -> int:
             todo = [t["title"] for t in s["tasks"] if t["owner"] == m["id"] and t["status"] != "done"]
             print(f"{paint(m['id'].ljust(18), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'], 'dim')}"
                   f"{'  ' + plain('; '.join(todo)) if todo else ''}")
+    return 0
+
+
+def cmd_app(args) -> int:
+    return app.run()
+
+
+def cmd_desktop(args) -> int:
+    if args.remove:
+        for place in app.uninstall():
+            print(f"removed {place}")
+        return 0
+    for place in app.install():
+        print(f"added {place}")
+    print("Open AgentOS from its icon. It's also in your system's list of apps.")
     return 0
 
 
@@ -725,6 +741,9 @@ def main() -> None:
     sp.add_argument("goal", nargs="*", help="what to build")
     sp.add_argument("-f", "--file", help="read the goal from a file, such as the hackathon brief")
     running(sp)
+    sub.add_parser("app", help="open AgentOS in its own window, starting with your projects")
+    sp = sub.add_parser("desktop", help="put an AgentOS icon on your desktop")
+    sp.add_argument("--remove", action="store_true", help="take it off again")
     sp = sub.add_parser("resume", help="continue a stopped, failed or partial run")
     sp.add_argument("id", nargs="?")
     running(sp)
@@ -765,12 +784,12 @@ def main() -> None:
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
     commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "ui": cmd_ui,
-                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "pre-push": cmd_pre_push,
+                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
     try:
         sys.exit(commands[args.cmd](args))
-    except (Fail, g.GitError, config.ConfigError, system.LaunchError) as e:
+    except (Fail, g.GitError, config.ConfigError, system.LaunchError, app.AppError) as e:
         sys.exit(f"agentos: {e}")
     except KeyboardInterrupt:
         sys.exit(130)

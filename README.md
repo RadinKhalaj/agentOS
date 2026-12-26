@@ -49,7 +49,18 @@ don't have `pipx`:
 py -m pip install --user pipx; py -m pipx ensurepath
 ```
 
-Then, in your project's repo:
+Then put it on your desktop:
+
+```bash
+agentos desktop
+```
+
+That adds an AgentOS icon on Windows, macOS or Linux. It opens a window that starts with your projects: make a new one, open
+or continue one, or paste a link to join a teammate's session. The window uses Edge or Chrome; without either it opens in
+your normal browser. Closing it stops your agents, and you can continue where they left off. `agentos desktop --remove`
+takes the icon away.
+
+If you'd rather use a terminal, in your project's repo:
 
 ```bash
 agentos init
@@ -119,6 +130,9 @@ people write at once, the orchestrator handles the messages one after the other,
 - **From anywhere** goes through a free [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/),
   which needs no account. Install it once: `winget install --id Cloudflare.cloudflared` or `brew install cloudflared`.
 
+Teammates who have AgentOS themselves can also paste the link under **Join a teammate's session** in the desktop app. They
+don't need any agents or logins for that.
+
 There is a second link for people who should only watch, such as judges. Only the host can stop the run or the sharing.
 Stopping the sharing ends both links; sharing again makes new ones.
 
@@ -165,6 +179,7 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 | `agentos check` | have the orchestrator test and review commits you haven't pushed yet |
 | `agentos land` | merge a run that finished with gaps |
 | `agentos ui` | look back at the last run |
+| `agentos app` | the desktop app, from a terminal |
 | `agentos clean` | delete leftover branches and worktrees |
 
 ### A pane per agent
@@ -281,6 +296,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | File | |
 |---|---|
 | `talks.py` | conversations between agents |
+| `app.py`, `home.html` | the desktop app: icon, window, start screen |
 | `share.py` | teammates joining the session from their own computers |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
 | `gate.py` | the check before a push |

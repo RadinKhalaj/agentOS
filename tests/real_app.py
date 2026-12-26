@@ -1,0 +1,79 @@
+"""Use the desktop app like a person would: icon, window, new project, close. Needs a desktop, Edge or Chrome, and any agent CLI."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from agentos import app, system  # noqa: E402
+
+NOTE = system.cache_dir() / "app.json"
+
+
+def call(link: str, path: str, body=None):
+    base, token = link.split("/#")
+    req = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"X-Token": token})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=60) as r:
+        return json.loads(r.read())
+
+
+def wait(what: str, ready, seconds: int = 40):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if got := ready():
+                print("ok:", what, flush=True)
+                return got
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(0.5)
+    sys.exit(f"FAILED: {what}")
+
+
+def gone(link: str, path: str) -> bool:
+    try:
+        call(link, path)
+        return False
+    except OSError:
+        return True
+
+
+places = app.install()
+print("icons:", *places)
+assert len(places) == 2 or not system.WINDOWS, places
+if system.WINDOWS:
+    os.startfile(places[0])  # a double-click
+else:
+    subprocess.Popen([sys.executable, "-P", "-m", "agentos", "app"])
+
+
+def home() -> str:
+    d = json.loads(system.read(NOTE))
+    call(link := f"{d['base']}/#{d['token']}", "/api/home")
+    return link
+
+
+start = wait("the icon starts the app", home)
+time.sleep(6)
+assert not call(start, "/api/home")["quit"], "it has no window of its own"
+name = f"real app test {os.getpid()}"
+project = call(start, "/api/new", {"name": name})["url"]
+state = wait("a new project opens", lambda: call(project, "/api/state"))
+assert state["home"] == start and state["state"]["status"] == "idle", state
+assert [p["name"] for p in call(start, "/api/home")["projects"]][0] == name
+subprocess.run([sys.executable, "-P", "-m", "agentos", "app"], timeout=30, check=True)
+assert home() == start, "a second start must not make a second app"
+print("ok: starting it again shows the same app")
+if system.WINDOWS:  # ask every Edge window to close, as the X does
+    subprocess.run(["taskkill", "/IM", Path(app.browser()).name], capture_output=True)
+else:
+    subprocess.run(["pkill", "-TERM", "-f", f"user-data-dir={system.cache_dir() / 'window'}"])
+wait("closing the window ends the app", lambda: gone(start, "/api/home"))
+wait("and the project in it", lambda: gone(project, "/api/state"))
+for p in app.uninstall():
+    print("removed", p)
+assert not any(p.exists() for p in places)
