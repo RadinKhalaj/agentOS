@@ -1,0 +1,233 @@
+"""Git plumbing. Agents only edit files; every commit is made here, under the user's identity."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+
+class GitError(Exception):
+    pass
+
+
+# Matched on addresses and tool names rather than first names: people are called Claude too.
+AI_ID = (r"noreply@anthropic\.com|@openai\.com|chatgpt-codex|gemini-cli|gemini-code-assist|"
+         r"cursoragent@|copilot@|\+copilot@|opencode|devin-ai|noreply@aider")
+AI_LINE = (rf"^[[:space:]]*(co-authored-by|signed-off-by|assisted-by|generated-by):.*({AI_ID})"
+           r"|^[[:space:]]*(🤖[[:space:]]*)?generated (with|by) \[?(claude|codex|gemini|opencode|cursor|copilot|aider)"
+           r"|^[[:space:]]*(claude|codex)-session:")
+_AI_LINE = re.compile(AI_LINE.replace("[[:space:]]", r"\s"), re.I)
+
+HOOK_MARK = "# installed by agentos"
+HOOK = f"""#!/bin/sh
+{HOOK_MARK}: drops AI co-author and "generated with" lines from commit messages
+grep -viE '{AI_LINE}' "$1" > "$1.agentos"
+[ -s "$1.agentos" ] && cat "$1.agentos" > "$1"
+rm -f "$1.agentos"
+exit 0
+"""
+
+# Kept out of `git add -A` through .git/info/exclude, which is local to this clone.
+EXCLUDES = [".agentos/", "node_modules/", "__pycache__/", ".venv/", ".env", ".env.local", ".DS_Store"]
+
+
+def git(cwd: Path, *args: str, check=True, **kw) -> subprocess.CompletedProcess:
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace",
+                       stdin=subprocess.DEVNULL, env={**os.environ, "GIT_EDITOR": "true"}, **kw)
+    if check and p.returncode:
+        raise GitError(f"git {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
+    return p
+
+
+def out(cwd: Path, *args: str) -> str:
+    return git(cwd, *args).stdout.strip()
+
+
+def find_root(cwd: Path) -> Path | None:
+    p = git(cwd, "rev-parse", "--show-toplevel", check=False)
+    return Path(p.stdout.strip()) if p.returncode == 0 else None
+
+
+def clean_message(msg: str) -> str:
+    lines = [ln.rstrip() for ln in msg.strip().splitlines() if not _AI_LINE.search(ln)]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() or "Update"
+
+
+def identity(root: Path) -> str:
+    """'Name <email>' that commits will carry. Raises if unset, or if it belongs to an AI tool."""
+    idents = []
+    for var in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        p = git(root, "-c", "user.useConfigOnly=true", "var", var, check=False)
+        if p.returncode:
+            raise GitError("git doesn't know who you are. Set your name and email first:\n"
+                           '  git config --global user.name "Your Name"\n'
+                           '  git config --global user.email "you@example.com"')
+        idents.append(p.stdout.rsplit(">", 1)[0].strip() + ">")
+    for ident in idents:
+        if re.search(AI_ID, ident, re.I):
+            raise GitError(f"git is set up to commit as {ident}, which would list an AI as a contributor.\n"
+                           "Set user.name and user.email to your own.")
+    return idents[0]
+
+
+def add_excludes(root: Path, extra=()) -> None:
+    path = Path(out(root, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "info" / "exclude"
+    path.parent.mkdir(exist_ok=True)
+    current = path.read_text() if path.exists() else ""
+    missing = [e for e in dict.fromkeys([*EXCLUDES, *extra]) if e not in current.splitlines()]
+    if missing:
+        path.write_text(current.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
+
+
+def install_hook(root: Path) -> str:
+    if git(root, "config", "core.hooksPath", check=False).stdout.strip():
+        return "skipped: this repo uses core.hooksPath (husky or similar)"
+    path = Path(out(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "commit-msg"
+    if path.exists() and HOOK_MARK not in path.read_text(errors="replace"):
+        return "skipped: you already have a commit-msg hook"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(HOOK)
+    path.chmod(0o755)
+    return "installed"
+
+
+def ensure_commit(root: Path) -> bool:
+    """Worktrees need a commit to start from. Returns True if one had to be created."""
+    if git(root, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0:
+        return False
+    # Built from an empty tree, so files the user has staged are neither committed nor disturbed.
+    tree = out(root, "hash-object", "-t", "tree", "-w", "--stdin")
+    sha = out(root, "commit-tree", tree, "-m", "Initial commit")
+    git(root, "update-ref", "HEAD", sha)
+    return True
+
+
+def branch_name(root: Path) -> str:
+    """Current branch, or '' when HEAD is detached."""
+    return git(root, "symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip()
+
+
+def worktree_home(root: Path, run_id: str) -> Path:
+    """Outside the repo, so the project's own test runners and linters never see the copies."""
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agentos"
+    return base / f"{root.name}-{hashlib.sha1(str(root).encode()).hexdigest()[:8]}" / run_id
+
+
+def add_worktree(root: Path, path: Path, branch: str, start: str) -> bool:
+    """Create the worktree, or reuse it (and its branch) if already there. True if newly created."""
+    if (path / ".git").exists():
+        return False
+    git(root, "worktree", "prune")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if git(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).returncode == 0:
+        git(root, "worktree", "add", str(path), branch)
+    else:
+        git(root, "worktree", "add", "-b", branch, str(path), start)
+    return True
+
+
+def remove_worktree(root: Path, path: Path) -> None:
+    if path.exists():
+        git(root, "worktree", "remove", "--force", str(path), check=False)
+        shutil.rmtree(path, ignore_errors=True)
+    git(root, "worktree", "prune", check=False)
+
+
+def delete_branch(root: Path, branch: str) -> None:
+    git(root, "branch", "-D", branch, check=False)
+
+
+def copy_files(root: Path, dest: Path, names: list[str]) -> None:
+    for name in names:
+        src = root / name
+        if src.is_file() and not (dest / name).exists():
+            (dest / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest / name)
+
+
+def _staged(wt: Path) -> bool:
+    return git(wt, "diff", "--cached", "--quiet", check=False).returncode != 0
+
+
+def collapse(wt: Path, branch: str, onto: str) -> str:
+    """Fold everything in the worktree (edits, and any commits the agent made against instructions)
+    into at most one commit of ours on top of the common ancestor with `onto`. Returns that ancestor."""
+    if branch_name(wt) != branch:
+        git(wt, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+    git(wt, "add", "-A")
+    merging = git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0
+    if _staged(wt) or merging:
+        git(wt, "commit", "--no-verify", "-m", f"wip: {branch}")
+    base = out(wt, "merge-base", "HEAD", onto)
+    git(wt, "reset", "--soft", base)
+    if _staged(wt):
+        git(wt, "commit", "--no-verify", "-m", f"wip: {branch}")
+    return base
+
+
+def diff(wt: Path, base: str, limit: int = 60_000) -> tuple[str, str]:
+    """(stat, patch) of the worktree's commit against base; long patches are cut and say so."""
+    stat = out(wt, "diff", "--stat=120", base, "HEAD")
+    patch = git(wt, "diff", base, "HEAD").stdout
+    if len(patch) > limit:
+        patch = patch[:limit] + f"\n[... cut: {len(patch) - limit} more characters. Read the files directly for the rest.]"
+    return stat, patch
+
+
+def scrub(wt: Path) -> None:
+    """Drop uncommitted leftovers in one of our worktrees. Ignored files (node_modules, .env) stay."""
+    git(wt, "reset", "--hard")
+    git(wt, "clean", "-fdq")
+
+
+def conflict_markers(wt: Path, files: list[str]) -> list[str]:
+    bad = []
+    for name in files:
+        path = wt / name
+        if path.is_file() and re.search(r"^(<{7}|>{7}) ", path.read_text(errors="replace"), re.M):
+            bad.append(name)
+    return bad
+
+
+def integrate(wt: Path, branch: str, integ_wt: Path, integ: str, message: str) -> tuple[str, list[str] | str]:
+    """Land a task on the integration branch as a single commit.
+
+    Returns ("ok", ""), ("conflict", files) with markers left in the worktree, or ("hook", output).
+    """
+    collapse(wt, branch, integ)
+    p = git(wt, "merge", "--no-verify", "--no-edit", integ, check=False)
+    if p.returncode:
+        files = out(wt, "diff", "--name-only", "--diff-filter=U").splitlines()
+        if not files:
+            raise GitError(f"merge failed: {(p.stderr or p.stdout).strip()}")
+        return "conflict", files
+    git(wt, "reset", "--soft", integ)
+    if _staged(wt):
+        p = git(wt, "commit", "-m", clean_message(message), check=False)
+        if p.returncode:
+            return "hook", (p.stdout + p.stderr).strip()[-4000:]
+    scrub(integ_wt)
+    git(integ_wt, "merge", "--ff-only", branch)
+    return "ok", ""
+
+
+def land(root: Path, base_branch: str, integ: str, title: str) -> str:
+    """Bring the finished work into the user's branch. Never touches uncommitted changes:
+    git itself refuses if they overlap."""
+    here = branch_name(root)
+    if here != base_branch:
+        raise GitError(f"you're on {here or 'a detached HEAD'}, but this run started from {base_branch}. "
+                       f"Switch to {base_branch} and run `agentos land`.")
+    n = out(root, "rev-list", "--count", f"HEAD..{integ}")
+    if n == "0":
+        return "nothing new to land"
+    p = git(root, "merge", "--ff", "--no-edit", "-m", clean_message(title), integ, check=False)
+    if p.returncode:
+        reason = (p.stderr + p.stdout).strip()
+        git(root, "merge", "--abort", check=False)
+        raise GitError(f"could not merge {integ} into {base_branch}:\n{reason}")
+    return f"{n} commit{'s' if n != '1' else ''} landed on {base_branch}"

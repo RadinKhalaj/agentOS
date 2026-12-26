@@ -1,0 +1,440 @@
+"""One adapter per agent CLI: how to launch it headless and how to read its output."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import signal
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from .config import Agent
+
+LIMITED = re.compile(
+    r"rate.?limit|usage limit|hit your .{0,30}limit|limit reached|quota|resource.?exhausted"
+    r"|overloaded|too many requests|\b429\b|\b529\b", re.I)
+OFFLINE = re.compile(
+    r"not logged in|log ?in again|please run /login|codex login|invalid.{0,10}api.?key|api key not valid"
+    r"|authentication.?(error|failed)|unauthorized|\b401\b|model.{0,40}(not found|does not exist|not supported)"
+    r"|no access to model|set an auth method", re.I)
+
+
+@dataclass
+class Turn:
+    """One request to an agent."""
+    prompt: str
+    cwd: Path
+    readonly: bool = False
+    schema: dict | None = None
+    session: str | None = None
+    autonomy: str = "guarded"
+    timeout: float = 1800
+
+
+@dataclass
+class Result:
+    ok: bool = False
+    text: str = ""
+    data: dict | None = None
+    session: str | None = None
+    cost: float = 0.0
+    tokens: int = 0
+    error: str = ""
+    finished: bool = False  # the CLI reported a proper end of turn
+    chunks: list[str] = field(default_factory=list)
+
+    @property
+    def limited(self) -> bool:
+        return not self.ok and bool(LIMITED.search(self.error))
+
+    @property
+    def offline(self) -> bool:
+        return not self.ok and not self.limited and bool(OFFLINE.search(self.error))
+
+
+Emit = Callable[[str, str], None]  # (kind, text); kind is "text", "tool", "warn" or "session"
+
+
+def _short(value, n=300) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _tool_line(name: str, args) -> str:
+    if isinstance(args, dict):
+        for key in ("command", "file_path", "filePath", "path", "pattern", "query", "url", "description"):
+            if args.get(key):
+                return f"{name}: {_short(args[key])}"
+    return f"{name}: {_short(args)}" if args else name
+
+
+class Adapter:
+    jsonl = True
+
+    def build(self, a: Agent, t: Turn, tmp: Path) -> tuple[list[str], str]:
+        """Return (argv, stdin)."""
+        raise NotImplementedError
+
+    def parse(self, ev: dict, r: Result, emit: Emit) -> None:
+        raise NotImplementedError
+
+
+class Claude(Adapter):
+    def build(self, a, t, tmp):
+        argv = ["claude", "-p", "--output-format", "stream-json", "--verbose",
+                "--settings", json.dumps({"attribution": {"commit": "", "pr": ""}})]
+        if a.model:
+            argv += ["--model", a.model]
+        if a.effort:
+            argv += ["--effort", a.effort]
+        if t.readonly:
+            argv += ["--tools", "Read,Glob,Grep", "--strict-mcp-config", "--permission-prompts", "none"]
+        elif t.autonomy == "yolo":
+            argv += ["--permission-mode", "bypassPermissions"]
+        else:
+            argv += ["--permission-mode", "auto", "--permission-prompts", "none"]
+        if t.schema:
+            argv += ["--json-schema", json.dumps(t.schema)]
+        if t.session:
+            argv += ["--resume", t.session]
+        return argv, t.prompt
+
+    def parse(self, ev, r, emit):
+        kind = ev.get("type")
+        r.session = ev.get("session_id") or r.session
+        if kind == "assistant":
+            for block in ev.get("message", {}).get("content") or []:
+                if block.get("type") == "text" and block.get("text", "").strip():
+                    emit("text", block["text"])
+                elif block.get("type") == "tool_use" and block.get("name") != "StructuredOutput":
+                    emit("tool", _tool_line(block.get("name", "tool"), block.get("input")))
+        elif kind == "result":
+            r.finished = True
+            r.text = ev.get("result") or ""
+            r.data = ev.get("structured_output")
+            r.cost += ev.get("total_cost_usd") or 0
+            u = ev.get("usage") or {}
+            r.tokens += (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0)
+            if ev.get("is_error"):
+                r.error = r.text or "; ".join(map(str, ev.get("errors") or [])) or ev.get("subtype", "error")
+
+
+class Codex(Adapter):
+    def build(self, a, t, tmp):
+        argv = ["codex", "exec", "--json", "--skip-git-repo-check", "-C", str(t.cwd)]
+        if a.model:
+            argv += ["-m", a.model]
+        if a.effort:
+            argv += ["--effort", a.effort]
+        if t.readonly:
+            argv += ["-s", "read-only"]
+        elif t.autonomy == "yolo":
+            argv += ["--dangerously-bypass-approvals-and-sandbox"]
+        else:  # the sandbox blocks the network by default, which would break npm/pip installs
+            argv += ["-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
+        if t.schema:
+            path = tmp / "schema.json"
+            path.write_text(json.dumps(t.schema))
+            argv += ["--output-schema", str(path)]
+        if t.session:
+            argv += ["resume", t.session]
+        return argv + ["-"], t.prompt
+
+    def parse(self, ev, r, emit):
+        kind = ev.get("type")
+        item = ev.get("item") or {}
+        if kind == "thread.started":
+            r.session = ev.get("thread_id")
+        elif kind == "item.started" and item.get("type") == "command_execution":
+            emit("tool", f"shell: {_short(item.get('command', ''))}")
+        elif kind == "item.completed":
+            if item.get("type") == "agent_message":
+                r.text = item.get("text", "")
+                emit("text", r.text)
+            elif item.get("type") == "file_change":
+                emit("tool", "edit: " + _short(", ".join(c.get("path", "") for c in item.get("changes") or [])))
+        elif kind == "turn.completed":
+            r.finished = True
+            u = ev.get("usage") or {}
+            r.tokens += (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0)
+        elif kind == "turn.failed":
+            r.error = _short((ev.get("error") or {}).get("message") or ev, 1000)
+        elif kind == "error":  # includes transient reconnect notices, so not fatal by itself
+            emit("warn", _short(ev.get("message") or ev))
+
+
+class Gemini(Adapter):
+    def build(self, a, t, tmp):
+        argv = ["gemini", "--skip-trust", "-o", "stream-json"]
+        if a.model:
+            argv += ["-m", a.model]
+        mode = "plan" if t.readonly else "yolo" if t.autonomy == "yolo" else "auto_edit"
+        argv += ["--approval-mode", mode]
+        if t.session:
+            argv += ["--resume", t.session]
+        return argv, t.prompt
+
+    def parse(self, ev, r, emit):
+        kind = ev.get("type")
+        if kind == "init":
+            r.session = ev.get("session_id")
+        elif kind == "message" and ev.get("role") == "assistant":
+            r.chunks.append(ev.get("content") or "")
+        elif kind == "tool_use":
+            self._flush(r, emit)
+            emit("tool", _tool_line(ev.get("tool_name", "tool"), ev.get("parameters")))
+        elif kind == "error":
+            emit("warn", _short(ev.get("message") or ev))
+        elif kind == "result":
+            self._flush(r, emit)
+            r.finished = True
+            r.tokens += (ev.get("stats") or {}).get("total_tokens") or 0
+            if ev.get("status") != "success":
+                r.error = _short((ev.get("error") or {}).get("message") or ev, 1000)
+
+    @staticmethod
+    def _flush(r, emit):
+        """Text arrives as deltas; the message after the last tool call is the answer."""
+        text = "".join(r.chunks).strip()
+        r.chunks.clear()
+        if text:
+            r.text = text
+            emit("text", text)
+
+
+class OpenCode(Adapter):
+    def build(self, a, t, tmp):
+        argv = ["opencode", "run", "--format", "json", "--dir", str(t.cwd)]
+        if a.model:
+            argv += ["-m", a.model]
+        if a.effort:
+            argv += ["--variant", a.effort]
+        if t.readonly:
+            argv += ["--agent", "plan"]
+        elif t.autonomy == "yolo":
+            argv += ["--auto"]
+        if t.session:
+            argv += ["-s", t.session]
+        return argv, t.prompt
+
+    def parse(self, ev, r, emit):
+        r.session = ev.get("sessionID") or r.session
+        kind, part = ev.get("type"), ev.get("part") or {}
+        if kind == "text":
+            r.text = part.get("text", "")
+            emit("text", r.text)
+        elif kind == "tool_use":
+            emit("tool", _tool_line(part.get("tool", "tool"), (part.get("state") or {}).get("input")))
+        elif kind == "step_finish":
+            r.finished = True
+            r.cost += part.get("cost") or 0
+            tok = part.get("tokens") or {}
+            r.tokens += (tok.get("input") or 0) + (tok.get("output") or 0)
+        elif kind == "error":
+            r.error = _short(ev.get("error") or ev, 1000)
+
+
+class Agy(Adapter):
+    """Google Antigravity CLI. Plain text output, so no live tool feed and no session resume."""
+    jsonl = False
+
+    def build(self, a, t, tmp):
+        argv = ["agy", "--output-format", "text"]
+        if a.model:
+            argv += ["--model", a.model]
+        if a.effort:
+            argv += ["--effort", a.effort]
+        if t.readonly:
+            argv += ["--mode", "plan"]
+        elif t.autonomy == "yolo":
+            argv += ["--dangerously-skip-permissions"]
+        else:
+            argv += ["--mode", "auto"]
+        argv += ["--print-timeout", f"{int(t.timeout)}s"]
+        return argv + [*a.args, "-p", t.prompt], ""
+
+
+class Command(Adapter):
+    """Any program: gets the prompt via {prompt_file}, {prompt} or stdin; exit code 0 means success."""
+    jsonl = False
+
+    def build(self, a, t, tmp):
+        path = tmp / "prompt.md"
+        path.write_text(t.prompt)
+        values = {"{prompt_file}": str(path), "{prompt}": t.prompt, "{model}": a.model}
+        argv = []
+        for arg in a.command:
+            for key, val in values.items():
+                if key in arg:
+                    arg = arg.replace(key, val)
+                    break  # never expand placeholders that came from the prompt itself
+            argv.append(arg)
+        uses_prompt = any("{prompt" in arg for arg in a.command)
+        return argv, "" if uses_prompt else t.prompt
+
+
+ADAPTERS: dict[str, Adapter] = {
+    "claude": Claude(), "codex": Codex(), "gemini": Gemini(),
+    "opencode": OpenCode(), "agy": Agy(), "command": Command(),
+}
+
+
+def extract_json(text: str) -> dict | None:
+    """Find the JSON object in a reply from a CLI that has no schema support."""
+    decoder = json.JSONDecoder()
+    best = None
+    pos = text.find("{")
+    while pos != -1:
+        try:
+            obj, end = decoder.raw_decode(text, pos)
+            if isinstance(obj, dict) and (best is None or end - pos > best[0]):
+                best = (end - pos, obj)
+            pos = text.find("{", end)
+        except ValueError:
+            pos = text.find("{", pos + 1)
+    return best[1] if best else None
+
+
+def missing_keys(data, schema: dict) -> list[str]:
+    if not isinstance(data, dict):
+        return list(schema["required"])
+    return [k for k in schema["required"] if k not in data]
+
+
+def kill_group(pid: int, sig=signal.SIGKILL) -> None:
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, shell=False) -> tuple[int | None, str]:
+    """Run a process in its own group. Returns (exit code or None on timeout, stderr tail).
+
+    The whole group is killed at the end, so dev servers an agent left behind can't hold ports or
+    keep our pipes open.
+    """
+    kw = dict(cwd=cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+              stderr=asyncio.subprocess.PIPE, start_new_session=True, limit=64 * 1024 * 1024)
+    proc = await (asyncio.create_subprocess_shell(argv, **kw) if shell
+                  else asyncio.create_subprocess_exec(*argv, **kw))
+    err: list[str] = []
+
+    async def pump(stream, sink):
+        while True:
+            try:
+                line = await stream.readline()
+            except ValueError:  # a single line over the limit
+                continue
+            if not line:
+                return
+            sink(line.decode("utf-8", "replace").rstrip("\n"))
+
+    def keep_err(line):
+        err.append(line)
+        del err[:-60]
+
+    async def feed():
+        try:
+            proc.stdin.write(stdin.encode())
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        proc.stdin.close()
+
+    tasks = [asyncio.create_task(c) for c in (pump(proc.stdout, on_line), pump(proc.stderr, keep_err), feed())]
+    try:
+        try:
+            code = await asyncio.wait_for(proc.wait(), timeout)
+        except asyncio.TimeoutError:
+            code = None
+            kill_group(proc.pid, signal.SIGTERM)
+        # Normally the pipes close with the process; a leftover child can hold them open.
+        await asyncio.wait(tasks, timeout=2)
+        return code, "\n".join(err)
+    except asyncio.CancelledError:
+        kill_group(proc.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(asyncio.shield(proc.wait()), 3)
+        except asyncio.TimeoutError:
+            pass
+        raise
+    finally:
+        kill_group(proc.pid)
+        for task in tasks:
+            task.cancel()
+
+
+async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
+    cli = agent.resolve_cli()
+    if not cli:
+        return Result(error=f"not logged in: no CLI installed for {agent.name} ({', '.join(agent.cli)})")
+    adapter = ADAPTERS[cli]
+    prompt = turn.prompt
+    if turn.schema and cli not in ("claude", "codex"):
+        prompt += ("\n\nReply with ONLY one JSON object matching this JSON Schema, no prose and no code fence:\n"
+                   + json.dumps(turn.schema))
+        turn = Turn(**{**turn.__dict__, "prompt": prompt})
+    r = Result()
+    plain: list[str] = []
+
+    def on_line(line: str):
+        if not line.strip():
+            return
+        if adapter.jsonl:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                ev = None
+            if isinstance(ev, dict):
+                known = r.session
+                adapter.parse(ev, r, emit)
+                if r.session and r.session != known:
+                    emit("session", r.session)
+                return
+            plain.append(line)  # banners and crash output
+            del plain[:-40]
+        else:
+            plain.append(line)
+            emit("text", line)
+
+    with tempfile.TemporaryDirectory(prefix="agentos-") as tmp:
+        argv, stdin = adapter.build(agent, turn, Path(tmp))
+        if cli not in ("agy", "command") and agent.args:
+            argv[2 if cli in ("codex", "opencode") else 1:0] = agent.args
+        try:
+            code, err = await _spawn(argv, turn.cwd, stdin, on_line, turn.timeout)
+        except OSError as e:
+            return Result(error=f"could not start {cli}: {e}")
+
+    if not adapter.jsonl:
+        r.text, r.finished = "\n".join(plain), code == 0
+    if code is None:
+        r.error = f"timed out after {turn.timeout / 60:.0f} min"
+    elif not r.error and (code != 0 or not r.finished):
+        r.error = "\n".join(filter(None, [err.strip(), "\n".join(plain[-15:])]))[-1500:] or f"{cli} exited with {code}"
+    r.ok = not r.error
+    if r.ok and turn.schema:
+        if missing_keys(r.data, turn.schema):
+            r.data = extract_json(r.text)
+        if gone := missing_keys(r.data, turn.schema):
+            r.ok, r.error = False, f"reply was not the JSON asked for (missing {', '.join(gone)})"
+    return r
+
+
+async def run_shell(cmd: str, cwd: Path, timeout: float = 600) -> tuple[bool, str]:
+    """Run a setup/verify command. Returns (passed, tail of output)."""
+    out: list[str] = []
+
+    def keep(line):
+        out.append(line)
+        del out[:-150]
+
+    code, _ = await _spawn(f"( {cmd}\n) 2>&1", cwd, "", keep, timeout, shell=True)
+    tail = "\n".join(out)[-6000:]
+    return code == 0, tail if code is not None else f"{tail}\n[timed out after {timeout:.0f}s]"

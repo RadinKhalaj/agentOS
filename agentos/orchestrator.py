@@ -1,0 +1,636 @@
+"""The run loop: plan, fan out, verify, review, merge, repeat until the goal is met."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+from . import gitops as g
+from . import prompts as P
+from .adapters import Result, Turn, run_agent, run_shell
+from .config import Agent, Config
+
+OPEN = ("pending", "running", "verifying", "reviewing", "merging")
+DROPPED = "dropped by the orchestrator"
+COOLDOWN = 600  # seconds to leave a rate-limited agent alone
+
+
+class RunFailed(Exception):
+    pass
+
+
+class Store:
+    """Run state on disk (.agentos/runs/<id>/) plus an in-memory event log the dashboard reads."""
+
+    def __init__(self, path: Path, state: dict):
+        self.path, self.state = path, state
+        path.mkdir(parents=True, exist_ok=True)
+        self.events: list[dict] = []
+        log = path / "events.jsonl"
+        if log.exists():
+            for line in log.read_text().splitlines():
+                try:
+                    self.events.append(json.loads(line))
+                except ValueError:  # cut off by a crash mid-write
+                    pass
+        self._log = log.open("a")  # line by line, so a crash loses nothing
+        self.snapshot = ""
+        self.save()
+
+    @classmethod
+    def open(cls, path: Path) -> "Store":
+        return cls(path, json.loads((path / "state.json").read_text()))
+
+    def save(self) -> None:
+        # Built on the loop thread and swapped in whole, so the server thread never sees a half-updated state.
+        self.snapshot = json.dumps(self.state)
+        tmp = self.path / "state.tmp"
+        tmp.write_text(self.snapshot)
+        os.replace(tmp, self.path / "state.json")
+
+    def event(self, kind: str, text: str, task: str = "", agent: str = "") -> dict:
+        ev = {"n": len(self.events), "t": round(time.time(), 1), "kind": kind, "task": task,
+              "agent": agent, "text": text[:4000]}
+        self.events.append(ev)
+        self._log.write(json.dumps(ev) + "\n")
+        self._log.flush()
+        return ev
+
+
+def runs_dir(root: Path) -> Path:
+    return root / ".agentos" / "runs"
+
+
+def latest_run(root: Path) -> Path | None:
+    runs = sorted(p for p in runs_dir(root).glob("*") if (p / "state.json").exists())
+    return runs[-1] if runs else None
+
+
+def new_state(root: Path, goal: str, minutes: float | None) -> dict:
+    run_id = time.strftime("%m%d-%H%M%S")
+    return {
+        "id": run_id, "goal": goal, "status": "planning", "created": time.time(),
+        "deadline": time.time() + minutes * 60 if minutes else None, "ended": None,
+        "base_branch": g.branch_name(root), "integ": f"agentos/{run_id}/main",
+        "plan": None, "tasks": [], "round": 0, "cost": 0.0, "tokens": 0,
+        "agents": {}, "chat": [], "approved": False, "result": "", "landed": "", "error": "",
+    }
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-") or "task"
+
+
+class Orchestrator:
+    def __init__(self, root: Path, cfg: Config, store: Store, on_event=lambda ev: None, auto_approve=False):
+        self.root, self.cfg, self.store = root, cfg, store
+        self.s = store.state
+        self.on_event = on_event
+        self.auto_approve = auto_approve
+        self.agents = cfg.installed()
+        self.cooling: dict[str, float] = {}
+        self.offline: dict[str, str] = {}
+        self.jobs: dict[str, asyncio.Task] = {}
+        self.side: set[asyncio.Task] = set()  # steering conversations in progress
+        self.inbox: asyncio.Queue = asyncio.Queue()
+        self.merge_lock = asyncio.Lock()
+        self.home = g.worktree_home(root, self.s["id"])
+        self.integ_wt = self.home / "main"
+        self.warned_cost = False
+        self.main: asyncio.Task | None = None
+
+    # ---- small helpers -------------------------------------------------------------------------
+
+    def log(self, kind: str, text: str, task: str = "", agent: str = "") -> None:
+        self.on_event(self.store.event(kind, text, task, agent))
+
+    def submit(self, kind: str, text: str = "") -> None:
+        """Input from the terminal or dashboard: approve, stop or message. Loop thread only."""
+        if kind == "stop":
+            if self.main:
+                self.main.cancel()
+            return
+        self.inbox.put_nowait((kind, text))
+
+    def task(self, tid: str) -> dict | None:
+        return next((t for t in self.s["tasks"] if t["id"] == tid), None)
+
+    def set(self, t: dict, status: str, error: str = "") -> None:
+        t["status"], t["error"] = status, error
+        self.store.save()
+
+    def minutes_left(self) -> float | None:
+        return (self.s["deadline"] - time.time()) / 60 if self.s["deadline"] else None
+
+    def out_of_time(self) -> bool:
+        return bool(self.s["deadline"]) and time.time() >= self.s["deadline"]
+
+    def over_budget(self) -> bool:
+        cap = self.cfg.run["max_cost_usd"]
+        return bool(cap) and self.s["cost"] >= cap
+
+    def usable(self, name: str) -> bool:
+        return name in self.agents and name not in self.offline and self.cooling.get(name, 0) <= time.time()
+
+    def note_agents(self) -> None:
+        now = time.time()
+        busy = [t["agent"] for t in self.s["tasks"] if t["id"] in self.jobs]
+        self.s["agents"] = {
+            n: {"model": a.model, "cli": a.resolve_cli(), "running": busy.count(n),
+                "state": "offline" if n in self.offline else "limited" if self.cooling.get(n, 0) > now else "ready",
+                "why": self.offline.get(n, "")}
+            for n, a in self.agents.items()}
+
+    async def call(self, agent: Agent, turn: Turn, task: str = "") -> Result:
+        """Run one agent turn, record its cost and take the agent out of rotation if it can't work."""
+        if self.s["deadline"]:
+            turn.timeout = min(turn.timeout, max(60, self.s["deadline"] - time.time()))
+        def emit(kind, text):
+            if kind != "session":
+                self.log(kind, text, task, agent.name)
+            elif not turn.readonly:  # remembered right away, so an interrupted task can pick up its session
+                self.task(task)["session"] = text
+
+        r = await run_agent(agent, turn, emit)
+        self.s["cost"] += r.cost
+        self.s["tokens"] += r.tokens
+        if r.limited:
+            self.cooling[agent.name] = time.time() + COOLDOWN
+            self.log("warn", f"{agent.name} is rate limited, resting it for {COOLDOWN // 60} min: {r.error[:300]}", task)
+        elif r.offline:
+            self.offline[agent.name] = r.error[:300]
+            self.log("warn", f"{agent.name} is unavailable: {r.error[:300]}", task)
+        self.note_agents()
+        self.store.save()
+        return r
+
+    async def think(self, prompt: str, schema: dict, cwd: Path, task: str = "") -> dict:
+        """Ask the orchestrator model, moving down its fallback list on failure."""
+        names = [self.cfg.orchestrator["agent"], *self.cfg.orchestrator["fallback"]]
+        errors = []
+        for name in dict.fromkeys(names):
+            if not self.usable(name):
+                continue
+            for _ in range(2):
+                r = await self.call(self.agents[name], Turn(
+                    prompt, cwd, readonly=True, schema=schema, timeout=900), task)
+                if r.ok:
+                    return r.data
+                errors.append(f"{name}: {r.error[:400]}")
+                if not self.usable(name):
+                    break
+        raise RunFailed("no orchestrator model could answer.\n" +
+                        ("\n".join(errors) or f"None of {', '.join(names)} is available. Try `agentos doctor`."))
+
+    # ---- planning ------------------------------------------------------------------------------
+
+    def adopt(self, raw: list[dict]) -> list[dict]:
+        """Turn the model's task list into ours, repairing what's safely repairable."""
+        have = {t["id"] for t in self.s["tasks"]} | {"main"}  # "main" is the integration worktree
+        rename, new = {}, []
+        for r in raw:
+            tid = base = slug(str(r["id"]))
+            n = 2
+            while tid in have:
+                tid, n = f"{base}-{n}", n + 1
+            have.add(tid)
+            rename[r["id"]] = tid
+            agent = r["agent"]
+            if agent not in self.agents:
+                agent = next(iter(self.agents))
+                self.log("warn", f"plan gave {tid} to unknown agent {r['agent']!r}; using {agent}")
+            new.append({
+                "id": tid, "title": str(r["title"]) or tid, "agent": agent, "prompt": str(r["prompt"]),
+                "depends_on": list(r["depends_on"]), "files": [str(f) for f in r["files"]],
+                "verify": r["verify"], "commit": r["commit"] or r["title"], "round": self.s["round"],
+                "status": "pending", "error": "", "note": "", "session": None, "tried": [], "revisions": 0, "conflicts": 0,
+                "fix": "", "spans": [], "kept_branch": "", "started": False,
+            })
+        for t in new:
+            deps = [rename.get(d, d) for d in t["depends_on"]]
+            t["depends_on"] = [d for d in dict.fromkeys(deps) if d in have - {"main", t["id"]}]
+        # Existing tasks can't depend on new ones, so only the new ones can form a cycle.
+        settled = {t["id"] for t in self.s["tasks"]}
+        left = list(new)
+        while left:
+            ready = [t for t in left if set(t["depends_on"]) <= settled]
+            if not ready:
+                raise ValueError("circular dependencies between " + ", ".join(t["id"] for t in left))
+            settled |= {t["id"] for t in ready}
+            left = [t for t in left if t not in ready]
+        return new
+
+    async def make_plan(self, feedback: str = "") -> None:
+        self.s["status"] = "planning"
+        self.log("step", "replanning" if feedback else "planning")
+        self.store.save()
+        previous = json.dumps({**self.s["plan"], "tasks": [
+            {k: t[k] for k in ("id", "title", "agent", "prompt", "depends_on", "files", "verify")}
+            for t in self.s["tasks"]]}, indent=1) if self.s["plan"] else None
+        for attempt in range(2):
+            team = [a for n, a in self.agents.items() if self.usable(n)]
+            data = await self.think(P.plan(self.s["goal"], team, self.cfg.run["max_parallel"], self.minutes_left(),
+                                           self.cfg.project, feedback, previous), P.PLAN, self.integ_wt)
+            try:
+                old, self.s["tasks"] = self.s["tasks"], []
+                tasks = self.adopt(data["tasks"])
+                if not tasks:
+                    raise ValueError("the plan has no tasks")
+                break
+            except (ValueError, KeyError, TypeError) as e:
+                self.s["tasks"] = old
+                if attempt:
+                    raise RunFailed(f"the plan was unusable: {e}") from None
+                feedback = f"{feedback}\nThe plan was rejected: {e}".strip()
+        self.s["tasks"] = tasks
+        self.s["plan"] = {"summary": data["summary"], "conventions": data["conventions"],
+                          "setup": self.cfg.project["setup"] or data["setup"],
+                          "verify": self.cfg.project["verify"] or data["verify"]}
+        self.s["status"] = "approval"
+        self.store.save()
+        self.log("plan", data["summary"])
+
+    async def approval(self) -> None:
+        while not self.auto_approve:
+            kind, text = await self.inbox.get()
+            if kind == "approve":
+                break
+            self.chat("you", text)
+            try:
+                await self.make_plan(text)
+            except RunFailed as e:
+                self.s["status"] = "approval"
+                self.chat("orchestrator", f"I couldn't replan, so the previous plan stands: {e}")
+        self.s["approved"] = True
+
+    # ---- running tasks -------------------------------------------------------------------------
+
+    def chat(self, who: str, text: str) -> None:
+        self.s["chat"].append({"t": time.time(), "who": who, "text": text})
+        self.log("chat", f"{who}: {text}")
+        self.store.save()
+
+    def pick(self, t: dict) -> str | None:
+        """An agent free to take this task now: the planned one, else a stand-in if it can't work."""
+        busy = [self.task(tid)["agent"] for tid in self.jobs]
+
+        def free(n):
+            return busy.count(n) < self.agents[n].max_parallel
+
+        if self.usable(t["agent"]) and t["agent"] not in t["tried"]:
+            return t["agent"] if free(t["agent"]) else None
+        return next((n for n in self.agents if self.usable(n) and n not in t["tried"] and free(n)), None)
+
+    def launch(self) -> None:
+        for t in self.s["tasks"]:
+            if t["status"] != "pending" or t["id"] in self.jobs:
+                continue
+            deps = [self.task(d) for d in t["depends_on"]]
+            if dead := [d["id"] for d in deps if d["status"] in ("failed", "cancelled", "blocked")]:
+                self.set(t, "blocked", f"needs {', '.join(dead)}")
+                self.log("warn", f"blocked: needs {', '.join(dead)}", t["id"])
+                continue
+            if any(d["status"] != "done" for d in deps) or len(self.jobs) >= self.cfg.run["max_parallel"]:
+                continue
+            if all(n in self.offline or n in t["tried"] for n in self.agents):
+                self.set(t, "failed", t["error"] or "no agent left that can take this")
+                self.log("error", f"failed: {t['error']}", t["id"])
+                self.keep_partial(t)
+                continue
+            if name := self.pick(t):
+                if name != t["agent"]:
+                    self.log("step", f"{name} takes over from {t['agent']}", t["id"], name)
+                    t["agent"], t["session"] = name, None
+                t["status"] = "running"
+                self.jobs[t["id"]] = asyncio.create_task(self.run_task(t))
+
+    def branch(self, t: dict) -> str:
+        return f"agentos/{self.s['id']}/{t['id']}"
+
+    def keep_partial(self, t: dict) -> None:
+        """Save unfinished work on the task's branch and drop its worktree."""
+        wt = self.home / t["id"]
+        if not wt.exists():
+            return
+        try:
+            g.collapse(wt, self.branch(t), self.s["integ"])
+            if g.out(wt, "diff", "--stat", f"{self.s['integ']}...HEAD"):
+                t["kept_branch"] = self.branch(t)
+        except g.GitError as e:
+            self.log("warn", f"could not save partial work, left it in {wt}: {e}", t["id"])
+            return
+        g.remove_worktree(self.root, wt)
+        if not t["kept_branch"]:
+            g.delete_branch(self.root, self.branch(t))
+        self.store.save()
+
+    async def prepare(self, wt: Path, branch: str, start: str, task: str = "") -> None:
+        if g.add_worktree(self.root, wt, branch, start):
+            g.copy_files(self.root, wt, self.cfg.project["copy"])
+            if self.s["plan"] and self.s["plan"]["setup"]:
+                ok, tail = await run_shell(self.s["plan"]["setup"], wt)
+                if not ok:  # expected before the scaffold exists
+                    self.log("warn", f"setup command failed, carrying on: {tail[-300:]}", task)
+
+    def first_prompt(self, t: dict) -> str:
+        notes = [f"## {d['title']}\n{d['note']}" for d in map(self.task, t["depends_on"]) if d["note"]]
+        siblings = [o["title"] for o in self.s["tasks"] if o["id"] in self.jobs and o is not t]
+        return P.worker(self.s["goal"], self.s["plan"]["conventions"], t, notes, siblings)
+
+    async def run_task(self, t: dict) -> None:
+        span = {"agent": t["agent"], "start": time.time(), "end": None}
+        t["spans"].append(span)
+        try:
+            await self._run_task(t)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # one broken task must not take the run down
+            self.set(t, "failed", f"{type(e).__name__}: {e}")
+            self.log("error", f"failed: {t['error']}", t["id"])
+            self.keep_partial(t)
+        finally:
+            span["end"] = time.time()
+
+    async def _run_task(self, t: dict) -> None:
+        agent, tid = self.agents[t["agent"]], t["id"]
+        wt, branch, integ = self.home / tid, self.branch(t), self.s["integ"]
+        self.log("step", f"started: {t['title']}", tid, agent.name)
+        await self.prepare(wt, branch, integ, tid)
+
+        base_prompt = self.first_prompt(t)
+        if t["fix"]:
+            reply = t["fix"]
+        elif t["session"]:
+            reply = "You were interrupted. Carry on from where you left off and finish the task."
+        else:
+            reply = ""
+        conflicts: list[str] = []
+        while True:
+            if t["session"] and reply:
+                prompt = reply
+            elif t["started"]:
+                prompt = P.takeover(base_prompt, t["error"] or "interrupted") + (f"\n\n{reply}" if reply else "")
+            else:
+                prompt = base_prompt
+            t["started"] = True
+            self.set(t, "running")
+            r = await self.call(agent, Turn(prompt, wt, session=t["session"], autonomy=self.cfg.run["autonomy"],
+                                            timeout=self.cfg.run["task_timeout_min"] * 60), tid)
+            t["session"] = r.session
+            if not r.ok:
+                if not r.limited:  # a limited agent may come back to this task later
+                    t["tried"].append(agent.name)
+                    t["session"] = None
+                self.log("warn", f"{agent.name} stopped: {r.error[:500]}", tid, agent.name)
+                self.set(t, "pending", f"{agent.name}: {r.error[:300]}")
+                return
+            t["note"] = r.text.strip()[-2500:]
+
+            problem = await self.check(t, wt, branch, conflicts)
+            if problem is None:
+                self.finish(t)
+                return
+            reason, detail, conflicts = problem
+            # A conflict isn't the agent's fault, so it has its own allowance.
+            count, limit = ("conflicts", 3) if conflicts else ("revisions", self.cfg.run["max_revisions"])
+            t[count] += 1
+            if t[count] > limit:
+                self.set(t, "failed", f"{reason} (after {limit} {'attempts to resolve' if conflicts else 'revisions'})")
+                self.log("error", f"failed: {t['error']}", tid)
+                self.keep_partial(t)
+                return
+            self.log("revise", f"sent back: {reason}\n{detail[:1500]}", tid, agent.name)
+            reply = t["fix"] = P.fix(reason, detail)
+
+    def finish(self, t: dict) -> None:
+        self.set(t, "done")
+        self.log("done", f"merged: {t['title']}", t["id"], t["agent"])
+        g.remove_worktree(self.root, self.home / t["id"])
+        g.delete_branch(self.root, self.branch(t))
+
+    async def check(self, t: dict, wt: Path, branch: str, conflicts: list[str]):
+        """Verify, review and merge. None when merged, else (reason, detail, conflicted files)."""
+        tid, integ = t["id"], self.s["integ"]
+        if left := g.conflict_markers(wt, conflicts):
+            return "conflict markers are still in the files", "\n".join(left), conflicts
+        base = g.collapse(wt, branch, integ)
+        stat, patch = g.diff(wt, base)
+        if not stat:
+            return "no files changed", "The task needs file changes in the current directory. None were found.", []
+
+        verified = "No check command for this task."
+        if t["verify"]:
+            self.set(t, "verifying")
+            ok, tail = await run_shell(t["verify"], wt)
+            g.scrub(wt)  # the work is committed; whatever the check wrote is not part of it
+            self.log("verify", f"{'passed' if ok else 'FAILED'}: {t['verify']}", tid)
+            if not ok:
+                return "the check command failed", f"$ {t['verify']}\n{tail}", []
+            verified = f"`{t['verify']}` passed."
+
+        if self.cfg.run["review"]:
+            self.set(t, "reviewing")
+            try:
+                v = await self.think(P.review(self.s["goal"], self.s["plan"]["conventions"], t, stat, patch,
+                                              t["note"], verified), P.REVIEW, wt, tid)
+            except RunFailed as e:
+                self.log("warn", f"merging WITHOUT review: {e}", tid)
+            else:
+                if v["verdict"] != "approve":
+                    return "review asked for changes", v["feedback"], []
+                self.log("review", f"approved: {v['feedback']}", tid)
+
+        self.set(t, "merging")
+        async with self.merge_lock:
+            job = asyncio.create_task(asyncio.to_thread(
+                g.integrate, wt, branch, self.integ_wt, integ, t["commit"]))
+            try:
+                result, info = await asyncio.shield(job)
+            except asyncio.CancelledError:
+                # Git can't be interrupted halfway, so let it finish and record what really happened.
+                if (await job)[0] == "ok":
+                    self.finish(t)
+                raise
+        if result == "conflict":
+            return ("it conflicts with work merged in the meantime",
+                    "The other work has been merged into your checkout and these files have conflict markers:\n" +
+                    "\n".join(info) + "\nResolve them so that both sides' intent survives.", info)
+        if result == "hook":
+            return "the repository's commit hook rejected it", info, []
+        return None
+
+    # ---- steering and finishing ------------------------------------------------------------------
+
+    async def cancel(self, t: dict, why: str) -> None:
+        job = self.jobs.pop(t["id"], None)
+        if job:
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        if t["status"] in OPEN:  # it may have finished while we were cancelling
+            self.set(t, "cancelled", why)
+            self.log("warn", f"cancelled: {why}", t["id"])
+            self.keep_partial(t)
+
+    async def steer(self, text: str) -> None:
+        self.chat("you", text)
+        try:
+            d = await self.think(P.steer(self.s["goal"], self.s["plan"]["conventions"], self.s["tasks"],
+                                         [a for n, a in self.agents.items() if self.usable(n)], text,
+                                         self.minutes_left()), P.STEER, self.integ_wt)
+            new = self.adopt(d["tasks"])
+        except (RunFailed, ValueError, KeyError, TypeError) as e:
+            self.chat("orchestrator", f"I couldn't act on that: {e}")
+            return
+        # New tasks go in first, so the run can't look finished between the two steps.
+        self.s["tasks"] += new
+        self.s["goal"] += f"\n\nLater request from the user: {text}" if new else ""
+        for tid in d["cancel"]:
+            if (t := self.task(tid)) and t["status"] in OPEN:
+                await self.cancel(t, DROPPED)
+        self.chat("orchestrator", d["reply"])
+
+    def drain_inbox(self) -> None:
+        while not self.inbox.empty():
+            kind, text = self.inbox.get_nowait()
+            if kind == "message":
+                job = asyncio.create_task(self.steer(text))
+                self.side.add(job)
+                job.add_done_callback(self.side.discard)
+
+    async def work(self) -> None:
+        """Run until every task has settled."""
+        while True:
+            self.drain_inbox()
+            for tid in [tid for tid, job in self.jobs.items() if job.done()]:
+                del self.jobs[tid]
+            if self.out_of_time():
+                open_tasks = [t for t in self.s["tasks"] if t["status"] in OPEN]
+                if open_tasks:
+                    self.log("warn", "time is up: stopping open tasks and wrapping up with what's merged")
+                    await asyncio.gather(*(self.cancel(t, "out of time") for t in open_tasks))
+                return
+            if self.over_budget():
+                if not self.warned_cost:
+                    self.warned_cost = True
+                    self.log("warn", f"cost cap reached (${self.s['cost']:.2f}): finishing running tasks only")
+                for t in self.s["tasks"]:
+                    if t["status"] == "pending" and t["id"] not in self.jobs:
+                        await self.cancel(t, "cost cap reached")
+            else:
+                self.launch()
+            if not self.jobs and not self.side and self.inbox.empty() and not any(
+                    t["status"] in OPEN for t in self.s["tasks"]):
+                return
+            self.note_agents()
+            self.store.save()
+            await asyncio.wait([*self.jobs.values(), *self.side], timeout=0.5) if self.jobs or self.side \
+                else await asyncio.sleep(0.5)
+
+    async def combined_check(self) -> tuple[bool, str]:
+        plan = self.s["plan"]
+        if not plan["verify"]:
+            return True, "No check command is set for the whole project."
+        self.log("step", f"checking the combined result: {plan['verify']}")
+        if plan["setup"]:
+            await run_shell(plan["setup"], self.integ_wt)
+        ok, tail = await run_shell(plan["verify"], self.integ_wt)
+        g.scrub(self.integ_wt)
+        self.log("verify", f"{'passed' if ok else 'FAILED'}: {plan['verify']}" + ("" if ok else f"\n{tail[-1500:]}"))
+        return ok, f"`{plan['verify']}` {'passed' if ok else 'FAILED'}:\n{tail[-3000:]}"
+
+    async def execute(self) -> None:
+        """Everything from planning to landing. Leaves the outcome in state['status']."""
+        s = self.s
+        self.main = asyncio.current_task()
+        try:
+            if not self.agents:
+                raise RunFailed("no agent CLI found. Install at least one of claude, codex, agy, gemini or opencode, "
+                                "then check with `agentos doctor`.")
+            self.note_agents()
+            await self.prepare(self.integ_wt, s["integ"], "HEAD")
+            if s["status"] in ("planning", "approval"):
+                if not (s["status"] == "approval" and s["tasks"]):
+                    await self.make_plan()
+                await self.approval()
+            s["status"] = "running"
+            self.store.save()
+            await self.rounds()
+        except RunFailed as e:
+            s["status"], s["error"] = "failed", str(e)
+            self.log("error", str(e))
+        except asyncio.CancelledError:
+            s["status"] = "stopped"
+            raise
+        finally:
+            for job in [*self.jobs.values(), *self.side]:
+                job.cancel()
+            await asyncio.gather(*self.jobs.values(), *self.side, return_exceptions=True)
+            self.jobs.clear()
+            for t in s["tasks"]:
+                if t["status"] in OPEN:
+                    t["status"] = "pending"
+            s["ended"] = time.time()
+            self.note_agents()
+            self.store.save()
+
+    async def rounds(self) -> None:
+        s = self.s
+        while True:
+            await self.work()
+            merged = [t for t in s["tasks"] if t["status"] == "done"]
+            if not merged:
+                raise RunFailed("no task finished, so there is nothing to land")
+            ok, verified = await self.combined_check()
+            unfinished = [t["id"] for t in s["tasks"] if t["status"] != "done"]
+            left = self.cfg.run["max_rounds"] - s["round"]
+            if self.out_of_time() or self.over_budget():
+                complete = ok and not unfinished
+                s["result"] = f"{len(merged)} of {len(s['tasks'])} tasks were merged before the run hit its limit."
+                break
+            self.log("step", "orchestrator is reviewing the combined result")
+            try:
+                d = await self.think(P.final(s["goal"], s["plan"]["conventions"], s["tasks"],
+                                             [a for n, a in self.agents.items() if self.usable(n)],
+                                             verified, self.minutes_left(), left), P.FINAL, self.integ_wt)
+            except RunFailed as e:
+                self.log("warn", f"no final review: {e}")
+                complete = ok and not unfinished
+                s["result"] = "The tasks are merged, but the final review could not run."
+                break
+            s["result"] = d["summary"]
+            if not self.inbox.empty() or self.side:
+                continue  # the user said something meanwhile
+            if d["done"] or not d["tasks"] or left <= 0:
+                complete = ok and d["done"]
+                break
+            s["round"] += 1
+            try:
+                s["tasks"] += self.adopt(d["tasks"])
+            except (ValueError, KeyError, TypeError) as e:
+                self.log("warn", f"follow-up plan was unusable: {e}")
+                complete = False
+                break
+            self.log("step", f"follow-up round {s['round']}: " + ", ".join(t["title"] for t in d["tasks"]))
+            self.store.save()
+        s["status"] = "done" if complete else "partial"
+        self.log("result", s["result"])
+        self.store.save()
+        if complete and self.cfg.run["land"] == "auto":
+            try:
+                self.land()
+            except g.GitError as e:
+                self.log("warn", f"finished, but not landed: {e}")
+
+    def land(self) -> str:
+        s = self.s
+        msg = g.land(self.root, s["base_branch"], s["integ"], s["goal"].strip().splitlines()[0][:70])
+        s["landed"] = msg
+        self.log("done", msg)
+        g.remove_worktree(self.root, self.integ_wt)
+        g.delete_branch(self.root, s["integ"])
+        self.store.save()
+        return msg

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentOS</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f7f4, #14171a); --panel: light-dark(#ffffff, #1b1f23); --line: light-dark(#dcdfd8, #2d3338);
+  --ink: light-dark(#1d2420, #e4e8e5); --soft: light-dark(#5d675f, #98a39c);
+  --accent: light-dark(#14653f, #6fce9d); --on-accent: light-dark(#fff, #10201a);
+  --warn: light-dark(#8a5200, #e8b45c); --bad: light-dark(#b0302a, #f08a80);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto auto auto 1fr; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, sans-serif; }
+[hidden] { display: none !important; }
+button, input { font: inherit; color: inherit; }
+button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button.go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+header { display: flex; gap: 10px 24px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { font-size: 16px; margin: 0; flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stat { color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat b { color: var(--ink); font-weight: 600; }
+#banner { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: center; }
+#banner p { margin: 0; flex: 1; white-space: pre-wrap; max-height: 30vh; overflow: auto; }
+#banner.bad p { color: var(--bad); }
+#lanes { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
+.lane { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 10px; }
+.lane .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane .who span { color: var(--soft); font-size: 12px; }
+.track { position: relative; background: light-dark(#eaede6, #22272b); border-radius: 4px; }
+.bar { position: absolute; height: 18px; border: 0; border-radius: 3px; padding: 0 6px; font-size: 11px; line-height: 18px; text-align: left;
+  overflow: hidden; white-space: nowrap; background: light-dark(#bcd9c8, #2f5a46); color: var(--ink); min-width: 3px; }
+.bar.live { background: var(--accent); color: var(--on-accent); }
+.bar.bad { background: light-dark(#f0c9c5, #63332f); }
+main { display: grid; grid-template-columns: minmax(280px, 380px) 1fr minmax(240px, 320px); min-height: 0; }
+main > section { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+main > section:last-child { border: 0; }
+h2 { font-size: 13px; margin: 0; padding: 10px 14px; color: var(--soft); font-weight: 600; }
+.scroll { flex: 1; overflow: auto; min-height: 0; }
+.task { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; padding: 9px 14px; }
+.task[aria-pressed=true] { background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
+.task .top { display: flex; justify-content: space-between; gap: 8px; }
+.task .title { font-weight: 600; }
+.task .sub { color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.st { font-size: 12px; white-space: nowrap; color: var(--soft); }
+.st.live, .st.done { color: var(--accent); } .st.bad { color: var(--bad); } .st.live { font-weight: 600; }
+#log { padding: 4px 14px 14px; font: 12.5px/1.5 var(--mono); }
+.ev { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 2px 0; }
+.ev time { color: var(--soft); }
+.ev div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev.tool div { color: var(--soft); } .ev.warn div, .ev.revise div { color: var(--warn); } .ev.error div { color: var(--bad); }
+.ev.done div, .ev.review div { color: var(--accent); } .ev.text div { font-family: system-ui, sans-serif; font-size: 13.5px; }
+.ev b { font-weight: 600; }
+#detail { padding: 0 14px 10px; border-bottom: 1px solid var(--line); }
+#detail summary { cursor: pointer; color: var(--soft); }
+#detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); max-height: 35vh; overflow: auto; margin: 6px 0 0; }
+#chat { padding: 0 14px 14px; }
+.msg { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; } .msg b { display: block; font-size: 12px; color: var(--soft); }
+form { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+form input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.empty { color: var(--soft); padding: 0 14px; }
+@media (max-width: 900px) {
+  body { height: auto; display: block; } main { display: block; }
+  main > section { border-right: 0; border-bottom: 1px solid var(--line); } .scroll { max-height: 60vh; }
+  .lane { grid-template-columns: 100px 1fr; }
+}
+</style>
+<header>
+  <h1 id="goal">AgentOS</h1>
+  <span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
+  <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
+  <button id="stop" hidden>Stop</button>
+</header>
+<div id="banner" hidden><p></p><button class="go" id="approve" hidden>Approve plan</button></div>
+<div id="lanes"></div>
+<main>
+  <section><h2>Tasks</h2><div class="scroll" id="tasks"></div></section>
+  <section><h2 id="logtitle">Activity</h2><div id="detail" hidden><details><summary>Instructions and notes</summary><pre></pre></details></div>
+    <div class="scroll" id="logbox"><div id="log"></div></div></section>
+  <section><h2>Orchestrator</h2><div class="scroll" id="chatbox"><div id="chat"></div></div>
+    <form id="say"><input id="text" autocomplete="off" aria-label="Message the orchestrator" placeholder="Ask or change something"><button>Send</button></form></section>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const token = location.hash.slice(1)
+const LIVE = ["running", "verifying", "reviewing", "merging"], BAD = ["failed", "blocked", "cancelled"]
+const SAYS = { planning: "planning", approval: "waiting for your approval", running: "running", done: "finished",
+  partial: "finished with gaps", failed: "failed", stopped: "stopped" }
+let S = null, live = false, events = [], selected = "", connected = false, drawn = "", logKey = "", logCount = 0
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
+const span = s => { s = Math.max(0, Math.round(s)); const h = s / 3600 | 0, m = (s % 3600) / 60 | 0
+  return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s` }
+const tone = st => LIVE.includes(st) ? "live" : BAD.includes(st) ? "bad" : st === "done" ? "done" : ""
+const stat = (id, value, label) => { $(id).replaceChildren(el("b", "", value), " " + label) }
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Token": token }, body: body && JSON.stringify(body) })
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status })
+  return r.json()
+}
+function select(id) { selected = selected === id ? "" : id; draw(true) }
+
+function banner() {
+  const b = $("banner"), p = b.firstElementChild
+  let text = ""
+  if (S.status === "approval") text = S.plan.summary + "\n\nCheck the tasks below, then approve. To change the plan, tell the orchestrator what you want."
+  else if (S.error) text = S.error
+  else if (S.result && S.ended) text = S.result + "\n\n" + (S.landed ? S.landed + "." : "Not in your branch yet. Merge it with: agentos land")
+  if (!connected) text = "Lost contact with AgentOS. If the run is still going in your terminal, this page will reconnect." + (text ? "\n\n" + text : "")
+  b.hidden = !text; b.className = S.error || !connected ? "bad" : ""; p.textContent = text
+  $("approve").hidden = !(live && connected && S.status === "approval")
+}
+function lanes() {
+  const spans = S.tasks.flatMap(t => t.spans.map((s, i) => ({ ...s, t, last: i === t.spans.length - 1 })))
+  const now = S.ended || Date.now() / 1000, from = Math.min(...spans.map(s => s.start), now), width = Math.max(now - from, 60)
+  $("lanes").replaceChildren(...Object.entries(S.agents).map(([name, a]) => {
+    const row = el("div", "lane"), who = el("div", "who", name + " "), track = el("div", "track"), ends = []
+    who.append(el("span", "", a.state === "ready" ? a.model : a.state)); who.title = a.why || a.model
+    for (const s of spans.filter(s => s.agent === name).sort((x, y) => x.start - y.start)) {
+      const end = s.end || now; let r = ends.findIndex(e => e <= s.start); if (r < 0) r = ends.length; ends[r] = end
+      const bar = el("button", "bar " + (!s.end && !S.ended ? "live" : s.last && BAD.includes(s.t.status) ? "bad" : ""), s.t.title)
+      bar.style.cssText = `left:${(s.start - from) / width * 100}%;width:${(end - s.start) / width * 100}%;top:${r * 20}px`
+      bar.title = `${s.t.title}, ${span(end - s.start)}`; bar.onclick = () => select(s.t.id); track.append(bar)
+    }
+    track.style.height = Math.max(1, ends.length) * 20 - 2 + "px"; row.append(who, track); return row
+  }))
+}
+function tasks() {
+  $("tasks").replaceChildren(...S.tasks.map(t => {
+    const b = el("button", "task"), top = el("div", "top"), worked = t.spans.reduce((n, s) => n + (s.end || S.ended || Date.now() / 1000) - s.start, 0)
+    top.append(el("span", "title", t.title), el("span", "st " + tone(t.status), t.status))
+    const bits = [t.agent]
+    if (worked) bits.push(span(worked))
+    if (t.revisions) bits.push(`sent back ${t.revisions}×`)
+    if (t.status === "pending" && t.depends_on.length) bits.push("after " + t.depends_on.join(", "))
+    b.append(top, el("div", "sub", bits.join(" · ")))
+    if (t.error && t.status !== "done") b.append(el("div", "sub", t.error + (t.kept_branch ? ` Work kept on ${t.kept_branch}` : "")))
+    b.setAttribute("aria-pressed", t.id === selected); b.onclick = () => select(t.id); return b
+  }))
+  if (!S.tasks.length) $("tasks").append(el("p", "empty", "The orchestrator is reading the repo and splitting up the work."))
+}
+function log() {
+  const box = $("logbox"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40
+  if (logKey !== selected) { $("log").replaceChildren(); logKey = selected; logCount = 0 }
+  // The overview leaves out agents' own chatter; pick a task to see it.
+  const add = events.slice(logCount).filter(e => selected ? e.task === selected : e.kind !== "text" && e.kind !== "tool")
+  logCount = events.length
+  $("log").append(...add.map(e => {
+    const row = el("div", "ev " + e.kind), body = el("div")
+    if (!selected && e.task) body.append(el("b", "", e.task + " "))
+    body.append(e.text); row.append(el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 8)), body); return row
+  }))
+  while ($("log").childElementCount > 1500) $("log").firstElementChild.remove()
+  if (stick && add.length) box.scrollTop = box.scrollHeight
+}
+function draw(force) {
+  if (!S) return
+  banner()
+  $("goal").textContent = S.goal.split("\n")[0]; $("goal").title = S.goal
+  stat("status", SAYS[S.status] || S.status, "")
+  stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
+  const now = S.ended || Date.now() / 1000
+  if (S.deadline && !S.ended) stat("clock", span(S.deadline - now), "left"); else stat("clock", span(now - S.created), "elapsed")
+  stat("cost", "$" + S.cost.toFixed(2), `reported, ${(S.tokens / 1000).toFixed(0)}k tokens`)
+  $("stop").hidden = !live || !connected || !!S.ended; $("say").hidden = !live
+  // Rebuilding replaces the buttons, so only do it when something moved, and give focus back.
+  const key = JSON.stringify([S.tasks, S.agents, S.status, selected, S.tasks.some(t => LIVE.includes(t.status)) && now | 0])
+  if (force || key !== drawn) {
+    drawn = key
+    const box = document.activeElement?.parentElement?.id === "tasks" ? [...$("tasks").children].indexOf(document.activeElement) : -1
+    lanes(); tasks(); if (box >= 0) $("tasks").children[box]?.focus()
+    const t = S.tasks.find(t => t.id === selected)
+    $("logtitle").textContent = t ? t.title : "Activity"; $("detail").hidden = !t
+    if (t) { const text = [t.prompt, t.files.length && "Owns: " + t.files.join(", "), t.verify && "Check: " + t.verify, t.note && "Handoff note:\n" + t.note].filter(Boolean).join("\n\n")
+      const pre = $("detail").querySelector("pre"); if (pre.textContent !== text) pre.textContent = text }
+  }
+  log()
+  if ($("chat").childElementCount !== S.chat.length) {
+    $("chat").replaceChildren(...S.chat.map(m => { const p = el("p", "msg"); p.append(el("b", "", m.who), m.text); return p }))
+    $("chatbox").scrollTop = $("chatbox").scrollHeight
+  }
+}
+async function poll() {
+  try {
+    const d = await api("/api/state?since=" + events.length)
+    S = d.state; live = d.live; events.push(...d.events); connected = true
+    draw()
+    if (d.events.length === 2000) return poll()
+    if (S.ended && live) return  // the process is about to exit: this is the final state
+  } catch (e) {
+    if (e.status === 403) { $("banner").hidden = false; $("banner").firstElementChild.textContent = "This link is missing its key or is from an older run. Open the link AgentOS printed in your terminal."; return }
+    if (connected || !S) { connected = false; draw() }
+  }
+  setTimeout(poll, 1000)
+}
+$("approve").onclick = async () => { $("approve").hidden = true; await api("/api/approve", {}).catch(e => alert(e.message)) }
+$("stop").onclick = async () => { if (confirm("Stop all agents? You can continue later with: agentos resume")) await api("/api/stop", {}).catch(e => alert(e.message)) }
+$("say").onsubmit = async e => { e.preventDefault(); const text = $("text").value.trim(); if (!text) return
+  try { await api("/api/message", { text }); $("text").value = "" } catch (err) { alert("Not sent: " + err.message) } }
+poll()
+</script>
+</html>
