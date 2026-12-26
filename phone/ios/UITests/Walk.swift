@@ -20,9 +20,11 @@ final class Walk: XCTestCase {
 
     private func press(_ name: String) {
         let b = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
-        XCTAssert(b.waitForExistence(timeout: 30), "there is no \(name)")
-        for _ in 0..<4 where !b.isHittable { app.swipeUp() }
-        b.tap()
+        for _ in 0..<8 {
+            if b.waitForExistence(timeout: 5) && b.isHittable { return b.tap() }
+            app.swipeUp()  // what is further down isn't there yet
+        }
+        XCTFail("there is no \(name)")
     }
 
     override func setUp() { continueAfterFailure = false }
@@ -53,7 +55,7 @@ final class Walk: XCTestCase {
         press("Use my API keys")
         see("OpenRouter")
         shot("4-services")
-        for service in ["OpenAI", "Google", "Anthropic"] {
+        for service in ["Anthropic", "OpenAI", "Google"] {
             press(service)
             write("sk-wrong", app.secureTextFields.firstMatch)
             press("Continue")
