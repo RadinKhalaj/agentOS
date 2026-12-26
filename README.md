@@ -27,7 +27,7 @@ what passes. Then it lands in your branch as commits **by you**.
 ## Set up
 
 You need Python 3.11+ and git, on Windows, macOS or Linux. AgentOS has no dependencies and no API keys of its own: it drives
-the coding CLIs you're already logged in to. Install the ones you want; it works with whatever it finds.
+the coding CLIs you're already logged in to, or gives them the API keys you add. Install the ones you want; it works with whatever it finds.
 
 | Agent | Model | CLI | Log in |
 |---|---|---|---|
@@ -35,7 +35,18 @@ the coding CLIs you're already logged in to. Install the ones you want; it works
 | `astra` | GPT-6.3 Astra | [`codex`](https://developers.openai.com/codex) | `codex login` |
 | `neon` | Gemini 4 Neon | [`agy`](https://antigravity.google/docs/cli) (Google plan) or [`gemini`](https://geminicli.com) (API key) | run `agy`, or set `GEMINI_API_KEY` |
 | `grok` | Grok 4.6 | `grok`, from `npm i -g @xai-official/grok` | `grok login`, or set `XAI_API_KEY` |
+| any model of OpenRouter, DeepSeek, Mistral or Groq | your choice | `opencode`, from `npm i -g opencode-ai` | `agentos keys add openrouter` |
 | your own | anything | `opencode`, or any command | see [Configure](#configure) |
+
+No subscription? Use an API key instead, for any of them:
+
+```bash
+agentos keys add openai
+```
+
+The services are `openai`, `google`, `anthropic`, `xai`, `openrouter`, `deepseek`, `mistral` and `groq`. The key is checked, then kept in a file
+in your user folder, and given only to the CLI that needs it, not to your project's own commands. If you're also logged in with a
+subscription, the key is used, and billed. `agentos keys` lists them and `agentos keys remove openai` takes one away.
 
 ```bash
 pipx install git+https://github.com/RadinKhalaj/agentOS
@@ -158,7 +169,7 @@ By default everything runs on the host's logins. Teammates who have AgentOS and 
 agentos join "the link"
 ```
 
-**Connect my Claude** on their page shows the full command. On a new computer, `agentos connect "the link"` does the same step by
+**Connect my agents** on their page shows the full command. On a new computer, `agentos connect "the link"` does the same step by
 step, signing in to Claude, Codex and GitHub first. While it keeps running:
 
 - **What someone asks for is done by their own agents**, on their own computer, with their own plan or API key. Where they
@@ -176,23 +187,23 @@ teammate's take over. The host needs at least one agent CLI of their own to star
 
 #### From a phone or tablet
 
-Everything works in the phone's browser. To also bring your own Claude, there are two ways:
+Everything works in the phone's browser. To also bring your own agents, there are two ways:
 
 | You have | Do this | Works with |
 |---|---|---|
-| a Claude or ChatGPT **subscription** | **Connect my Claude** in the browser, on iPhone and Android. It opens a cloud computer on your own GitHub account ([Codespaces](https://github.com/features/codespaces)) with Claude Code, Codex and AgentOS installed. Paste your link there and sign in. | links that work **From anywhere** |
-| an Anthropic **API key** | the Android app, below. Claude then works from the phone itself. | any link |
+| a Claude, ChatGPT or Grok **subscription**, or any API key | **Connect my agents** in the browser, on iPhone and Android. It opens a cloud computer on your own GitHub account ([Codespaces](https://github.com/features/codespaces)) with AgentOS and the agents' CLIs installed. Paste your link there, then sign in or enter keys. | links that work **From anywhere** |
+| an **API key** from OpenAI, Google, Anthropic, xAI, OpenRouter, DeepSeek, Mistral, Groq or a similar service | the phone app, below. The model then works from the phone itself. | any link |
 
 GitHub accounts include free hours for the cloud computer each month. It stops 30 minutes after you last used it and nothing ran,
-which you can [change](https://github.com/settings/codespaces). Open it again there to go on, and delete it there when you're done. Its login to Claude is on that computer, so treat it like your own.
+which you can [change](https://github.com/settings/codespaces). Open it again there to go on, and delete it there when you're done. Your logins and keys are on that computer, so treat it like your own.
 
 **The Android app** (Android 10 or later) opens sessions, keeps you connected, and notifies you when the plan is ready, the
-orchestrator writes or the project is finished. Share the session's link to it from any chat app, or paste it. If you add an
-Anthropic API key:
+orchestrator writes or the project is finished. Share the session's link to it from any chat app, or paste it. You can add API keys from
+several services, and choose the models from the ones each key can use. Then:
 
-- What you ask for is done by Claude from your phone, on your key's account. The key is kept encrypted on the phone and only sent to
-  Anthropic. The session's page, which comes from the host's computer, never gets it.
-- Claude can read and change the project's files there, but not run commands. The host's computer runs the tests, as always.
+- What you ask for is done from your phone, on your keys' accounts. Keys are kept encrypted on the phone, and each is only sent to its
+  own service. The session's page, which comes from the host's computer, never gets it.
+- Models can read and change the project's files there, but not run commands. The host's computer runs the tests, as always.
 - Your phone doesn't push to GitHub, so finished work goes out from the host's computer, unless you're also connected from a computer.
 
 To get the app, open the newest successful run under [Actions](https://github.com/RadinKhalaj/agentOS/actions/workflows/test.yml),
@@ -367,8 +378,9 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `talks.py` | conversations between agents |
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
 | `lend.py` | teammates working with their own agents, accounts and GitHub logins |
-| `phone/` | the Android app. `.devcontainer/` is the cloud computer behind **Connect my Claude** |
+| `phone/` | the Android app. `.devcontainer/` is the cloud computer behind **Connect my agents** |
 | `sandbox.py` | containers for setup, checks and tests |
+| `keys.py` | API keys, kept and given only to the CLI they are for |
 | `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |

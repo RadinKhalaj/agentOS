@@ -1393,7 +1393,7 @@ IMAGE = os.environ.get("AGENTOS_TEST_IMAGE", "")  # any small Linux image, or "d
 class ConnectTests(Base):
     """`agentos connect`, which is all someone sees who comes from a phone."""
 
-    def connect(self, link, answers, signed_in=(), can_sign_in=(), **env):
+    def connect(self, link, answers, signed_in=(), can_sign_in=(), also=(), typed=(), models="", **env):
         from agentos import cli
         done, ready = [], set(signed_in)
 
@@ -1403,9 +1403,10 @@ class ConnectTests(Base):
             if rest[:2] in (["auth", "login"], ["login", "--device-auth"]):
                 ready.update({name} & set(can_sign_in))
             asks = rest[:2] in (["auth", "status"], ["login", "status"], ["has-session", "-t"])
-            return subprocess.CompletedProcess(argv, int(asks and name not in ready))
+            return subprocess.CompletedProcess(argv, int(asks and name not in ready), models if rest[:1] == ["models"] else "")
         with mock.patch.dict(os.environ, env), mock.patch("builtins.input", side_effect=answers), mock.patch("subprocess.run", run), \
-                mock.patch("shutil.which", lambda n, **k: f"/bin/{n}" if n in ("claude", "codex", "gh", "tmux") else None), \
+                mock.patch("shutil.which", lambda n, **k: f"/bin/{n}" if n in ("claude", "codex", "gh", "tmux", *also) else None), \
+                mock.patch("getpass.getpass", side_effect=list(typed)), mock.patch("agentos.keys.works", lambda s, k: "" if k.startswith("good") else "no"), \
                 mock.patch.object(system, "resolve", lambda argv: argv), \
                 mock.patch.object(sys, "argv", ["agentos", "connect", *([link] if link else [])]):
             try:
@@ -1417,7 +1418,7 @@ class ConnectTests(Base):
     LINK = "https://quiet-river.trycloudflare.com/#abc123"
 
     def test_signs_in_and_joins_with_what_is_signed_in(self):
-        code, done = self.connect("", [f" {self.LINK} ", "", "n", ""], can_sign_in=["claude", "gh"], CODESPACES="true", GITHUB_TOKEN="only-this-repo")
+        code, done = self.connect("", [f" {self.LINK} ", "1", "", ""], can_sign_in=["claude", "gh"], CODESPACES="true", GITHUB_TOKEN="only-this-repo")
         self.assertEqual(code, 0, done)
         self.assertIn(["claude", "auth", "login"], done)
         self.assertNotIn(["codex", "login", "--device-auth"], done)
@@ -1433,9 +1434,37 @@ class ConnectTests(Base):
     def test_without_github_nothing_is_pushed_and_without_an_agent_it_stops(self):
         code, done = self.connect(self.LINK, ["n"], signed_in=["claude", "codex"], CODESPACES="true")
         self.assertEqual((code, "--no-push" in done[-1]), (0, True))
-        code, done = self.connect(self.LINK, ["n", "n"], CODESPACES="true")
+        code, done = self.connect(self.LINK, ["", ""], CODESPACES="true")
         self.assertTrue(code)
         self.assertFalse([d for d in done if "join" in d])
+
+    def test_api_keys_instead_of_logins(self):
+        from agentos import keys
+        code, done = self.connect(self.LINK, ["", "2", "2", "openrouter", "glm, big", "z-ai/glm-5.3", "", "n"], also=["gemini", "opencode"], typed=["bad", "good-o", "good-g", "good-r"],
+                                  models="openrouter/z-ai/glm-5.3\nopenrouter/z-ai/glm-5.3-air\nopenrouter/big-one\nnoise\n", CODESPACES="true")
+        self.assertEqual(code, 0, done)
+        offered = done[-1][done[-1].index("--agents") + 1].split(",")
+        self.assertEqual(sorted(offered), ["astra", "big-one", "neon", "z-ai-glm-5.3"])
+        self.assertEqual(config.load(None).agents["z-ai-glm-5.3"].model, "openrouter/z-ai/glm-5.3")
+        self.assertNotIn("good-", json.dumps(done))  # never on a command line, where others could see it
+        self.assertEqual((keys.env("codex"), keys.env("claude"), keys.env("opencode")), ({"CODEX_API_KEY": "good-o"}, {}, {"OPENROUTER_API_KEY": "good-r"}))
+        if not system.WINDOWS:
+            self.assertEqual(keys.path().stat().st_mode & 0o777, 0o600)
+        self.assertTrue(keys.remove("openrouter"))
+        self.assertNotIn("big-one", config.load(None).agents)
+        keys.path().write_text("broken")
+        self.assertEqual(keys.saved(), {})
+
+    def test_a_key_only_goes_to_its_own_cli(self):
+        from agentos import keys
+        from agentos.adapters import run_shell
+        keys.save("openai", "sk-mine")
+        for name, impl in (("codex", "astra"), ("claude", "opus")):
+            path = self.tmp / "impl" / f"{name}.py"
+            path.write_text(f"import os; open({str(self.tmp / name)!r}, 'w').write(os.environ.get('CODEX_API_KEY', 'none'))\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+            asyncio.run(run_agent(config.load(None).agents[impl], Turn("hi", self.root, timeout=20), lambda *a: None))
+        self.assertEqual(((self.tmp / "codex").read_text(), (self.tmp / "claude").read_text()), ("sk-mine", "none"))
+        self.assertEqual(asyncio.run(run_shell("echo [$CODEX_API_KEY]", self.root)), (True, "[]"))
 
     def test_a_link_for_the_wifi_cant_work_in_the_cloud(self):
         code, done = self.connect("https://192.168.1.5:8000/#abc." + "0" * 32, [], CODESPACES="true")
@@ -1462,7 +1491,7 @@ class PhoneTests(Base):
         cls.addClassCleanup(cls.classes.cleanup)
         here = Path(__file__).parent
         app = here.parent / "phone/src/main/java/io/github/radinkhalaj/agentos"
-        sources = [str(app / f"{n}.java") for n in ("Host", "Project", "Claude", "Lender")] + [str(here / "PhoneLender.java")]
+        sources = [str(app / f"{n}.java") for n in ("Host", "Project", "Account", "Brain", "Claude", "Responses", "Chat", "Lender")] + [str(here / "PhoneLender.java")]
         subprocess.run(["javac", "-cp", jar, "-d", cls.classes.name, *sources], check=True, capture_output=True)
         cls.java = ["java", "-cp", os.pathsep.join([jar, cls.classes.name]), "io.github.radinkhalaj.agentos.PhoneLender"]
 
@@ -1508,23 +1537,57 @@ class PhoneTests(Base):
                 events += [{"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 100}}, {"type": "message_stop"}]
                 self.send(200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode(), "text/event-stream")
 
-        api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        return self.serve(Api)
+
+    def serve(self, handler):
+        api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=api.serve_forever, daemon=True).start()
         self.addCleanup(api.server_close)
         self.addCleanup(api.shutdown)
         return f"http://{self.host}:{api.server_port}"
 
-    def phone(self, link, api, key="sk-ant-mine", models="opus"):
-        p = subprocess.Popen([*self.java, link, api, key, models], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
+    def service(self, models, steps):
+        """A stand-in for the other APIs. Each step is (HTTP status, body), or the events of a streamed reply."""
+        test = self
+        self.asked = []
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def send(self, code, body, ctype="application/json"):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                self.send(200, json.dumps({"data": models}).encode())
+
+            def do_POST(self):
+                ask = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.asked.append((self.path, self.headers["Authorization"], ask))
+                got = steps.pop(0)
+                if isinstance(got, tuple):
+                    return self.send(got[0], json.dumps(got[1]).encode())
+                self.send(200, (": hello\n\n" + "".join(f"data: {e if isinstance(e, str) else json.dumps(e)}\n\n" for e in got)).encode(), "text/event-stream")
+        return self.serve(Api)
+
+    def phone(self, link, api, key="sk-ant-mine", models="claude-opus-5-6", provider="anthropic"):
+        p = subprocess.Popen([*self.java, link, provider, api, key, models], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
         self.addCleanup(p.stdout.close)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         return p
 
-    def with_phone(self, orch, dash, api, models="opus"):
+    def join_phone(self, dash, api, **how):
         link = lend.Link(dash.share.state["team"].replace("localhost", "127.0.0.1"))
         me = link.post("/api/join", {"name": "Bo"})["token"]
-        self.phone(f"{link.base}/#{me}".replace("127.0.0.1", self.host), api, models=models)
+        return self.phone(f"{link.base}/#{me}".replace("127.0.0.1", self.host), api, **how)
+
+    def with_phone(self, orch, dash, api, **how):
+        self.join_phone(dash, api, **how)
 
         async def go():
             until = time.time() + 20
@@ -1573,6 +1636,99 @@ class PhoneTests(Base):
         self.assertGreater(s["lent"]["Bo"], 0)
         self.assertNotIn("sk-ant-mine", json.dumps(s) + json.dumps(self.store.events))
 
+    def test_openai(self):
+        (self.root / "a.txt").write_text("one\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "start")
+        call = lambda i, name, **a: {"type": "function_call", "id": f"fc{i}", "call_id": f"c{i}", "name": name, "arguments": json.dumps(a), "status": "completed"}
+        thought = {"type": "reasoning", "id": "rs1", "summary": [], "encrypted_content": "secret"}
+        say = lambda text: {"type": "message", "id": "m", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": text, "annotations": []}]}
+
+        def reply(*output, kind="completed", **more):
+            usage = {"input_tokens": 1_000_000 // 4, "input_tokens_details": {"cached_tokens": 200_000}, "output_tokens": 1000, "total_tokens": 251_000}
+            return [{"type": "response.created"}, {"type": "response.output_text.delta", "delta": "x"},
+                    {"type": f"response.{kind}", "response": {"status": kind, "output": list(output), "usage": usage, **more}}]
+        api = self.service([{"id": "text-embedding-3-large", "created": 9}, {"id": "gpt-5", "created": 1}, {"id": "gpt-6.3-astra", "created": 3}, {"id": "gpt-7", "created": 5}], [
+            (429, {"error": {"message": "Rate limit reached", "type": "requests", "code": "rate_limit_exceeded"}}),
+            reply(thought, call(1, "read_file", path="a.txt"), call(2, "edit_file", path="a.txt", old="nothing", new="x")),
+            reply(call(3, "write_file", path="cut.txt", content="x"), kind="incomplete", incomplete_details={"reason": "max_output_tokens"}),
+            reply(call(4, "edit_file", path="a.txt", old="one", new="two")), reply(say("Done."))])
+        self.replies(plan=[plan(task("a", "change it", "astra"))])
+        orch, dash = self.shared("Bo")
+        s = self.with_phone(orch, dash, api, provider="openai", key="sk-mine", models="gpt-6.3-astra")
+        self.assertEqual((s["status"], self.by_id(s)["a"]["on"]), ("done", "Bo"), [e["text"] for e in self.store.events])
+        self.assertEqual((self.root / "a.txt").read_text(), "two\n")
+        self.assertFalse((self.root / "cut.txt").exists())
+        self.assertEqual({(p, k) for p, k, _ in self.asked}, {("/responses", "Bearer sk-mine")})
+        asks = [a for _, _, a in self.asked]
+        self.assertEqual((asks[0]["store"], asks[0]["include"], asks[0]["reasoning"]), (False, ["reasoning.encrypted_content"], {"effort": "high"}))
+        for a, b in zip(asks, asks[1:]):
+            self.assertEqual(b["input"][:len(a["input"])], a["input"])
+        self.assertIn(thought, asks[2]["input"])
+        self.assertEqual([(x["call_id"], x["output"][:9]) for x in asks[2]["input"][-2:]], [("c1", "one\n"), ("c2", "Error: Th")])
+        self.assertIn("cut off", asks[3]["input"][-1]["content"])
+        self.assertAlmostEqual(s["lent"]["Bo"], 4 * (50_000 * 8 + 200_000 * .4 + 1000 * 40) / 1e6, 4)
+
+    def test_what_a_key_can_use(self):
+        api = self.service([{"id": "models/gemini-embedding-1", "created": 9}, {"id": "models/old", "created": 1}, {"id": "models/new", "created": 5}, {"id": "models/gemini-4-neon"},
+                            {"id": "no-tools", "supported_parameters": ["temperature"]}], [])
+        _, dash = self.shared("Bo")
+        said = self.join_phone(dash, api, provider="google", key="k", models="gemini-4-neon,vendor/some-model:free").stdout
+        self.assertEqual(said.readline().strip(), "MODELS gemini-4-neon,new,old")
+        self.assertIn("2 models", said.readline())
+        agents = dash.helpers.all["Bo"].agents
+        self.assertEqual({n: a.model for n, a in agents.items()}, {"neon": "gemini-4-neon", "vendor-some-model-free": "vendor/some-model:free"})
+
+    def test_the_api_most_others_have(self):
+        (self.root / "a.txt").write_text("one\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "start")
+        delta = lambda end=None, **d: {"choices": [{"index": 0, "delta": d, "finish_reason": end}]}
+        signed = {"google": {"thought_signature": "sig"}}
+        usage = {"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 3000}}  # thinking is only in the total
+        tool = lambda name, args, id="", at=0, **more: {"index": at, "id": id, "type": "function", "function": {"name": name, "arguments": args}, **more}
+        api = self.service([{"id": "models/gemini-4-neon"}], [
+            (400, [{"error": {"code": 400, "message": "Invalid JSON payload received. Unknown name \"stream_options\"", "status": "INVALID_ARGUMENT"}}]),
+            [delta(reasoning_content="Let me "), delta(reasoning_content="look."),
+             delta(content="Looking.", tool_calls=[tool("read_file", '{"path": "a.txt"}', "x1", extra_content=signed)]),
+             delta(tool_calls=[tool("list_files", "{}", "x2")]),  # the same index, but another call
+             delta("stop", content=""), usage, "[DONE]"],  # "stop", although it wants tools
+            [delta(content="broke off")],
+            [delta(tool_calls=[tool("edit_file", '{"path": "a.txt", ', "x3")]), delta(tool_calls=[{"index": 0, "function": {"arguments": '"old": "one", "new": "two"}'}}]),
+             delta(tool_calls=[tool("write_file", '{"path": ', "x4", 1)]), delta("tool_calls"), usage, "[DONE]"],
+            [delta(content=[{"type": "thinking", "thinking": []}, {"type": "text", "text": "Done."}]), delta("stop"), usage, "[DONE]"]])
+        self.replies(plan=[plan(task("a", "change it", "neon"))])
+        orch, dash = self.shared("Bo")
+        s = self.with_phone(orch, dash, api, provider="google", key="AIza", models="gemini-4-neon")
+        self.assertEqual((s["status"], self.by_id(s)["a"]["on"]), ("done", "Bo"), [e["text"] for e in self.store.events])
+        self.assertEqual((self.root / "a.txt").read_text(), "two\n")
+        self.assertEqual({(p, k) for p, k, _ in self.asked}, {("/chat/completions", "Bearer AIza")})
+        asks = [a for _, _, a in self.asked]
+        self.assertEqual(["stream_options" in a for a in asks], [True, False, False, False, False])
+        back = asks[2]["messages"][2:]
+        self.assertEqual((back[0]["content"], back[0]["reasoning_content"]), ("Looking.", "Let me look."))
+        self.assertEqual([(c["id"], c["function"]["name"], c.get("extra_content")) for c in back[0]["tool_calls"]], [("x1", "read_file", signed), ("x2", "list_files", None)])
+        self.assertEqual([(m["role"], m["tool_call_id"], m["content"]) for m in back[1:]], [("tool", "x1", "one\n"), ("tool", "x2", "a.txt (4 bytes)\n")])
+        self.assertEqual(asks[4]["messages"][-3]["tool_calls"][1]["function"]["arguments"], "{}")  # what can't be read isn't sent back
+        self.assertIn("wasn't valid", asks[4]["messages"][-1]["content"])
+        self.assertAlmostEqual(s["lent"]["Bo"], 3 * (1000 * 3 + 2000 * 15) / 1e6, 4)
+
+    def test_an_answer_in_a_form(self):
+        say = lambda text: [{"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}, {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.25}}, "[DONE]"]
+        api = self.service([{"id": "some-model"}], [say("Sure!"), say('```json\n{"a": "yes"}\n```'), (402, {"error": {"message": "Insufficient credits", "code": 402}})])
+        g.ensure_commit(self.root)
+        _, dash = self.shared("Bo")
+        self.join_phone(dash, api, provider="openrouter", key="k", models="some-model").stdout.readline()
+        until = time.time() + 20
+        while not dash.helpers.summary() and time.time() < until:
+            time.sleep(0.02)
+        turn = Turn("?", self.root, readonly=True, schema={"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}, timeout=30)
+        ask = lambda: asyncio.run(dash.helpers.run(dash.helpers.all["Bo"].agents["some-model"], turn, lambda *a: None))
+        r = ask()
+        self.assertEqual((r.ok, r.data, r.cost), (True, {"a": "yes"}, 0.5), r.fault)
+        self.assertNotIn("write_file", json.dumps(self.asked[0][2]["tools"]))
+        self.assertEqual(ask().fault.kind, "auth")
+
     def test_a_limited_key_falls_back_to_the_host(self):
         api = self.claude(lambda ask: 529)
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))])
@@ -1584,7 +1740,7 @@ class PhoneTests(Base):
         api = self.claude(lambda ask: 500)
         _, dash = self.shared("Bo")
         link = dash.share.state["team"].replace("localhost", self.host)
-        said = lambda *a, **k: self.phone(*a, **k).stdout.readline()
+        said = lambda *a, **k: next(x for x in self.phone(*a, **k).stdout if not x.startswith("MODELS"))
         self.assertIn("invalid x-api-key", said(link, api, "wrong"))
         self.assertIn("isn't encrypted", said("http://192.168.1.2:1/#abc", api))
         wrong = link[:-4] + ("0000" if link[-4:] != "0000" else "1111")

@@ -1,11 +1,11 @@
 {
-  // A cloud computer for someone who joins a session from a phone or tablet: "Connect my Claude" on the session page opens it.
+  // A cloud computer for someone who joins a session from a phone or tablet: "Connect my agents" on the session page opens it.
   "name": "AgentOS: connect your own agents",
   "image": "mcr.microsoft.com/devcontainers/python:3.13",
   "features": {
     "ghcr.io/devcontainers/features/node:1": {},
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y tmux && pip install . && npm install -g @anthropic-ai/claude-code @openai/codex",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y tmux && pip install . && npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli @xai-official/grok opencode-ai",
   "postAttachCommand": "agentos connect"
 }

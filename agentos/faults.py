@@ -13,7 +13,7 @@ LIMITED, AUTH, MODEL, MISSING, NETWORK, CONTEXT, TIMEOUT, REPLY, CRASH, AWAY = (
 # What each kind means for the user. {name} is the agent.
 ADVICE = {
     LIMITED: "its plan's limit is used up for now",
-    AUTH: "it isn't logged in. Log in with its CLI, then start again",
+    AUTH: "it isn't logged in. Log in with its CLI or add an API key with `agentos keys add`, then start again",
     MODEL: "its model isn't available on this account. Pick another one, or change it in the config",
     MISSING: "its CLI isn't installed",
     NETWORK: "its service can't be reached. Check the internet connection",

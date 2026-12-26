@@ -11,10 +11,11 @@ import android.content.pm.ServiceInfo;
 import android.os.IBinder;
 import android.os.PowerManager;
 import java.io.IOException;
+import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Keeps us in the session while the phone does something else: does our work with our API key, and says when we are needed. */
+/** Keeps us in the session while the phone does something else: does our work with our API keys, and says when we are needed. */
 public final class Work extends Service {
     private static final String LEAVE = "leave", AGAIN = "again";
     private static volatile String current = "";  // the session we are in
@@ -30,11 +31,11 @@ public final class Work extends Service {
 
         void begin() {
             Store store = new Store(Work.this);
-            String key = store.apiKey();
+            List<Account> accounts = store.accounts();
             watching = new Thread(this::watch, "watch");
             watching.start();
-            if (key.isEmpty()) return;
-            Lender l = lender = new Lender(host, Claude.API, key, store.models(), text -> { if (!over) status(text); });
+            if (accounts.isEmpty()) return;
+            Lender l = lender = new Lender(host, accounts, text -> { if (!over) status(text); });
             working = new Thread(() -> {
                 try {
                     l.run();
@@ -107,7 +108,7 @@ public final class Work extends Service {
 
     static void start(Context c, String link) { c.startForegroundService(new Intent(c, Work.class).putExtra("link", link)); }
 
-    /** The key or the models changed. */
+    /** The keys or the models changed. */
     static void again(Context c) {
         if (!current.isEmpty()) c.startForegroundService(new Intent(c, Work.class).setAction(AGAIN));
     }
@@ -137,7 +138,7 @@ public final class Work extends Service {
         try {
             Host host = new Host(link);
             stay = new Stay(host);
-            // A shared link only lets us in. Work starts once the page has joined and we have a key of our own.
+            // A shared link only lets us in. Work starts once the page has joined and we have an address of our own.
             boolean own = false;
             for (JSONObject s : new Store(this).sessions()) own |= link.equals(s.optString("own"));
             if (!own) {

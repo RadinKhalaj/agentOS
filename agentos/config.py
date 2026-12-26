@@ -13,7 +13,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from . import system
+from . import keys, system
 
 
 class ConfigError(Exception):
@@ -159,7 +159,7 @@ memory = ""             # the most each may use, e.g. "4g". Empty = no limit
 
 def _ask(*argv: str) -> str:
     try:
-        return subprocess.run(system.resolve(list(argv)), capture_output=True, stdin=subprocess.DEVNULL, timeout=10,
+        return subprocess.run(system.resolve(list(argv)), env={**os.environ, **keys.env(argv[0])}, capture_output=True, stdin=subprocess.DEVNULL, timeout=10,
                               encoding="utf-8", errors="replace").stdout
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -247,6 +247,9 @@ def global_path() -> Path:
 
 def load(root: Path | None) -> Config:
     data = copy.deepcopy(DEFAULTS)
+    data["agents"].update({n: a for n, a in keys.agents().items() if n not in data["agents"]})
+    if "google" in keys.saved():
+        data["agents"]["neon"]["cli"] = ["gemini", "agy"]  # the other one only takes a Google login
     for path in [global_path()] + ([root / ".agentos" / "config.toml"] if root else []):
         try:
             over = tomllib.loads(path.read_text(encoding="utf-8-sig"))

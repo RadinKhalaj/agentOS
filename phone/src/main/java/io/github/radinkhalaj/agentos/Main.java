@@ -54,10 +54,12 @@ public final class Main extends Activity {
                 return true;
             });
         }
-        Look.add(page, Look.text(this, "Your own Claude", 18, false), 28);
-        Look.add(page, Look.text(this, store.apiKey().isEmpty() ? "With an API key, Claude works for you from this phone. Without one, the host's agents do what you ask for."
-            : "Your API key is set. What you ask for is done with it.", 16, true), 4);
-        Look.add(page, Look.button(this, store.apiKey().isEmpty() ? "Add an API key" : "Change API key or models", false, () -> startActivity(new Intent(this, Keys.class))), 8);
+        Look.add(page, Look.text(this, "Your own models", 18, false), 28);
+        StringBuilder mine = new StringBuilder();
+        for (Account a : store.accounts()) for (Account.Model m : a.models) mine.append(mine.length() == 0 ? "" : ", ").append(m.title);
+        Look.add(page, Look.text(this, mine.length() == 0 ? "With an API key from OpenAI, Google, Anthropic, xAI or another service, its models work for you from this phone. Without one, the host's agents do what you ask for."
+            : "What you ask for is done with " + mine + ".", 16, true), 4);
+        Look.add(page, Look.button(this, mine.length() == 0 ? "Add an API key" : "Change API keys or models", false, () -> startActivity(new Intent(this, Keys.class))), 8);
     }
 
     private void open(String text) {

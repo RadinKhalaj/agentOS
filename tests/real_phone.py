@@ -107,15 +107,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     time.sleep(3)
     shot("3-session")
 
-    # The key is entered in the app, not on the host's page. A wrong one is turned down by Claude's real API.
-    tap("Use my API key")
-    see("Models to use")
-    adb("emu", "screenrecord", "screenshot", str(shots.resolve() / "4-key.png"), check=False)  # the app keeps it out of normal screenshots
-    write("sk-ant-wrong")
-    adb("shell", "input", "keyevent", "BACK")  # the keyboard
-    tap("Save")
-    see("That key doesn't work")
-    adb("shell", "input", "keyevent", "BACK")
+    # Keys are entered in the app, not on the host's page. A wrong one is turned down by the real services.
+    tap("Use my API keys")
+    see("OpenRouter")
+    adb("emu", "screenrecord", "screenshot", str(shots.resolve() / "4-services.png"), check=False)  # the app keeps it out of normal screenshots
+    for service in ("OpenAI", "Google", "Anthropic"):
+        tap(service)
+        see("You can make a key at")
+        write("sk-wrong")
+        adb("shell", "input", "keyevent", "BACK")  # the keyboard
+        tap("Continue")
+        see("That key doesn't work")
+        if service == "OpenAI":
+            adb("emu", "screenrecord", "screenshot", str(shots.resolve() / "4b-key.png"), check=False)
+        adb("shell", "input", "keyevent", "BACK")
+        adb("shell", "input", "keyevent", "BACK")
+        see("OpenRouter")
     adb("shell", "input", "keyevent", "BACK")
 
     # With the phone doing something else, it says when it's needed.

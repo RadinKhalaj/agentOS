@@ -76,6 +76,13 @@ jobs:
         run: |
           curl -sfo "$RUNNER_TEMP/json.jar" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
           cd tests && AGENTOS_JSON_JAR="$RUNNER_TEMP/json.jar" PYTHONPATH=.. python -m unittest -v test_agentos.PhoneTests
+      - name: What every real service says to a wrong key
+        run: |
+          mkdir "$RUNNER_TEMP/java"; J="$RUNNER_TEMP/json.jar"; app=phone/src/main/java/io/github/radinkhalaj/agentos
+          javac -cp "$J" -d "$RUNNER_TEMP/java" $app/{Host,Project,Account,Brain,Claude,Responses,Chat,Lender}.java tests/PhoneLender.java
+          java -cp "$J:$RUNNER_TEMP/java" io.github.radinkhalaj.agentos.PhoneLender check | tee said.txt
+          python -c "from agentos import keys; [print(n, keys.works(n, 'sk-wrong') or 'took it') for n in keys.SERVICES]" | tee also.txt
+          [ "$(grep -c ' auth: ' said.txt)" = 8 ] && [ "$(grep -c 'accept this key' also.txt)" = 8 ]
       - name: Start an emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -94,7 +101,7 @@ jobs:
           import sys; from pathlib import Path; sys.path.insert(0, "phone"); import build
           tools, platform = build.tools()
           app = Path("phone/src/main/java/io/github/radinkhalaj/agentos")
-          build.dex([*(app / f"{n}.java" for n in ("Host", "Project", "Claude", "Lender")), "tests/PhoneLender.java"], Path("lender.zip"), platform, tools)
+          build.dex([*(app / f"{n}.java" for n in ("Host", "Project", "Account", "Brain", "Claude", "Responses", "Chat", "Lender")), "tests/PhoneLender.java"], Path("lender.zip"), platform, tools)
           EOF
           adb push lender.zip /data/local/tmp/lender.jar
           cd tests && AGENTOS_PHONE_DEX=/data/local/tmp/lender.jar PYTHONPATH=.. python -m unittest -v test_agentos.PhoneTests
@@ -119,7 +126,7 @@ jobs:
               print(f"SHOT {p.stem} {base64.b64encode(out.getvalue()).decode()}")
           EOF
 
-  codespace:  # what "Connect my Claude" opens
+  codespace:  # what "Connect my agents" opens
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -128,6 +135,6 @@ jobs:
       - run: devcontainer up --workspace-folder . --skip-post-attach
       - run: |
           devcontainer exec --workspace-folder . --remote-env CODESPACES=true bash -lc '
-            set -e; claude --version; codex --version; gh --version; tmux -V; git --version; agentos --version
+            set -e; claude --version; codex --version; gemini --version; grok --version; opencode --version; gh --version; tmux -V; git --version; agentos --version
             agentos connect "https://192.168.1.5:80/#a.00000000000000000000000000000000" < /dev/null 2>&1 | tee out.txt; grep -q "Wi-Fi" out.txt
-            printf "n\nn\n" | agentos connect "https://quiet-river.trycloudflare.com/#abc" 2>&1 | tee out.txt; grep -q "Sign in to Claude" out.txt; grep -q "no agent is signed in" out.txt'
+            printf "\n\n\n\n\n" | agentos connect "https://quiet-river.trycloudflare.com/#abc" 2>&1 | tee out.txt; for x in Claude ChatGPT Gemini Grok; do grep -q "$x: not used" out.txt; done; grep -q "no agent is ready" out.txt'

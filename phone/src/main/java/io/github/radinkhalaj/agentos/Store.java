@@ -18,7 +18,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** What the app remembers. The API key and the session links are encrypted with a key that never leaves the phone's secure hardware. */
+/** What the app remembers. The API keys and the session links are encrypted with a key that never leaves the phone's secure hardware. */
 final class Store {
     private static final String NAME = "agentos";
     private final SharedPreferences prefs;
@@ -64,18 +64,41 @@ final class Store {
         }
     }
 
-    String apiKey() { return get("key"); }
-
-    void apiKey(String key) { put("key", key); }
-
-    List<Claude.Model> models() {
-        String on = "," + prefs.getString("models", "opus") + ",";
-        List<Claude.Model> out = new ArrayList<>();
-        for (Claude.Model m : Claude.MODELS) if (on.contains("," + m.name + ",")) out.add(m);
+    synchronized List<Account> accounts() {
+        List<Account> out = new ArrayList<>();
+        try {
+            JSONArray all = new JSONArray(get("accounts"));
+            for (int i = 0; i < all.length(); i++) out.add(Account.from(all.getJSONObject(i)));
+        } catch (JSONException e) {
+            // none yet
+        }
         return out;
     }
 
-    void models(String names) { prefs.edit().putString("models", names).apply(); }
+    private void accounts(List<Account> all) {
+        JSONArray out = new JSONArray();
+        try {
+            for (Account a : all) out.put(a.json());
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        put("accounts", out.length() == 0 ? "" : out.toString());
+    }
+
+    /** One account for each provider, and for other services one for each address. */
+    synchronized void keep(Account a) {
+        List<Account> all = accounts();
+        int at = 0;
+        while (at < all.size() && !(all.get(at).provider.equals(a.provider) && (!a.provider.equals("other") || all.get(at).base.equals(a.base)))) at++;
+        if (at < all.size()) all.set(at, a); else all.add(a);
+        accounts(all);
+    }
+
+    synchronized void drop(Account a) {
+        List<Account> all = accounts();
+        all.removeIf(o -> o.provider.equals(a.provider) && o.base.equals(a.base));
+        accounts(all);
+    }
 
     /** The latest sessions: the link that was shared, our own link once we have joined, and who hosts it. */
     synchronized List<JSONObject> sessions() {

@@ -23,7 +23,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, app, config
+from . import __version__, app, config, keys
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
@@ -681,9 +681,75 @@ def cmd_join(args) -> int:
     return 0
 
 
-# How to see whether a CLI is signed in, and how to sign in where there is no browser: with a link or a code.
-SIGN_IN = {"claude": ("Claude", ["claude", "auth", "status"], ["claude", "auth", "login"]),
-           "codex": ("Codex (ChatGPT)", ["codex", "login", "status"], ["codex", "login", "--device-auth"])}
+def _said(*argv: str) -> tuple[int, str]:
+    p = subprocess.run(system.resolve(list(argv)), capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout or ""
+
+
+# How to see whether a CLI is signed in, and how to sign in where there is no browser: with a link or a code. Gemini's CLI is for API keys.
+SIGN_IN = {"anthropic": ("Claude", lambda: _said("claude", "auth", "status")[0] == 0, ["claude", "auth", "login"]),
+           "openai": ("ChatGPT", lambda: _said("codex", "login", "status")[0] == 0, ["codex", "login", "--device-auth"]),
+           "google": ("Gemini", lambda: bool(os.environ.get("GEMINI_API_KEY")), None),
+           "xai": ("Grok", lambda: "not authenticated" not in (_said("grok", "models")[1] or "not authenticated"), ["grok", "login", "--device-auth"])}
+
+
+def ask_key(service: str) -> bool:
+    """Ask for a service's API key, check it and keep it."""
+    s = keys.SERVICES[service]
+    while True:
+        key = getpass.getpass(f"{s.title} API key, from {s.site} (it stays hidden; Enter to skip): ").strip()
+        if not key:
+            return False
+        try:
+            if wrong := keys.works(service, key):
+                print(paint(f"{wrong}. Check that you copied all of it.", "red"))
+                continue
+        except (OSError, ValueError) as e:
+            print(paint(f"It couldn't be checked, but is kept: {plain(str(e))}", "yellow"))
+        break
+    picked = []
+    if s.cli == "opencode":  # it has no agents of its own yet
+        have = keys.models(service, key) if shutil.which("opencode") else []
+        if have:
+            print(f"It has {len(have)} models, such as {', '.join(have[:12])}")
+        unclear = True
+        while unclear or not picked:
+            unclear = False
+            words = input(("Also" if picked else "Models to use, separated by commas (part of a name is enough)") + ": ").split(",")
+            for w in filter(None, (w.strip() for w in words)):
+                match = [m for m in have if w in (m, m.split("/", 1)[1])] or [m for m in have if w.lower() in m.lower()]
+                if len(match) > 1:
+                    unclear = True
+                    print(f"{w} could be: {', '.join(match[:20])}")
+                elif match or not have:
+                    picked.append(match[0] if match else f"{service}/{w.removeprefix(service + '/')}")
+                else:
+                    unclear = True
+                    print(f"There is no {w}.")
+    keys.save(service, key, dict.fromkeys(picked))
+    print(paint(f"Added {s.title}.", "green"))
+    return True
+
+
+def cmd_keys(args) -> int:
+    if args.do and args.service not in keys.SERVICES:
+        raise Fail(f"say which service: {', '.join(keys.SERVICES)}")
+    if args.do == "add":
+        s = keys.SERVICES[args.service]
+        if not ask_key(args.service):
+            return 1
+        if not shutil.which(s.cli):
+            print(f"It's used through `{s.cli}`, which isn't installed yet: npm install -g {s.package}")
+        return 0
+    if args.do == "remove":
+        print("Removed." if keys.remove(args.service) else "There was no key for it.")
+        return 0
+    have = keys.saved()
+    for n, s in keys.SERVICES.items():
+        text = "key added" + (f", for {', '.join(have[n]['models'])}" if have[n]["models"] else "") if n in have else "no key"
+        print(f"{n.ljust(11)} {s.title.ljust(20)} {paint(text, 'green' if n in have else 'dim')}")
+    print("\nAdd one with `agentos keys add openai`. You don't need one where you are logged in with a subscription; if you have both, the key is used.")
+    return 0
 
 
 def cmd_connect(args) -> int:
@@ -703,19 +769,30 @@ def cmd_connect(args) -> int:
         raise Fail(str(e)) from None
     if cloud and link.nearby:
         raise Fail("that link only works on the host's Wi-Fi, and this computer is in the cloud. Ask the host to share with \"From anywhere\"")
-    ready = []
-    for cli, (name, status, login) in SIGN_IN.items():
+    ready = set()
+    for service, (name, signed_in, login) in SIGN_IN.items():
+        cli = keys.SERVICES[service].cli
         if not shutil.which(cli):
             continue
-        signed_in = subprocess.run(system.resolve(status), capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
-        if not signed_in and yes(f"Sign in to {name} with your own account?"):
-            subprocess.run(system.resolve(login))
-            signed_in = subprocess.run(system.resolve(status), capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
-        print(f"{name}: {paint('signed in', 'green') if signed_in else 'not used'}")
-        ready += [cli] * signed_in
+        ok = service in keys.saved() or signed_in()
+        if not ok:
+            how = input(f"{name}: " + ("[1] sign in with your account, [2] use an API key" if login else "[2] use an API key") + ", or Enter to skip: ").strip()
+            if how == "1" and login:
+                subprocess.run(system.resolve(login))
+                ok = signed_in()
+            elif how == "2":
+                ok = ask_key(service)
+        print(f"{name}: {paint('ready', 'green') if ok else 'not used'}")
+        ready |= {cli} if ok else set()
+    others = [n for n, s in keys.SERVICES.items() if s.cli == "opencode"]
+    if shutil.which("opencode"):
+        while (more := input(f"Another service with an API key ({', '.join(others)}), or Enter to go on: ").strip().lower()):
+            if more in others:
+                ask_key(more)
+        ready |= {"opencode"} if any(n in keys.saved() for n in others) else set()
     names = [n for n, a in config.load(None).installed().items() if a.resolve_cli() in ready]
     if not names:
-        raise Fail("no agent is signed in on this computer. Run `agentos connect` again when you're ready")
+        raise Fail("no agent is ready on this computer. Run `agentos connect` again when you're ready")
     more = []
     if cloud and shutil.which("gh"):
         # What a codespace starts with can only push to the repository it was made from.
@@ -887,6 +964,8 @@ def cmd_doctor(args) -> int:
         else:
             print(label + paint(f"{a.resolve_cli()}: {'working' if results else 'installed'}", "green") + role)
     cfg.discover()
+    if have := keys.saved():
+        print(f"\nAPI keys added: {', '.join(keys.SERVICES[n].title for n in have)}")
     if cfg.extra:
         print(f"\nYou can also pick: {', '.join(cfg.extra)}")
     if not results:
@@ -967,6 +1046,9 @@ def main() -> None:
     sp.add_argument("--no-open", action="store_true", help="don't open the browser")
     sp = sub.add_parser("connect", help="sign in to your agents and join a teammate's session, step by step")
     sp.add_argument("link", nargs="?", default="", help="the link they shared, in quotes")
+    sp = sub.add_parser("keys", help="API keys for OpenAI, Gemini, Claude, Grok and other services: add or remove one, or list them")
+    sp.add_argument("do", nargs="?", choices=["add", "remove"])
+    sp.add_argument("service", nargs="?", default="", help=", ".join(keys.SERVICES))
     sp = sub.add_parser("clean", help="delete leftover agent branches and worktrees")
     sp.add_argument("-y", "--yes", action="store_true")
 

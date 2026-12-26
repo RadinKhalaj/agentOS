@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import sys
@@ -12,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import faults, system
+from . import faults, keys, system
 from .config import Agent
 from .faults import Fault
 
@@ -341,14 +342,14 @@ def missing_keys(data, schema: dict) -> list[str]:
     return [k for k in schema["required"] if k not in data]
 
 
-async def _spawn(argv, cwd, stdin: str, on_line, timeout: float) -> tuple[int | None, str]:
+async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
     """Run a process in its own group. Returns (exit code or None on timeout, stderr tail).
 
     The whole group is killed at the end, so dev servers an agent left behind can't hold ports or
     keep our pipes open.
     """
     kw = dict(cwd=cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-              stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024, **system.Group.SPAWN)
+              stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024, env={**os.environ, **(env or {})}, **system.Group.SPAWN)
     proc = await asyncio.create_subprocess_exec(*system.resolve(argv), **kw)
     group = system.Group(proc.pid)
     err: list[str] = []
@@ -449,7 +450,7 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
         if cli not in ("agy", "command") and agent.args:
             argv[2 if cli in ("codex", "opencode") else 1:0] = agent.args
         try:
-            code, err = await _spawn(argv, turn.cwd, stdin, on_line, turn.timeout)
+            code, err = await _spawn(argv, turn.cwd, stdin, on_line, turn.timeout, keys.env(cli))
         except OSError as e:
             return r.fail(f"could not start {cli}: {e}", cli, faults.MISSING if isinstance(e, system.LaunchError) else faults.CRASH)
 

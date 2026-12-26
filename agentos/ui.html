@@ -189,11 +189,11 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
     <div id="guests"></div><p id="print" class="dim"></p></div>
   <p id="sharebad" role="alert" hidden></p><div class="acts"><button class="btn" id="unshare" data-share="off">Stop sharing</button><button class="btn last" id="sharedone">Close</button></div></dialog>
 <dialog id="join" aria-labelledby="jointitle"><form method="dialog"><h2 id="jointitle">Join the session</h2><p>Your name shows next to what you say and change.</p><div class="row"><input id="myname" required maxlength="40" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="btn go">Join</button></div></form></dialog>
-<dialog id="own" aria-labelledby="owntitle"><h2 id="owntitle">Connect your own Claude</h2><p>What you ask for is then done by your own Claude, Codex or Gemini, and pushed with your own GitHub login if you agree. Your logins stay on the computer you sign in on. For any agent you don't have, the host's is used, or another teammate's.</p>
+<dialog id="own" aria-labelledby="owntitle"><h2 id="owntitle">Connect your own agents</h2><p>What you ask for is then done by your own Claude, ChatGPT, Gemini, Grok or others, with a subscription or an API key, and pushed with your own GitHub login if you agree. Your logins and keys stay on the computer you sign in on. For any agent you don't have, the host's is used, or another teammate's.</p>
   <h3>On your computer</h3><p>With AgentOS and an agent CLI installed, run this and keep it open:</p>
   <div class="row"><input id="owncmd" readonly aria-label="Command"><button class="btn" data-copy="owncmd">Copy</button></div>
   <h3>Only a phone or tablet</h3><p id="cloudno">This needs a link that works from anywhere. Ask the host to press Share, then From anywhere.</p>
-  <div id="cloudyes"><p>Use a small cloud computer on your own GitHub account. It has everything installed and asks you to sign in to Claude.</p><ol><li>Copy your link. It's yours alone, so don't send it to anyone.</li><li>Open the cloud computer and wait until its terminal asks for the link.</li><li>Paste it, then sign in.</li></ol>
+  <div id="cloudyes"><p>Use a small cloud computer on your own GitHub account. It has everything installed and asks which accounts and API keys you want to use.</p><ol><li>Copy your link. It's yours alone, so don't send it to anyone.</li><li>Open the cloud computer and wait until its terminal asks for the link.</li><li>Paste it, then sign in.</li></ol>
   <div class="acts"><button class="btn go" id="ownlink">Copy my link</button><a class="btn" id="cloud" target="_blank" rel="noopener noreferrer" href="https://codespaces.new/RadinKhalaj/agentOS?quickstart=1">Open the cloud computer</a></div><p class="dim">GitHub includes some free hours each month and stops it when it's idle. Delete it when you're done.</p></div>
   <div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
 <script>
@@ -444,7 +444,7 @@ function draw() {
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${S.tokens < 1000 ? S.tokens : (S.tokens / 1000).toFixed(0) + "k"} tokens`)
   $("home").hidden = !home && !(role && role !== "host" && inApp); set($("home"), home ? "Projects" : "Leave")
-  $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API key" : "Connect my Claude"); $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
+  $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API keys" : "Connect my agents"); $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
   $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }

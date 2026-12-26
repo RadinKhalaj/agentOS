@@ -2,6 +2,7 @@ package io.github.radinkhalaj.agentos;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -9,24 +10,29 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Does the work the host asks for, with this phone's API key. The key itself never goes to the host. Like `Lender` in lend.py. */
+/** Does the work the host asks for, with this phone's API keys. The keys themselves never go to the host. Like `Lender` in lend.py. */
 final class Lender {
     interface Say { void say(String text); }
 
     private final Host host;
-    private final String api, key;
-    private final List<Claude.Model> models;
+    private final Map<String, Account> accounts = new LinkedHashMap<>();  // by agent
+    private final Map<String, Account.Model> models = new LinkedHashMap<>();
     private final Say say;
-    private final Map<String, Claude> jobs = new ConcurrentHashMap<>();
+    private final Map<String, Brain> jobs = new ConcurrentHashMap<>();
     private volatile boolean stopped;
 
-    Lender(Host host, String api, String key, List<Claude.Model> models, Say say) {
-        this.host = host; this.api = api; this.key = key; this.models = models; this.say = say;
+    Lender(Host host, List<Account> all, Say say) {
+        this.host = host; this.say = say;
+        for (Account a : all) {
+            for (Account.Model m : a.models) {
+                if (models.putIfAbsent(m.name, m) == null) accounts.put(m.name, a);
+            }
+        }
     }
 
     void stop() {
         stopped = true;
-        for (Claude c : jobs.values()) c.stop();
+        for (Brain b : jobs.values()) b.stop();
     }
 
     /** Until stopped. Throws when the host says no, or our access ended. */
@@ -34,13 +40,13 @@ final class Lender {
         JSONArray agents = new JSONArray();
         JSONObject offer = new JSONObject();
         try {
-            for (Claude.Model m : models) {
+            for (Account.Model m : models.values()) {
                 agents.put(new JSONObject().put("name", m.name).put("cli", "phone").put("model", m.id).put("max_parallel", 2)
                     .put("good_at", m.about + ". On a phone, so it can't run commands"));
             }
             offer.put("agents", agents).put("plain", true);
             post("/api/lend/offer", offer);
-            say.say("Your API key is in use here");
+            say.say(accounts.size() == 1 ? "1 model works for you here" : accounts.size() + " models work for you here");
             while (!stopped) {
                 JSONObject d = post("/api/lend/next", new JSONObject());
                 if (d == null) break;
@@ -85,28 +91,27 @@ final class Lender {
         JSONObject result = new JSONObject();
         Thread teller = null;
         try {
-            Claude.Model model = null;
-            for (Claude.Model m : models) if (m.name.equals(job.optString("agent"))) model = m;
+            Account.Model model = models.get(job.optString("agent"));
             if (model == null) {
                 result.put("ok", false).put("kind", "missing").put("error", "not one of the agents on offer");
             } else {
-                Claude claude = new Claude(api, key, model);
-                jobs.put(id, claude);
-                if (stopped) claude.stop();
-                teller = new Thread(() -> tell(id, claude, events), "teller");
+                Brain brain = accounts.get(model.name).brain(model);
+                jobs.put(id, brain);
+                if (stopped) brain.stop();
+                teller = new Thread(() -> tell(id, brain, events), "teller");
                 teller.start();
                 say.say(model.title + " is working for you");
                 boolean readonly = job.getBoolean("readonly");
                 Project files = new Project(job.getJSONArray("files"));
                 try {
                     long until = System.currentTimeMillis() + (long) (Math.min(job.getDouble("timeout"), 6 * 3600) * 1000);
-                    JSONObject data = claude.work(job.getString("prompt"), job.isNull("effort") ? "" : job.optString("effort"), job.optJSONObject("schema"), files, readonly, until,
+                    JSONObject data = brain.work(job.getString("prompt"), job.isNull("effort") ? "" : job.optString("effort"), job.optJSONObject("schema"), files, readonly, until,
                         (kind, text) -> { synchronized (events) { events.add(new Object[] {kind, text}); } });
                     result.put("ok", true).put("data", data == null ? JSONObject.NULL : data);
-                } catch (Claude.Failed e) {
+                } catch (Brain.Failed e) {
                     result.put("ok", false).put("kind", e.kind).put("error", e.getMessage());
                 }
-                result.put("text", claude.text).put("cost", claude.cost).put("tokens", claude.tokens);
+                result.put("text", brain.text).put("cost", brain.cost).put("tokens", brain.tokens);
                 if (!readonly) result.put("files", files.changes());  // also when it failed: half the work is better than none
                 say.say(result.getBoolean("ok") ? model.title + " finished" : model.title + " stopped: " + result.getString("error"));
             }
@@ -140,20 +145,20 @@ final class Lender {
     }
 
     /** What it is doing, every second. The host says here if it isn't needed any more. */
-    private void tell(String id, Claude claude, List<Object[]> events) {
+    private void tell(String id, Brain brain, List<Object[]> events) {
         try {
             while (jobs.containsKey(id)) {
                 Thread.sleep(1000);
                 JSONObject d = post("/api/lend/report", new JSONObject().put("job", id).put("events", take(events)));
                 if (d != null && d.optBoolean("cancel")) {
-                    claude.stop();
+                    brain.stop();
                     return;
                 }
             }
         } catch (InterruptedException e) {
             // it is done
         } catch (JSONException | Host.Refused e) {
-            claude.stop();
+            brain.stop();
         }
     }
 }
