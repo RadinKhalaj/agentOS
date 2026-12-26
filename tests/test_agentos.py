@@ -1881,7 +1881,7 @@ class PhoneTests(Base):
         self.assertNotIn("sk-ant-mine", json.dumps(s) + json.dumps(self.store.events))
 
     def test_openai(self):
-        (self.root / "a.txt").write_text("one\n")
+        (self.root / "a.txt").write_bytes(b"one\n")
         self.git("add", "-A")
         self.git("commit", "-qm", "start")
         call = lambda i, name, **a: {"type": "function_call", "id": f"fc{i}", "call_id": f"c{i}", "name": name, "arguments": json.dumps(a), "status": "completed"}
@@ -1924,7 +1924,7 @@ class PhoneTests(Base):
         self.assertEqual({n: a.model for n, a in agents.items()}, {"neon": "gemini-4-neon", "vendor-some-model-free": "vendor/some-model:free"})
 
     def test_the_api_most_others_have(self):
-        (self.root / "a.txt").write_text("one\n")
+        (self.root / "a.txt").write_bytes(b"one\n")
         self.git("add", "-A")
         self.git("commit", "-qm", "start")
         delta = lambda end=None, **d: {"choices": [{"index": 0, "delta": d, "finish_reason": end}]}
@@ -1979,6 +1979,14 @@ class PhoneTests(Base):
         orch, dash = self.shared("Bo")
         s = self.with_phone(orch, dash, api)
         self.assertEqual((s["status"], self.by_id(s)["a"]["on"]), ("done", ""), s["error"])
+
+    def test_files_from_a_windows_host(self):
+        script = """import { Project } from "./docs/work.js"
+            const p = new Project([{ path: "a", data: btoa("one\\r\\ntwo\\r\\nend\\r\\n") }])
+            p.edit("a", "one\\ntwo", "1\\n2\\n3", false); p.edit("a", "end", "$&", false)
+            process.stdout.write(JSON.stringify(p.text("a")))"""
+        p = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], cwd=Path(__file__).parent.parent, capture_output=True, encoding="utf-8")
+        self.assertEqual(json.loads(p.stdout or p.stderr), "1\r\n2\r\n3\r\n$&\r\n")
 
     def test_what_a_phone_refuses(self):
         api = self.claude(lambda ask: 500)

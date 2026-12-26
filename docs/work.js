@@ -111,7 +111,9 @@ export class Project {
   }
 
   edit(path, old, now, all) {
-    const text = this.text(path), at = old ? text.indexOf(old) : -1
+    const text = this.text(path)
+    if (text.includes("\r\n") && !text.includes(old)) [old, now] = [old, now].map(x => x.replace(/\r?\n/g, "\r\n"))  // a Windows host's files, but models write plain line ends
+    const at = old ? text.indexOf(old) : -1
     if (at < 0) throw new Wrong("That text isn't in the file. Read it again and copy the text exactly.")
     if (!all && text.indexOf(old, at + 1) >= 0) throw new Wrong("That text is in the file more than once. Include more around it, or set all.")
     this.write(path, all ? text.split(old).join(now) : text.slice(0, at) + now + text.slice(at + old.length))
