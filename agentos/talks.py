@@ -110,10 +110,10 @@ class Talks:
         return await self.turn(m, P.TALK, lambda mine: P.talk(
             self.o.s["goal"], self.o.rules(), m, mine, crew, talk, self.transcript(talk), ROUNDS))
 
-    async def ask(self, m: dict, question: str) -> str:
+    async def ask(self, m: dict, question: str, by: str = "") -> str:
         """The user wants to hear from this agent itself. Its work goes on meanwhile. Returns what has to change, if anything."""
         o = self.o
-        o.message(YOU, [m["id"]], question)
+        o.message(YOU, [m["id"]], question, by=by)
         said = await self.turn(m, P.ANSWER, lambda mine: P.answer(o.s["goal"], o.rules(), m, mine, o.crew(), question))
         o.message(m["id"], [YOU], said["message"] if said else "I can't answer right now: none of the models I can run on is available.")
         o.store.save()

@@ -10,13 +10,14 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
 
 from agentos import config
 from agentos import gitops as g
-from agentos import panes, system
+from agentos import panes, share, system
 from agentos.adapters import ADAPTERS, LIMITED, OFFLINE, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -981,6 +982,89 @@ class WindowTests(Base):
             time.sleep(1)
 
 
+class ShareTests(Base):
+    """Teammates in the same session at the same time, each from their own browser."""
+
+    def call(self, link, path, text=None, name=None):
+        base, token = link.split("/#")
+        headers = {"X-Token": token, **({} if name is None else {"X-Name": urllib.parse.quote(name)})}
+        req = urllib.request.Request(base + path, None if text is None else json.dumps({"text": text}).encode(), headers)
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as r:
+            return json.loads(r.read())
+
+    def refused(self, code, *a, **k):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call(*a, **k)
+        e.exception.close()
+        self.assertEqual(e.exception.code, code)
+
+    def dashboard(self, sent):
+        self.make()
+        dash = Dashboard(self.store, 0, lambda *a: sent.append(a), host="Ana")
+        self.addCleanup(dash.close)
+        return dash
+
+    def test_everyone_works_in_one_session(self):
+        sent = []
+        dash = self.dashboard(sent)
+        self.assertEqual(self.call(dash.url, "/api/state", name="")["share"]["mode"], "off")
+        with mock.patch("agentos.share.lan_address", return_value="127.0.0.1"):
+            self.assertIn("isn't on a network", self.call(dash.url, "/api/share", "wifi")["error"])
+        with mock.patch("agentos.share.lan_address", return_value="localhost"):
+            links = self.call(dash.url, "/api/share", "wifi")
+        team, watch = links["team"], links["watch"]
+        for name in ("Bo", "Zoë"):
+            d = self.call(team, "/api/state", name=name)
+            self.assertEqual((d["role"], d["live"], d["host"], "share" in d), ("team", True, "Ana", False))
+        d = self.call(watch, "/api/state", name="Judge")
+        self.assertEqual((d["role"], d["live"]), ("watch", False))
+        self.assertEqual({(p["name"], p["role"]) for p in d["people"]},
+                         {("Ana", "host"), ("Bo", "team"), ("Zoë", "team"), ("Judge", "watch")})
+        self.call(team, "/api/message", "make it blue", "Bo")
+        self.call(team, "/api/message", "and bigger", "Zoë")
+        self.call(dash.url, "/api/message", "fine")
+        self.assertEqual(sent, [("message", "make it blue", "Bo"), ("message", "and bigger", "Zoë"), ("message", "fine", "")])
+        for link, kind in ((watch, "message"), (watch, "approve"), (team, "stop"), (team, "share"), (watch, "share")):
+            self.refused(403, link, f"/api/{kind}", "x", "Bo")
+        self.assertEqual(len(sent), 3)
+        # The host's key is no use from outside, and a guest's isn't on the host's own address.
+        self.refused(403, team.split("#")[0] + "#" + dash.token, "/api/state")
+        self.refused(403, dash.base + "/#" + team.split("#")[1], "/api/state")
+        again = self.call(dash.url, "/api/share", "wifi" if share.lan_address() else "off")
+        self.assertNotEqual(again["team"], team)
+        self.call(dash.url, "/api/share", "off")
+        with self.assertRaises(OSError):
+            self.call(team, "/api/state")
+
+    def test_over_the_internet(self):
+        dash = self.dashboard([])
+        with mock.patch("agentos.share.shutil.which", return_value=None):
+            self.assertIn("needs cloudflared", dash.share.start("internet")["error"])
+        script = self.tmp / "tunnel.py"
+        script.write_text("import sys, time\nprint('INF Requesting https://api.trycloudflare.com/tunnel', file=sys.stderr)\n"
+                          "print('INF |  https://some-words-here.trycloudflare.com  |', file=sys.stderr, flush=True)\ntime.sleep(60)\n")
+        real = subprocess.Popen
+        with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
+             mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(script)], **k)):
+            got = dash.share.start("internet")
+        self.assertTrue(got["team"].startswith("https://some-words-here.trycloudflare.com/#"), got)
+        tunnel = dash.share.tunnel
+        dash.share.stop()
+        self.assertIsNotNone(tunnel.poll())
+        self.assertEqual(dash.share.tokens, {})
+
+    def test_the_orchestrator_knows_who_is_speaking(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 2; echo 1 > a.txt"))], steer=[STEER])
+        orch = self.make()
+        s = EditedTeamTests.go_and(self, orch, ("message", "make it blue", "Bo"), ("message", "make it red", "Zoë"))
+        self.assertEqual(s["status"], "done")
+        asked = [c["prompt"] for c in self.calls() if "mid-project. The user has sent" in c["prompt"]]
+        self.assertEqual(len(asked), 2)
+        self.assertIn("Bo, a teammate of the user, says: make it blue", asked[0])
+        self.assertIn("Zoë, a teammate of the user, says: make it red", asked[1])
+        self.assertEqual([c["by"] for c in s["chat"] if c["who"] == "you"], ["Bo", "Zoë"])
+
+
 class PaneTests(Base):
     TEAM = [{"id": f"m{i}", "role": f"role {i}"} for i in range(5)]
 
@@ -1066,7 +1150,7 @@ class MiscTests(Base):
         self.assertEqual(got, [])
         self.assertEqual(json.loads(call("/api/state", dash.token))["state"]["goal"], "build a thing")
         call("/api/message", dash.token, b'{"text":"hi"}')
-        self.assertEqual(got, [("message", "hi")])
+        self.assertEqual(got, [("message", "hi", "")])
 
 
 if __name__ == "__main__":

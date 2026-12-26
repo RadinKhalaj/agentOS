@@ -7,12 +7,14 @@ import json
 import os
 import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import system
 from .orchestrator import Store
+from .share import People, Share
 
 UI = Path(__file__).with_name("ui.html")
 
@@ -22,20 +24,50 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = not system.WINDOWS  # there it would let two dashboards share one port
 
 
+HOST, TEAM, WATCH = "host", "team", "watch"
+KINDS = {"message", "approve", "stop", "lead", "team", "talk", "size"}
+HOST_ONLY = {"stop"}  # it's their computer
+
+
 class Dashboard:
-    """`send(kind, text)` is called from server threads; None makes the dashboard read-only.
+    """`send(kind, text, by)` is called from server threads; None makes the dashboard read-only.
 
     Messages end up steering agents that run commands on this machine, so every API call needs a
     token. It travels in the URL fragment, which browsers never send to servers or other sites.
+    The host's token only works on this machine; guests come in through `share` with tokens of their own.
     """
 
-    def __init__(self, store: Store, port: int, send=None):
+    def __init__(self, store: Store, port: int, send=None, host: str = "", sharable: bool = True):
         self.token = secrets.token_urlsafe(16)
         self.store, self.send = store, send  # both change when one window goes from run to run
         self.lobby: dict | None = None  # set while waiting for a goal: who can lead, and who is going to
+        self.host = host or "The host"
+        self.sharable = sharable
+        self.people = People()
+        self.share = Share(lambda address: self.serve(address, 0, guests=True))
+        self.httpd = self.serve("127.0.0.1", port)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.url = f"{self.base}/#{self.token}"
+
+    def role(self, token: str, guests: bool) -> str:
+        """Who a token belongs to, or nothing if it isn't valid here."""
+        known = self.share.tokens.copy() if guests else {self.token: HOST}
+        return next((role for t, role in known.items() if hmac.compare_digest(token.encode(), t.encode())), "")
+
+    def view(self, role: str, since: int) -> bytes:
+        store = self.store
+        extra = {"live": self.send is not None and role != WATCH, "role": role, "host": self.host, "lobby": self.lobby,
+                 "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000]}
+        if role == HOST and self.sharable:
+            extra["share"] = self.share.state
+        return f'{{"state":{store.snapshot},{json.dumps(extra)[1:]}'.encode()
+
+    def serve(self, address: str, port: int, guests: bool = False) -> Server:
         dash = self
 
         class Handler(BaseHTTPRequestHandler):
+            timeout = 30
+
             def log_message(self, *a):
                 pass
 
@@ -45,14 +77,18 @@ class Dashboard:
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.end_headers()
                 self.wfile.write(body)
 
-            def allowed(self) -> bool:
-                if hmac.compare_digest(self.headers.get("X-Token", "").encode(), dash.token.encode()):
-                    return True
-                self.reply(403, b'{"error":"bad token"}')
-                return False
+            def who(self) -> tuple[str, str]:
+                """(role, name) of the caller. Replies and returns no role if they aren't allowed in."""
+                role = dash.role(self.headers.get("X-Token", ""), guests)
+                if not role:
+                    self.reply(403, b'{"error":"bad token"}')
+                name = " ".join(unquote(self.headers.get("X-Name", "")).split())[:40]
+                return role, "" if role == HOST else name or "A teammate"
 
             def do_GET(self):
                 url = urlparse(self.path)
@@ -60,45 +96,52 @@ class Dashboard:
                     return self.reply(200, UI.read_bytes(), "text/html; charset=utf-8")
                 if url.path != "/api/state":
                     return self.reply(404, b"{}")
-                if not self.allowed():
+                role, name = self.who()
+                if not role:
                     return
+                if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`
+                    dash.people.saw(name or dash.host, role)
                 try:
                     since = max(0, int(parse_qs(url.query).get("since", ["0"])[0]))
                 except ValueError:
                     since = 0
-                store = dash.store
-                events = store.events[since:since + 2000]
-                body = f'{{"live":{json.dumps(dash.send is not None)},"lobby":{json.dumps(dash.lobby)},"state":{store.snapshot},"events":{json.dumps(events)}}}'
-                self.reply(200, body.encode())
+                self.reply(200, dash.view(role, since))
 
             def do_POST(self):
-                if not self.allowed():
+                role, name = self.who()
+                if not role:
                     return
-                kind = {"/api/message": "message", "/api/approve": "approve", "/api/stop": "stop",
-                        "/api/lead": "lead", "/api/team": "team", "/api/talk": "talk", "/api/size": "size"}.get(self.path)
-                if not kind or (kind in ("lead", "size") and not dash.lobby):
-                    return self.reply(404, b"{}")
-                if dash.send is None:
-                    return self.reply(409, b'{"error":"this run is not active"}')
+                kind = self.path.removeprefix("/api/")
                 try:
                     size = min(int(self.headers.get("Content-Length") or 0), 100_000)
                     text = str(json.loads(self.rfile.read(size) or b"{}").get("text", "")).strip()
                 except (ValueError, AttributeError):
                     return self.reply(400, b'{"error":"bad request"}')
+                if kind == "share" and dash.sharable:
+                    if role != HOST:
+                        return self.reply(403, b'{"error":"only the host can share"}')
+                    return self.reply(200, json.dumps(dash.share.start(text)).encode())
+                if kind not in KINDS or (kind in ("lead", "size") and not dash.lobby):
+                    return self.reply(404, b"{}")
+                if role == WATCH or role != HOST and kind in HOST_ONLY:
+                    return self.reply(403, b'{"error":"your link doesn\'t allow that"}')
+                send = dash.send
+                if send is None:
+                    return self.reply(409, b'{"error":"this run is not active"}')
                 if kind == "message" and not text:
                     return self.reply(400, b'{"error":"empty message"}')
-                dash.send(kind, text)
+                send(kind, text, name)
                 self.reply(200, b"{}")
 
-        for candidate in [*range(port, port + 20), 0]:
+        for candidate in [*(range(port, port + 20) if port else ()), 0]:
             try:
-                self.httpd = Server(("127.0.0.1", candidate), Handler)
+                httpd = Server((address, candidate), Handler)
                 break
             except OSError:
-                continue
-        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.url = f"{self.base}/#{self.token}"
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+                if not candidate:
+                    raise
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        return httpd
 
     def publish(self, path: Path) -> None:
         """Let `agentos say` and `agentos stop` in another terminal find us."""
@@ -107,5 +150,6 @@ class Dashboard:
             json.dump({"pid": os.getpid(), "base": self.base, "token": self.token}, f)
 
     def close(self) -> None:
+        self.share.stop()
         self.httpd.shutdown()
         self.httpd.server_close()

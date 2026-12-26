@@ -107,6 +107,28 @@ reviewed, against that outcome.
 handoff notes, work sent back, conversations and decisions. Filter it by agent. In a terminal, `agentos talk` prints the
 same. If you want to pick who talks yourself, use `agentos talk ID ID "topic"`.
 
+### Your whole hackathon team, in one session
+
+Press **Share** in the window and send your teammates the link. It opens in any browser on Windows, macOS, Linux or a phone,
+with nothing to install. Everyone is in the same live session at the same time: they see the same agents and messages, talk
+to the orchestrator, change the team and approve the plan. Names show who said and changed what, and who is here now. If two
+people write at once, the orchestrator handles the messages one after the other, so it notices when they disagree.
+
+- **On the same Wi-Fi** works right away. The first time, Windows asks whether Python may use the network: allow it for the
+  kind of network you're on. Many campus and venue networks keep computers apart; then use the other one.
+- **From anywhere** goes through a free [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/),
+  which needs no account. Install it once: `winget install --id Cloudflare.cloudflared` or `brew install cloudflared`.
+
+There is a second link for people who should only watch, such as judges. Only the host can stop the run or the sharing.
+Stopping the sharing ends both links; sharing again makes new ones.
+
+The agents run on the host's computer, with the host's logins, so it has to stay on. Someone with the first link can have
+agents run commands there: send it only to people you trust with that. On Wi-Fi the connection isn't encrypted; the
+Cloudflare one is encrypted up to Cloudflare and from there to you.
+
+From a terminal: `agentos run --share`, `agentos run --share internet`, or during a run `agentos share`,
+`agentos share internet` and `agentos share off`.
+
 ### Until it passes
 
 An agent stays on its task and keeps its memory of it. If the tests or the review fail, the work goes back with the reasons,
@@ -259,6 +281,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | File | |
 |---|---|
 | `talks.py` | conversations between agents |
+| `share.py` | teammates joining the session from their own computers |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
 | `gate.py` | the check before a push |
 | `adapters.py` | launching each CLI and reading its output. New CLIs go here |

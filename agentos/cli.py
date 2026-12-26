@@ -80,7 +80,7 @@ def print(*args, **kw) -> None:
 
 def print_message(ev: dict) -> None:
     stamp = time.strftime("%H:%M:%S", time.localtime(ev["t"]))
-    print(paint(stamp, "dim"), paint(f"{ev['sender']} to {', '.join(ev['to'])}:", "bold"), plain(ev["text"]), flush=True)
+    print(paint(stamp, "dim"), paint(f"{plain(ev.get('by') or ev['sender'])} to {', '.join(ev['to'])}:", "bold"), plain(ev["text"]), flush=True)
 
 
 def print_event(ev: dict, verbose: bool) -> None:
@@ -91,6 +91,8 @@ def print_event(ev: dict, verbose: bool) -> None:
             print_message(ev)
         return
     text = plain(ev["text"])
+    if ev["kind"] == "chat" and ev.get("by"):  # a teammate, not whoever is at this terminal
+        text = plain(ev["by"]) + text.removeprefix("you")
     if ev["kind"] not in ("result", "plan", "chat", "error"):
         text = text if len(text) < 600 else text[:600] + "…"
     who = "/".join(filter(None, [ev["task"], ev["agent"]]))
@@ -144,6 +146,22 @@ def on_stop(loop, stop) -> None:
             loop.add_signal_handler(sig, stop, sig)
 
 
+def host_name(root: Path) -> str:
+    return g.git(root, "config", "user.name", check=False).stdout.strip()[:40]
+
+
+def show_share(start, mode: str) -> None:
+    got = start(mode)
+    if got["error"]:
+        print(paint(f"Not shared: {got['error']}", "yellow"))
+    elif got["mode"] == "off":
+        print("Sharing has ended. The links no longer work.")
+    else:
+        print(f"Teammates can take part:  {paint(got['team'], 'bold')}\n"
+              f"Or only watch:            {got['watch']}\n"
+              "Whoever has the first link can direct agents on this computer, so send it only to your team.")
+
+
 async def window(root: Path, cfg: config.Config, args) -> int:
     """`agentos` with no goal: a window where you tell the orchestrator what to build, run after run."""
     loop, inbox, me = asyncio.get_running_loop(), asyncio.Queue(), asyncio.current_task()
@@ -153,23 +171,25 @@ async def window(root: Path, cfg: config.Config, args) -> int:
     idle = {"id": "", "status": "idle", "goal": "", "created": time.time(), "deadline": None, "ended": None, "team": [],
             "tasks": [], "plan": None, "orchestrator": leaders[0], "integration": None, "cost": 0, "tokens": 0,
             "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
-    dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"])
+    dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"], host=host_name(root))
     code = None
     try:
         while True:
             on_stop(loop, lambda _: me.cancel())
             lobby = dash.lobby = {"leaders": leaders, "lead": cfg.leaders()[0], "leader": cfg.orchestrator, "repo": root.name, "team": [], "size": args.agents,
                                   "models": {n: a.model for n, a in cfg.installed().items()}}
-            dash.send = lambda kind, text: loop.call_soon_threadsafe(inbox.put_nowait, (kind, text))
+            dash.send = lambda kind, text, by="": loop.call_soon_threadsafe(inbox.put_nowait, (kind, text, by))
             if code is None:  # only now is it ready to take a click
                 code = 0
                 print(f"Open {paint(dash.url, 'bold')} and tell the orchestrator what to build. Ctrl-C to quit.")
+                if args.share:
+                    await asyncio.to_thread(show_share, dash.share.start, args.share)
                 if not args.no_open:
                     webbrowser.open(dash.url)
             else:
                 print("Ready for the next one. Ctrl-C to quit.")
             while True:
-                kind, text = await inbox.get()
+                kind, text, by = await inbox.get()
                 if kind == "message":
                     break
                 if kind == "lead" and text in leaders:
@@ -191,6 +211,7 @@ async def window(root: Path, cfg: config.Config, args) -> int:
             dash.send = None  # until the run is ready to listen
             ensure_idle(root)
             state = new_state(root, text, args.time, lobby["team"], lobby["size"])
+            state["by"] = by  # whose idea it was, if a teammate wrote it
             code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
             cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if v or k != "agent"})  # it stays as they left it
             if args.quit:
@@ -231,16 +252,18 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
     orch = Orchestrator(root, cfg, store, on_event, auto_approve=args.yes)
     own_window = dash is None
 
-    def send(kind, text):
-        loop.call_soon_threadsafe(orch.submit, kind, text)
+    def send(kind, text, by=""):
+        loop.call_soon_threadsafe(orch.submit, kind, text, by)
     if own_window:
-        dash = Dashboard(store, cfg.run["port"], send)
+        dash = Dashboard(store, cfg.run["port"], send, host=host_name(root))
     else:
         dash.store, dash.send, dash.lobby = store, send, None
     live = root / ".agentos" / "live.json"
     dash.publish(live)
     if own_window:
         print(f"Dashboard: {paint(dash.url, 'bold')}")
+        if args.share:
+            await asyncio.to_thread(show_share, dash.share.start, args.share)
     if own_window and not args.no_open and sys.stdout.isatty():
         webbrowser.open(dash.url)
 
@@ -324,12 +347,13 @@ def ensure_idle(root: Path) -> None:
         raise Fail(f"a run is already active in this repo (pid {live['pid']}). Use `agentos say` or `agentos stop`.")
 
 
-def ask(info: dict, path: str, body: dict | None = None) -> None:
+def ask(info: dict, path: str, body: dict | None = None, timeout: float = 5) -> dict:
     """Call the dashboard of the active run. Raises OSError if it isn't there."""
     req = urllib.request.Request(info["base"] + path, None if body is None else json.dumps(body).encode(),
                                  {"X-Token": info["token"], "Content-Type": "application/json"})
     # Straight to localhost, whatever HTTP_PROXY says.
-    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5).close()
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+        return json.loads(r.read())
 
 
 def live_info(root: Path) -> dict | None:
@@ -506,6 +530,14 @@ def cmd_team(args) -> int:
     return 0
 
 
+def cmd_share(args) -> int:
+    info = live_info(repo())
+    if not info:
+        raise Fail("no active run in this repo. You can also share from the start: agentos run --share")
+    show_share(lambda mode: ask(info, "/api/share", {"text": mode}, timeout=60), args.how)
+    return 0
+
+
 def cmd_talk(args) -> int:
     if args.words:
         *members, topic = args.words
@@ -562,7 +594,7 @@ def cmd_ui(args) -> int:
     root = repo()
     if live_info(root):
         raise Fail("a run is active: use the dashboard link it printed")
-    dash = Dashboard(Store.open(pick_run(root, args.id)), config.load(root).run["port"])
+    dash = Dashboard(Store.open(pick_run(root, args.id)), config.load(root).run["port"], sharable=False)
     print(f"Dashboard (read-only): {dash.url}\nCtrl-C to close.")
     webbrowser.open(dash.url)
     try:
@@ -685,6 +717,8 @@ def main() -> None:
         sp.add_argument("-t", "--time", type=minutes, help="time budget, e.g. 90m or 3h; wraps up when it runs out")
         sp.add_argument("-y", "--yes", action="store_true", help="start without asking you to approve the plan")
         sp.add_argument("-v", "--verbose", action="store_true", help="print everything the agents say and do")
+        sp.add_argument("--share", nargs="?", const="wifi", choices=("wifi", "internet"), metavar="wifi|internet",
+                        help="let teammates join from their own computers")
         sp.add_argument("--no-open", action="store_true", help="don't open the dashboard in a browser")
 
     sp = sub.add_parser("run", help="plan and build something; without a goal, opens a window to talk to the orchestrator")
@@ -702,6 +736,8 @@ def main() -> None:
     sp.add_argument("-m", "--model", help="which agent does the work: opus, astra, grok, ...")
     sp.add_argument("-e", "--effort", choices=("low", "medium", "high"))
     sp.add_argument("-b", "--brief", help="standing instructions for this agent")
+    sp = sub.add_parser("share", help="let teammates join the active run from their own computers: wifi, internet or off")
+    sp.add_argument("how", nargs="?", default="wifi", choices=("wifi", "internet", "off"))
     sp = sub.add_parser("talk", help="have agents talk to each other: ID ID \"TOPIC\"; alone, show everything that was said")
     sp.add_argument("words", nargs="*", metavar="ID ID TOPIC")
     sp = sub.add_parser("panes", help="open a live terminal pane per agent for the active run")
@@ -729,7 +765,7 @@ def main() -> None:
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
     commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "ui": cmd_ui,
-                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "pre-push": cmd_pre_push,
+                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
     try:

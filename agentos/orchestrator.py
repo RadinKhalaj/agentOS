@@ -173,6 +173,7 @@ class Orchestrator:
         self.side: set[asyncio.Task] = set()  # steering conversations in progress
         self.inbox: asyncio.Queue = asyncio.Queue()
         self.merge_lock = asyncio.Lock()
+        self.one_at_a_time = asyncio.Lock()
         self.home = g.worktree_home(root, self.s["id"])
         self.integ_wt = self.home / "main"
         self.warned_cost = False
@@ -185,48 +186,49 @@ class Orchestrator:
 
     # ---- small helpers -------------------------------------------------------------------------
 
-    def log(self, kind: str, text: str, task: str = "", agent: str = "", lead: bool = False) -> None:
+    def log(self, kind: str, text: str, task: str = "", agent: str = "", lead: bool = False, **extra) -> None:
         """`lead` marks what the orchestrator itself says and does, as opposed to a team member."""
-        self.on_event(self.store.event(kind, text, task, agent, lead))
+        self.on_event(self.store.event(kind, text, task, agent, lead, **extra))
 
-    def message(self, sender: str, to: list[str], text: str, task: str = "", talk: str = "") -> None:
+    def message(self, sender: str, to: list[str], text: str, task: str = "", talk: str = "", by: str = "") -> None:
         """Something one of us said to another. Every one of these is shown to the user."""
-        self.on_event(self.store.event("msg", text, task, sender=sender, to=to, talk=talk))
+        self.on_event(self.store.event("msg", text, task, sender=sender, to=to, talk=talk, by=by))
 
     def rules(self) -> str:
         """The conventions, plus what agents have settled between them since."""
         settled = self.talks.outcomes()
         return self.s["plan"]["conventions"] + (f"\n\nSettled since then (this wins where they differ):{settled}" if settled else "")
 
-    def submit(self, kind: str, text: str = "") -> None:
-        """Input from the terminal or dashboard: approve, stop or message. Loop thread only."""
+    def submit(self, kind: str, text: str = "", by: str = "") -> None:
+        """Input from the terminal or dashboard: approve, stop or message. Loop thread only.
+        `by` is the teammate it came from, or nothing for the user whose computer this is."""
         if kind == "stop":
             if self.main:
                 self.main.cancel()
             return
-        if kind == "team" and self.edit_lead(text):
+        if kind == "team" and self.edit_lead(text, by):
             return  # done on the spot, so it also works while the orchestrator is thinking
-        self.inbox.put_nowait((kind, text))
+        self.inbox.put_nowait((kind, text, by))
 
-    def edit_lead(self, text: str) -> bool:
+    def edit_lead(self, text: str, by: str = "") -> bool:
         """The user changed the orchestrator. False if this edit is about someone else."""
         try:
             e = json.loads(text)
             if e.get("id") != LEAD or e.get("op") == "add":
                 return False
-            self.lead_changed(e)
+            self.lead_changed(e, f"{by or 'you'} changed", by)
         except (ValueError, TypeError, AttributeError) as err:
             self.log("warn", f"the orchestrator wasn't changed: {err}")
         return True
 
-    def lead_changed(self, e: dict, who: str = "you changed") -> None:
+    def lead_changed(self, e: dict, who: str, by: str = "") -> None:
         lead = edit_lead(self.s["lead"], e, [n for n in self.agents if n not in self.offline])
         if lead["agent"] and lead["agent"] != self.s["orchestrator"]:
             self.s["orchestrator"] = lead["agent"]
             self.new_lead.set()  # whoever is waiting on this one wakes up
             self.new_lead = asyncio.Event()
         self.log("team", f"{who} the orchestrator: {self.s['orchestrator'] or 'same model'}"
-                         f"{', ' + lead['effort'] + ' effort' if lead['effort'] else ''}")
+                         f"{', ' + lead['effort'] + ' effort' if lead['effort'] else ''}", by=by)
         self.store.save()
 
     async def ask_lead(self, agent: Agent, turn: Turn, task: str) -> Result | None:
@@ -452,7 +454,7 @@ class Orchestrator:
             self.give(t, m)
             self.log("team", f"{m['role']} takes {t['title']}", t["id"])
 
-    async def edit(self, text: str) -> None:
+    async def edit(self, text: str, by: str = "") -> None:
         """The user changed the team by hand. Whatever they do, every task keeps an owner."""
         try:
             e = json.loads(text)
@@ -461,15 +463,15 @@ class Orchestrator:
             self.log("warn", f"the team wasn't changed: {err}")
             return
         if e["op"] == "change":
-            self.log("team", f"you changed {m['role']}: {m['agent']}{', ' + m['effort'] + ' effort' if m['effort'] else ''}")
+            self.log("team", f"{by or 'you'} changed {m['role']}: {m['agent']}{', ' + m['effort'] + ' effort' if m['effort'] else ''}", by=by)
             await self.switch(m)
         else:
             self.s["size"] = len(self.crew())  # they decide how many there are from now on
         if e["op"] == "remove":
-            self.log("team", f"you took {m['role']} off the team")
+            self.log("team", f"{by or 'you'} took {m['role']} off the team", by=by)
             await self.dismiss(m)
         elif e["op"] == "add":
-            self.log("team", f"you added {m['role']}, on {m['agent']}")
+            self.log("team", f"{by or 'you'} added {m['role']}, on {m['agent']}", by=by)
             self.store.save()
             if self.s["plan"]:
                 await self.steer(
@@ -548,21 +550,23 @@ class Orchestrator:
 
     async def approval(self) -> None:
         while not self.auto_approve:
-            kind, text = await self.inbox.get()
+            kind, text, by = await self.inbox.get()
             if kind == "approve":
+                if by:
+                    self.log("team", f"{by} approved the plan", by=by)
                 break
             if kind == "team":
-                await self.edit(text)
+                await self.edit(text, by)
                 continue
             if kind == "talk":
                 self.meet(text)
                 continue
-            self.chat("you", text)
+            self.chat("you", text, by)
             if (to := self.addressed(text))[0]:
-                await self.pass_on(*to)
+                await self.pass_on(*to, by)
                 continue
             try:
-                await self.make_plan(text)
+                await self.make_plan(self.signed(text, by))
             except RunFailed as e:
                 self.s["status"] = "approval"
                 self.chat("orchestrator", f"I couldn't replan, so the previous plan stands: {e}")
@@ -570,9 +574,9 @@ class Orchestrator:
 
     # ---- running tasks -------------------------------------------------------------------------
 
-    def chat(self, who: str, text: str) -> None:
-        self.s["chat"].append({"t": time.time(), "who": who, "text": text})
-        self.log("chat", f"{who}: {text}")
+    def chat(self, who: str, text: str, by: str = "") -> None:
+        self.s["chat"].append({"t": time.time(), "who": who, "text": text, "by": by})
+        self.log("chat", f"{who}: {text}", by=by)
         self.store.save()
 
     def member(self, t: dict) -> dict:
@@ -969,22 +973,30 @@ class Orchestrator:
             rest = rest[m.end():]
         return who if rest else [], rest
 
-    async def pass_on(self, who: list[dict], question: str) -> None:
+    async def pass_on(self, who: list[dict], question: str, by: str = "") -> None:
         """Members answer the user themselves. If that means a change, it is the orchestrator who makes it."""
-        changes = await asyncio.gather(*(self.talks.ask(m, question) for m in who))
+        changes = await asyncio.gather(*(self.talks.ask(m, question, by) for m in who))
         if (wanted := "\n".join(f"- {c}" for c in changes if c)) and self.s["status"] == "running":
             await self.steer(f"I asked {', '.join(m['id'] for m in who)}: {question}\nThat needs this change:\n{wanted}", quiet=True)
 
-    async def steer(self, text: str, quiet: bool = False) -> None:
+    async def steer(self, text: str, quiet: bool = False, by: str = "") -> None:
         """Act on a message from the user. `quiet` for one we wrote ourselves, after they edited the team."""
         if not quiet:
-            self.chat("you", text)
+            self.chat("you", text, by)
             if (to := self.addressed(text))[0]:
-                await self.pass_on(*to)
+                await self.pass_on(*to, by)
                 return
+        async with self.one_at_a_time:  # so each message is answered knowing what the last one changed
+            await self._steer(text, quiet, by)
+
+    @staticmethod
+    def signed(text: str, by: str) -> str:
+        return f"{by}, a teammate of the user, says: {text}" if by else text
+
+    async def _steer(self, text: str, quiet: bool, by: str) -> None:
         try:
             d = await self.think(P.steer(self.s["goal"], self.rules(), self.s["team"], self.s["tasks"],
-                                         [a for n, a in self.agents.items() if self.usable(n)], text,
+                                         [a for n, a in self.agents.items() if self.usable(n)], self.signed(text, by),
                                          self.minutes_left(), self.s["size"]), P.hiring(P.STEER, self.agents), self.integ_wt)
             new, recruits = self.adopt(d["tasks"], d["team"])
         except (RunFailed, ValueError, KeyError, TypeError) as e:
@@ -994,7 +1006,7 @@ class Orchestrator:
         self.hire(recruits, new, asked=not quiet)
         self.s["tasks"] += new
         if new and not quiet:
-            self.s["goal"] += f"\n\nLater request from the user: {text}"
+            self.s["goal"] += f"\n\nLater request from the user: {self.signed(text, by)}"
         for a in d["assign"]:
             t, m = self.task(a["task"]), next((m for m in self.crew() if m["id"] == a["owner"]), None)
             if t and m and t["status"] == "pending" and t["id"] not in self.jobs and t["owner"] != m["id"]:
@@ -1017,7 +1029,7 @@ class Orchestrator:
                     self.s["size"] = len(self.crew())
         if not quiet:
             if who := [m for m in self.crew() if m["id"] in d["ask"]]:
-                job = asyncio.create_task(self.pass_on(who, text))
+                job = asyncio.create_task(self.pass_on(who, text, by))
                 self.side.add(job)
                 job.add_done_callback(self.side.discard)
             for talk in d["talks"]:
@@ -1029,11 +1041,11 @@ class Orchestrator:
 
     def drain_inbox(self) -> None:
         while not self.inbox.empty():
-            kind, text = self.inbox.get_nowait()
+            kind, text, by = self.inbox.get_nowait()
             if kind == "message":
-                job = asyncio.create_task(self.steer(text))
+                job = asyncio.create_task(self.steer(text, by=by))
             elif kind == "team":
-                job = asyncio.create_task(self.edit(text))
+                job = asyncio.create_task(self.edit(text, by))
             elif kind == "talk":
                 self.meet(text)
             if kind in ("message", "team"):
