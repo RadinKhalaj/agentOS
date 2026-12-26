@@ -11,9 +11,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import system
 from .orchestrator import Store
 
 UI = Path(__file__).with_name("ui.html")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = not system.WINDOWS  # there it would let two dashboards share one port
 
 
 class Dashboard:
@@ -82,11 +88,10 @@ class Dashboard:
 
         for candidate in [*range(port, port + 20), 0]:
             try:
-                self.httpd = ThreadingHTTPServer(("127.0.0.1", candidate), Handler)
+                self.httpd = Server(("127.0.0.1", candidate), Handler)
                 break
             except OSError:
                 continue
-        self.httpd.daemon_threads = True
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.url = f"{self.base}/#{self.token}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()

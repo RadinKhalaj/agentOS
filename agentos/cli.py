@@ -11,6 +11,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -19,7 +20,9 @@ from pathlib import Path
 
 from . import __version__, config
 from . import gitops as g
+from . import system
 from .adapters import Turn, run_agent
+from .gate import check_commit, pushed
 from .orchestrator import DROPPED, Orchestrator, Store, latest_run, new_state, runs_dir
 from .server import Dashboard
 
@@ -61,7 +64,7 @@ def minutes(text: str) -> float:
 # ---- live run ------------------------------------------------------------------------------------
 
 STYLE = {"step": ("blue",), "done": ("green",), "revise": ("yellow",), "warn": ("yellow",), "error": ("red",),
-         "review": ("magenta",), "verify": ("cyan",), "result": ("bold",), "chat": ("cyan",), "plan": ("bold",)}
+         "review": ("magenta",), "verify": ("cyan",), "result": ("bold",), "chat": ("cyan",), "plan": ("bold",), "test": ("cyan",)}
 
 
 def print_event(ev: dict, verbose: bool) -> None:
@@ -78,17 +81,34 @@ def print_event(ev: dict, verbose: bool) -> None:
 
 def print_plan(s: dict) -> None:
     plan = s["plan"]
-    print()
+    print(f"\nTeam, designed by {paint(s['orchestrator'], 'bold')}:")
+    for m in s["team"]:
+        effort = f", {m['effort']} effort" if m["effort"] else ""
+        print(f"  {paint(m['id'].ljust(14), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + effort, 'dim')}")
+    print("\nTasks:")
     for t in s["tasks"]:
         after = f"  after {', '.join(t['depends_on'])}" if t["depends_on"] else ""
-        print(f"  {paint(t['agent'].ljust(8), 'cyan')} {paint(t['id'], 'bold')}  {plain(t['title'])}{paint(after, 'dim')}")
+        print(f"  {paint(t['owner'].ljust(14), 'cyan')} {paint(t['id'], 'bold')}  {plain(t['title'])}{paint(after, 'dim')}")
         if t["verify"]:
-            print(paint(f"           check: {plain(t['verify'])}", "dim"))
+            print(paint(f"                 check: {plain(t['verify'])}", "dim"))
     for key in ("setup", "verify"):
         if plan[key]:
             print(paint(f"  project {key}: {plain(plan[key])}", "dim"))
     print("\nEnter " + paint("y", "bold") + " to start, " + paint("n", "bold") +
           " to quit, or say what to change. The check commands above run on this machine.\n", flush=True)
+
+
+def read_lines(loop, on_line) -> None:
+    """Feed typed lines to the event loop. Reads the descriptor directly, because a thread blocked
+    inside sys.stdin would crash the interpreter on exit."""
+    pending, encoding = b"", sys.stdin.encoding or "utf-8"
+    try:
+        while data := os.read(sys.stdin.fileno(), 4096):
+            *lines, pending = (pending + data).split(b"\n")
+            for line in lines:
+                loop.call_soon_threadsafe(on_line, line.decode(encoding, "replace"))
+    except (OSError, RuntimeError):  # terminal gone, or the loop has finished
+        pass
 
 
 async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
@@ -108,11 +128,7 @@ async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
     if not args.no_open and sys.stdout.isatty():
         webbrowser.open(dash.url)
 
-    def on_stdin():
-        line = sys.stdin.readline()
-        if not line:
-            loop.remove_reader(sys.stdin)
-            return
+    def on_line(line: str):
         line = line.strip()
         if s["status"] == "approval" and line.lower() in ("y", "yes"):
             orch.submit("approve")
@@ -121,14 +137,17 @@ async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
         elif line and line.lower() not in ("y", "yes"):  # a "y" typed ahead isn't a message
             orch.submit("message", line)
 
-    if sys.stdin.isatty():
-        loop.add_reader(sys.stdin, on_stdin)
+    if sys.stdin and sys.stdin.isatty():
+        threading.Thread(target=read_lines, args=(loop, on_line), daemon=True).start()
     if s["status"] == "approval" and not args.yes:  # resumed before it was approved
         print_plan(s)
 
     job = asyncio.create_task(orch.execute())
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, job.cancel)
+        if system.WINDOWS:
+            signal.signal(sig, lambda *a: loop.call_soon_threadsafe(job.cancel))
+        else:
+            loop.add_signal_handler(sig, job.cancel)
     try:
         await job
     except asyncio.CancelledError:
@@ -137,6 +156,7 @@ async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
         live.unlink(missing_ok=True)
         await asyncio.sleep(1.5)  # one last poll, so the dashboard shows how it ended
         dash.close()
+        store.close()
     summary(s, orch)
     return 0 if s["status"] == "done" else 1
 
@@ -160,16 +180,47 @@ def spend(s: dict) -> str:
     return f"{s['tokens']:,} tokens reported, ${s['cost']:.2f} of it priced by the CLIs"
 
 
+def load_config(root: Path, args) -> config.Config:
+    cfg = config.load(root)
+    if args.orchestrator:
+        name = cfg.find(args.orchestrator)
+        if name not in cfg.installed():
+            raise Fail(f"{name} can't orchestrate: {' or '.join(cfg.agents[name].cli)} isn't installed, or it's switched off")
+        cfg.orchestrator["agent"] = name
+    return cfg
+
+
+def hooks(root: Path, cfg: config.Config, quiet=False) -> None:
+    for name, what in (("commit-msg", "drops AI co-author lines"), ("pre-push", "blocks pushes the orchestrator hasn't approved")):
+        if name == "pre-push" and not cfg.run["check_pushes"]:
+            continue
+        result = g.install_hook(root, name)
+        if not quiet or result != "installed":
+            print(f"{name} hook ({what}): {result}")
+            if name == "pre-push" and result != "installed":
+                print(paint("  Pushes are NOT checked. Add this line to your own pre-push hook: agentos pre-push", "yellow"))
+
+
 def ensure_idle(root: Path) -> None:
     live = live_info(root)
     if live:
         raise Fail(f"a run is already active in this repo (pid {live['pid']}). Use `agentos say` or `agentos stop`.")
 
 
+def ask(info: dict, path: str, body: dict | None = None) -> None:
+    """Call the dashboard of the active run. Raises OSError if it isn't there."""
+    req = urllib.request.Request(info["base"] + path, None if body is None else json.dumps(body).encode(),
+                                 {"X-Token": info["token"], "Content-Type": "application/json"})
+    # Straight to localhost, whatever HTTP_PROXY says.
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5).close()
+
+
 def live_info(root: Path) -> dict | None:
+    """The active run in this repo, if there is one. Its dashboard answering is the proof: a process id
+    can be reused, and on Windows even probing one can kill it."""
     try:
-        info = json.loads((root / ".agentos" / "live.json").read_text())
-        os.kill(info["pid"], 0)
+        info = json.loads(system.read(root / ".agentos" / "live.json"))
+        ask(info, "/api/state?since=999999999")
         return info
     except (OSError, ValueError, KeyError):
         return None
@@ -179,20 +230,23 @@ def cmd_run(args) -> int:
     goal = " ".join(args.goal).strip()
     if args.file:
         try:
-            goal = f"{goal}\n\n{Path(args.file).read_text()}".strip()
+            goal = (goal + "\n\n" + Path(args.file).read_text(encoding="utf-8-sig")).strip()
         except OSError as e:
             raise Fail(f"can't read {args.file}: {e.strerror}") from None
+        except UnicodeDecodeError:
+            raise Fail(f"{args.file} isn't a UTF-8 text file") from None
     if not goal:
         raise Fail('say what to build: agentos run "a habit tracker with streaks", or agentos run -f BRIEF.md')
     if not args.yes and not sys.stdin.isatty():
         print("No terminal to ask for approval on: approve in the dashboard, or pass --yes.")
     root = repo()
     ensure_idle(root)
-    cfg = config.load(root)
+    cfg = load_config(root, args)
     print(f"Commits will be by {paint(g.identity(root), 'bold')}")
     if not g.branch_name(root):
         raise Fail("HEAD is detached. Check out a branch first, so there is somewhere to land the work.")
     g.add_excludes(root, cfg.project["copy"])
+    hooks(root, cfg, quiet=True)
     if g.ensure_commit(root):
         print("Empty repository: created an initial commit to branch from.")
     if g.out(root, "status", "--porcelain", "--ignore-submodules"):
@@ -214,6 +268,8 @@ def cmd_resume(args) -> int:
     g.identity(root)
     store = Store.open(pick_run(root, args.id))
     s = store.state
+    if "team" not in s:
+        raise Fail("that run is from an older version of AgentOS. Start a new one with `agentos run`.")
     if s["landed"]:
         raise Fail("that run has already landed. Start a new one with `agentos run`.")
     if args.time:
@@ -225,7 +281,7 @@ def cmd_resume(args) -> int:
             t.update(status="pending", tried=[], revisions=0, conflicts=0, kept_branch="")
     s["status"] = "running" if s["approved"] else "approval" if s["tasks"] else "planning"
     s.update(ended=None, error="")
-    return asyncio.run(drive(root, config.load(root), store, args))
+    return asyncio.run(drive(root, load_config(root, args), store, args))
 
 
 def cmd_land(args) -> int:
@@ -238,14 +294,56 @@ def cmd_land(args) -> int:
     if not any(t["status"] == "done" for t in store.state["tasks"]):
         raise Fail("that run has no merged tasks to land")
     print(Orchestrator(root, config.load(root), store).land())
+    if store.state["status"] != "done":
+        print("The orchestrator didn't approve this run as a whole, so it will be checked again when you push.")
     return 0
 
 
+def check_all(root: Path, cfg: config.Config, targets: list[tuple[str, str]], verbose=False) -> int:
+    for sha, label in targets:
+        if g.unchecked_base(root, sha) is None:
+            continue
+        print(f"The orchestrator is checking {sha[:7]} before it goes to {label}. This can take a few minutes.", flush=True)
+        ok, why = asyncio.run(check_commit(root, cfg, sha, label, lambda ev: print_event(ev, verbose)))
+        if not ok:
+            print(paint(f"\nNot approved: {plain(why)}", "red"))
+            return 1
+        print(paint(f"{sha[:7]} approved", "green"))
+    return 0
+
+
+def cmd_check(args) -> int:
+    root = repo()
+    cfg = load_config(root, args)
+    sha = g.git(root, "rev-parse", "--verify", "-q", f"{args.ref}^{{commit}}", check=False).stdout.strip()
+    if not sha:
+        raise Fail(f"no commit called {args.ref}")
+    if g.unchecked_base(root, sha) is None:
+        print("nothing to check: it's already approved, or already on the remote")
+        return 0
+    return check_all(root, cfg, [(sha, g.branch_name(root) or args.ref)], args.verbose)
+
+
+def cmd_pre_push(args) -> int:
+    """Called by the git hook, with the refs being pushed on stdin."""
+    lines = sys.stdin.read().splitlines()
+    for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"):
+        os.environ.pop(var, None)  # set by git for hooks; they would redirect our work in other worktrees
+    root = repo()
+    cfg = config.load(root)
+    if not cfg.run["check_pushes"]:
+        return 0
+    code = check_all(root, cfg, pushed(lines))
+    if code:
+        print("Nothing was pushed. Fix it and push again.")
+    return code
+
+
 def cmd_status(args) -> int:
-    s = json.loads((pick_run(repo(), args.id) / "state.json").read_text())
+    s = Store.peek(pick_run(repo(), args.id))
     print(f"run {s['id']}: {paint(s['status'], 'bold')}  {s['goal'].splitlines()[0][:80]}")
     for t in s["tasks"]:
-        print(f"  {t['status'].ljust(10)} {t['agent'].ljust(8)} {t['id']}  {paint(plain(t['error'])[:120], 'yellow')}")
+        print(f"  {t['status'].ljust(10)} {t.get('owner', t['agent']).ljust(14)} {t['id']}  {paint(plain(t['error'])[:120], 'yellow')}")
     print(spend(s))
     return 0
 
@@ -258,7 +356,8 @@ def cmd_ui(args) -> int:
     print(f"Dashboard (read-only): {dash.url}\nCtrl-C to close.")
     webbrowser.open(dash.url)
     try:
-        signal.pause()
+        while True:
+            time.sleep(3600)
     except KeyboardInterrupt:
         pass
     return 0
@@ -268,11 +367,8 @@ def cmd_send(kind: str, text: str = "") -> int:
     info = live_info(repo())
     if not info:
         raise Fail("no active run in this repo")
-    req = urllib.request.Request(f"{info['base']}/api/{kind}", json.dumps({"text": text}).encode(),
-                                 {"X-Token": info["token"], "Content-Type": "application/json"})
     try:
-        # Straight to localhost, whatever HTTP_PROXY says.
-        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5).close()
+        ask(info, f"/api/{kind}", {"text": text})
     except urllib.error.URLError as e:
         raise Fail(f"could not reach the run: {e}") from None
     print("sent")
@@ -310,10 +406,11 @@ def cmd_init(args) -> int:
         print(f"kept    {path}")
     else:
         path.parent.mkdir(exist_ok=True)
-        path.write_text(config.TEMPLATE)
+        system.write(path, config.TEMPLATE)
         print(f"created {path} (local to this clone, never committed)")
-    g.add_excludes(root, config.load(root).project["copy"])
-    print(f"commit-msg hook that drops AI co-author lines: {g.install_hook(root)}")
+    cfg = config.load(root)
+    g.add_excludes(root, cfg.project["copy"])
+    hooks(root, cfg)
     print(f"commits will be by {g.identity(root)}\n")
     args.ping = False
     return cmd_doctor(args)
@@ -328,9 +425,10 @@ def cmd_doctor(args) -> int:
         except g.GitError as e:
             print(paint(f"git identity: {e}", "red"))
     ready = cfg.installed()
+    leaders = cfg.leaders()
 
     async def ping(agent):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             g.git(Path(tmp), "init", "-q")
             return await run_agent(agent, Turn("Reply with the single word: ready", Path(tmp), readonly=True,
                                                timeout=120), lambda *a: None)
@@ -343,7 +441,7 @@ def cmd_doctor(args) -> int:
     results = asyncio.run(ping_all()) if args.ping else {}
     bad = 0
     for name, a in cfg.agents.items():
-        role = " (orchestrator)" if name == cfg.orchestrator["agent"] else ""
+        role = "  <- orchestrator" if leaders[:1] == [name] else ""
         label = f"{name.ljust(8)} {a.model.ljust(20)} "
         if not a.enabled:
             print(label + paint("off", "dim") + role)
@@ -364,7 +462,12 @@ def main() -> None:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True, metavar="command")
 
+    def leading(sp):
+        sp.add_argument("-o", "--orchestrator", metavar="AGENT",
+                        help="who leads: an agent, vendor or model, e.g. astra, google, grok")
+
     def running(sp):
+        leading(sp)
         sp.add_argument("-t", "--time", type=minutes, help="time budget, e.g. 90m or 3h; wraps up when it runs out")
         sp.add_argument("-y", "--yes", action="store_true", help="start without asking you to approve the plan")
         sp.add_argument("-v", "--verbose", action="store_true", help="print everything the agents say and do")
@@ -383,19 +486,26 @@ def main() -> None:
     for name, text in (("land", "merge a run's finished work into your branch"),
                        ("status", "show how a run is going"), ("ui", "reopen the dashboard of a past run")):
         sub.add_parser(name, help=text).add_argument("id", nargs="?")
-    sub.add_parser("init", help="write a config and the commit hook for this repo")
+    sp = sub.add_parser("check", help="have the orchestrator test and review commits you haven't pushed yet")
+    sp.add_argument("ref", nargs="?", default="HEAD")
+    sp.add_argument("-v", "--verbose", action="store_true")
+    leading(sp)
+    sub.add_parser("pre-push", help="used by the git hook")
+    sub.add_parser("init", help="write a config and the git hooks for this repo")
     sp = sub.add_parser("doctor", help="check which agents are available")
     sp.add_argument("--ping", action="store_true", help="send each agent a tiny request to prove it works")
     sp = sub.add_parser("clean", help="delete leftover agent branches and worktrees")
     sp.add_argument("-y", "--yes", action="store_true")
 
+    system.setup_console()
     args = p.parse_args()
     commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "ui": cmd_ui,
+                "check": cmd_check, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
     try:
         sys.exit(commands[args.cmd](args))
-    except (Fail, g.GitError, config.ConfigError) as e:
+    except (Fail, g.GitError, config.ConfigError, system.LaunchError) as e:
         sys.exit(f"agentos: {e}")
     except KeyboardInterrupt:
         sys.exit(130)

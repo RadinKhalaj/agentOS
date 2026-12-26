@@ -28,7 +28,7 @@ h1 { font-size: 16px; margin: 0; flex: 1 1 260px; min-width: 0; overflow: hidden
 #banner p { margin: 0; flex: 1; white-space: pre-wrap; max-height: 30vh; overflow: auto; }
 #banner.bad p { color: var(--bad); }
 #lanes { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
-.lane { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 10px; }
+.lane { display: grid; grid-template-columns: 240px 1fr; align-items: center; gap: 10px; }
 .lane .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lane .who span { color: var(--soft); font-size: 12px; }
 .track { position: relative; background: light-dark(#eaede6, #22272b); border-radius: 4px; }
@@ -53,6 +53,7 @@ h2 { font-size: 13px; margin: 0; padding: 10px 14px; color: var(--soft); font-we
 .ev time { color: var(--soft); }
 .ev div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.tool div { color: var(--soft); } .ev.warn div, .ev.revise div { color: var(--warn); } .ev.error div { color: var(--bad); }
+.ev.test div { color: light-dark(#22577a, #8cc4ea); }
 .ev.done div, .ev.review div { color: var(--accent); } .ev.text div { font-family: system-ui, sans-serif; font-size: 13.5px; }
 .ev b { font-weight: 600; }
 #detail { padding: 0 14px 10px; border-bottom: 1px solid var(--line); }
@@ -81,13 +82,13 @@ form input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--l
   <section><h2>Tasks</h2><div class="scroll" id="tasks"></div></section>
   <section><h2 id="logtitle">Activity</h2><div id="detail" hidden><details><summary>Instructions and notes</summary><pre></pre></details></div>
     <div class="scroll" id="logbox"><div id="log"></div></div></section>
-  <section><h2>Orchestrator</h2><div class="scroll" id="chatbox"><div id="chat"></div></div>
+  <section><h2 id="lead">Orchestrator</h2><div class="scroll" id="chatbox"><div id="chat"></div></div>
     <form id="say"><input id="text" autocomplete="off" aria-label="Message the orchestrator" placeholder="Ask or change something"><button>Send</button></form></section>
 </main>
 <script>
 const $ = id => document.getElementById(id)
 const token = location.hash.slice(1)
-const LIVE = ["running", "verifying", "reviewing", "merging"], BAD = ["failed", "blocked", "cancelled"]
+const LIVE = ["running", "verifying", "testing", "reviewing", "merging"], BAD = ["failed", "blocked", "cancelled"]
 const SAYS = { planning: "planning", approval: "waiting for your approval", running: "running", done: "finished",
   partial: "finished with gaps", failed: "failed", stopped: "stopped" }
 let S = null, live = false, events = [], selected = "", connected = false, drawn = "", logKey = "", logCount = 0
@@ -108,7 +109,7 @@ function select(id) { selected = selected === id ? "" : id; draw(true) }
 function banner() {
   const b = $("banner"), p = b.firstElementChild
   let text = ""
-  if (S.status === "approval") text = S.plan.summary + "\n\nCheck the tasks below, then approve. To change the plan, tell the orchestrator what you want."
+  if (S.status === "approval") text = S.plan.summary + "\n\nCheck the team and tasks below, then approve. To change the plan, tell the orchestrator what you want."
   else if (S.error) text = S.error
   else if (S.result && S.ended) text = S.result + "\n\n" + (S.landed ? S.landed + "." : "Not in your branch yet. Merge it with: agentos land")
   if (!connected) text = "Lost contact with AgentOS. If the run is still going in your terminal, this page will reconnect." + (text ? "\n\n" + text : "")
@@ -118,10 +119,12 @@ function banner() {
 function lanes() {
   const spans = S.tasks.flatMap(t => t.spans.map((s, i) => ({ ...s, t, last: i === t.spans.length - 1 })))
   const now = S.ended || Date.now() / 1000, from = Math.min(...spans.map(s => s.start), now), width = Math.max(now - from, 60)
-  $("lanes").replaceChildren(...Object.entries(S.agents).map(([name, a]) => {
-    const row = el("div", "lane"), who = el("div", "who", name + " "), track = el("div", "track"), ends = []
-    who.append(el("span", "", a.state === "ready" ? a.model : a.state)); who.title = a.why || a.model
-    for (const s of spans.filter(s => s.agent === name).sort((x, y) => x.start - y.start)) {
+  $("lanes").replaceChildren(...S.team.map(m => {
+    const row = el("div", "lane"), who = el("div", "who", m.role + " "), track = el("div", "track"), ends = []
+    const mine = spans.filter(s => s.owner === m.id), model = mine.reduce((x, s) => !x || s.start > x.start ? s : x, null)?.agent || m.agent
+    const a = S.agents[model] || {}
+    who.append(el("span", "", model + (a.state && a.state !== "ready" ? `, ${a.state}` : ""))); who.title = [m.role, a.model, a.why, m.instructions].filter(Boolean).join("\n")
+    for (const s of mine.sort((x, y) => x.start - y.start)) {
       const end = s.end || now; let r = ends.findIndex(e => e <= s.start); if (r < 0) r = ends.length; ends[r] = end
       const bar = el("button", "bar " + (!s.end && !S.ended ? "live" : s.last && BAD.includes(s.t.status) ? "bad" : ""), s.t.title)
       bar.style.cssText = `left:${(s.start - from) / width * 100}%;width:${(end - s.start) / width * 100}%;top:${r * 20}px`
@@ -134,15 +137,16 @@ function tasks() {
   $("tasks").replaceChildren(...S.tasks.map(t => {
     const b = el("button", "task"), top = el("div", "top"), worked = t.spans.reduce((n, s) => n + (s.end || S.ended || Date.now() / 1000) - s.start, 0)
     top.append(el("span", "title", t.title), el("span", "st " + tone(t.status), t.status))
-    const bits = [t.agent]
+    const bits = [t.owner]
     if (worked) bits.push(span(worked))
     if (t.revisions) bits.push(`sent back ${t.revisions}×`)
+    if (t.tests?.paths.length) bits.push(`${t.tests.cases.length} tests${t.tests.passed == null ? "" : t.tests.passed ? " passed" : " failing"}`)
     if (t.status === "pending" && t.depends_on.length) bits.push("after " + t.depends_on.join(", "))
     b.append(top, el("div", "sub", bits.join(" · ")))
     if (t.error && t.status !== "done") b.append(el("div", "sub", t.error + (t.kept_branch ? ` Work kept on ${t.kept_branch}` : "")))
     b.setAttribute("aria-pressed", t.id === selected); b.onclick = () => select(t.id); return b
   }))
-  if (!S.tasks.length) $("tasks").append(el("p", "empty", "The orchestrator is reading the repo and splitting up the work."))
+  if (!S.tasks.length) $("tasks").append(el("p", "empty", "The orchestrator is reading the repo and designing the team."))
 }
 function log() {
   const box = $("logbox"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40
@@ -167,16 +171,18 @@ function draw(force) {
   const now = S.ended || Date.now() / 1000
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now), "left"); else stat("clock", span(now - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${(S.tokens / 1000).toFixed(0)}k tokens`)
+  $("lead").textContent = "Orchestrator" + (S.orchestrator ? ` (${S.orchestrator})` : "")
   $("stop").hidden = !live || !connected || !!S.ended; $("say").hidden = !live
   // Rebuilding replaces the buttons, so only do it when something moved, and give focus back.
-  const key = JSON.stringify([S.tasks, S.agents, S.status, selected, S.tasks.some(t => LIVE.includes(t.status)) && now | 0])
+  const key = JSON.stringify([S.tasks, S.team, S.agents, S.status, selected, S.tasks.some(t => LIVE.includes(t.status)) && now | 0])
   if (force || key !== drawn) {
     drawn = key
     const box = document.activeElement?.parentElement?.id === "tasks" ? [...$("tasks").children].indexOf(document.activeElement) : -1
     lanes(); tasks(); if (box >= 0) $("tasks").children[box]?.focus()
     const t = S.tasks.find(t => t.id === selected)
     $("logtitle").textContent = t ? t.title : "Activity"; $("detail").hidden = !t
-    if (t) { const text = [t.prompt, t.files.length && "Owns: " + t.files.join(", "), t.verify && "Check: " + t.verify, t.note && "Handoff note:\n" + t.note].filter(Boolean).join("\n\n")
+    if (t) { const text = [t.prompt, t.files.length && "Owns: " + t.files.join(", "), t.verify && "Check: " + t.verify,
+      t.tests && (t.tests.paths.length ? `Orchestrator's tests (${t.tests.command}):\n` + t.tests.cases.map(c => `- ${c.name}: ${c.checks}`).join("\n") : "No tests: " + t.tests.reason), t.note && "Handoff note:\n" + t.note].filter(Boolean).join("\n\n")
       const pre = $("detail").querySelector("pre"); if (pre.textContent !== text) pre.textContent = text }
   }
   log()

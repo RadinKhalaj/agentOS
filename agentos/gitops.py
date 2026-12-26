@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
+import posixpath
 import re
+import shlex
 import shutil
 import subprocess
-from pathlib import Path
+import sys
+from pathlib import Path, PureWindowsPath
+
+from . import system
 
 
 class GitError(Exception):
@@ -16,14 +22,14 @@ class GitError(Exception):
 
 # Matched on addresses and tool names rather than first names: people are called Claude too.
 AI_ID = (r"noreply@anthropic\.com|@openai\.com|chatgpt-codex|gemini-cli|gemini-code-assist|"
-         r"cursoragent@|copilot@|\+copilot@|opencode|devin-ai|noreply@aider")
+         r"cursoragent@|copilot@|\+copilot@|opencode|devin-ai|noreply@aider|@x\.ai|\+grok@")
 AI_LINE = (rf"^[[:space:]]*(co-authored-by|signed-off-by|assisted-by|generated-by):.*({AI_ID})"
-           r"|^[[:space:]]*(🤖[[:space:]]*)?generated (with|by) \[?(claude|codex|gemini|opencode|cursor|copilot|aider)"
+           r"|^[[:space:]]*(🤖[[:space:]]*)?generated (with|by) \[?(claude|codex|gemini|opencode|cursor|copilot|aider|grok)"
            r"|^[[:space:]]*(claude|codex)-session:")
 _AI_LINE = re.compile(AI_LINE.replace("[[:space:]]", r"\s"), re.I)
 
 HOOK_MARK = "# installed by agentos"
-HOOK = f"""#!/bin/sh
+MSG_HOOK = f"""#!/bin/sh
 {HOOK_MARK}: drops AI co-author and "generated with" lines from commit messages
 grep -viE '{AI_LINE}' "$1" > "$1.agentos"
 [ -s "$1.agentos" ] && cat "$1.agentos" > "$1"
@@ -31,12 +37,34 @@ rm -f "$1.agentos"
 exit 0
 """
 
+# -P: without it, a folder called agentos in the user's repo would be run instead of us.
+PUSH_HOOK = f"""#!/bin/sh
+{HOOK_MARK}: only commits the orchestrator has approved may be pushed
+py={shlex.quote(Path(sys.executable).as_posix())}
+if [ ! -x "$py" ]; then
+  echo "agentos is no longer installed, so this push can't be checked. Delete .git/hooks/pre-push to remove the check." >&2
+  exit 1
+fi
+exec "$py" -P -m agentos pre-push
+"""
+HOOKS = {"commit-msg": MSG_HOOK, "pre-push": PUSH_HOOK}
+
 # Kept out of `git add -A` through .git/info/exclude, which is local to this clone.
 EXCLUDES = [".agentos/", "node_modules/", "__pycache__/", ".venv/", ".env", ".env.local", ".DS_Store"]
 
 
-def git(cwd: Path, *args: str, check=True, **kw) -> subprocess.CompletedProcess:
-    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace",
+@functools.cache
+def _windows_options(cwd: Path) -> tuple[str, ...]:
+    """Agents' checkouts get plain newlines even if the user's own has CRLF, or shell scripts in them
+    wouldn't run. Repos that don't convert line endings are left alone."""
+    p = subprocess.run(["git", "config", "core.autocrlf"], cwd=cwd, capture_output=True, text=True)
+    return ("-c", "core.longpaths=true", *(("-c", "core.autocrlf=input") if p.stdout.strip() == "true" else ()))
+
+
+def git(cwd: Path, *args: str, check=True, own=False, **kw) -> subprocess.CompletedProcess:
+    """Run git. `own=True` when it writes files into the user's own checkout."""
+    options = _windows_options(cwd) if system.WINDOWS and not own else ()
+    p = subprocess.run(["git", *options, *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
                        stdin=subprocess.DEVNULL, env={**os.environ, "GIT_EDITOR": "true"}, **kw)
     if check and p.returncode:
         raise GitError(f"git {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
@@ -77,20 +105,20 @@ def identity(root: Path) -> str:
 def add_excludes(root: Path, extra=()) -> None:
     path = Path(out(root, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "info" / "exclude"
     path.parent.mkdir(exist_ok=True)
-    current = path.read_text() if path.exists() else ""
+    current = system.read(path) if path.exists() else ""
     missing = [e for e in dict.fromkeys([*EXCLUDES, *extra]) if e not in current.splitlines()]
     if missing:
-        path.write_text(current.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
+        system.write(path, current.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
 
 
-def install_hook(root: Path) -> str:
+def install_hook(root: Path, name: str = "commit-msg") -> str:
     if git(root, "config", "core.hooksPath", check=False).stdout.strip():
         return "skipped: this repo uses core.hooksPath (husky or similar)"
-    path = Path(out(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "commit-msg"
-    if path.exists() and HOOK_MARK not in path.read_text(errors="replace"):
-        return "skipped: you already have a commit-msg hook"
+    path = Path(out(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / name
+    if path.exists() and HOOK_MARK not in system.read(path):
+        return f"skipped: you already have a {name} hook"
     path.parent.mkdir(exist_ok=True)
-    path.write_text(HOOK)
+    system.write(path, HOOKS[name])
     path.chmod(0o755)
     return "installed"
 
@@ -113,8 +141,7 @@ def branch_name(root: Path) -> str:
 
 def worktree_home(root: Path, run_id: str) -> Path:
     """Outside the repo, so the project's own test runners and linters never see the copies."""
-    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agentos"
-    return base / f"{root.name}-{hashlib.sha1(str(root).encode()).hexdigest()[:8]}" / run_id
+    return system.cache_dir() / f"{root.name}-{hashlib.sha1(str(root).encode()).hexdigest()[:8]}" / run_id
 
 
 def add_worktree(root: Path, path: Path, branch: str, start: str) -> bool:
@@ -169,10 +196,12 @@ def collapse(wt: Path, branch: str, onto: str) -> str:
     return base
 
 
-def diff(wt: Path, base: str, limit: int = 60_000) -> tuple[str, str]:
-    """(stat, patch) of the worktree's commit against base; long patches are cut and say so."""
-    stat = out(wt, "diff", "--stat=120", base, "HEAD")
-    patch = git(wt, "diff", base, "HEAD").stdout
+def diff(wt: Path, base: str, skip=(), limit: int = 60_000) -> tuple[str, str]:
+    """(stat, patch) of the worktree's commit against base, without the files in `skip`.
+    Long patches are cut and say so."""
+    paths = ["--", ".", *(f":(exclude,literal){p}" for p in skip)]
+    stat = out(wt, "diff", "--stat=120", base, "HEAD", *paths)
+    patch = git(wt, "diff", base, "HEAD", *paths).stdout
     if len(patch) > limit:
         patch = patch[:limit] + f"\n[... cut: {len(patch) - limit} more characters. Read the files directly for the rest.]"
     return stat, patch
@@ -188,7 +217,7 @@ def conflict_markers(wt: Path, files: list[str]) -> list[str]:
     bad = []
     for name in files:
         path = wt / name
-        if path.is_file() and re.search(r"^(<{7}|>{7}) ", path.read_text(errors="replace"), re.M):
+        if path.is_file() and re.search(r"^(<{7}|>{7}) ", system.read(path), re.M):
             bad.append(name)
     return bad
 
@@ -215,6 +244,58 @@ def integrate(wt: Path, branch: str, integ_wt: Path, integ: str, message: str) -
     return "ok", ""
 
 
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+def _approved_file(root: Path) -> Path:
+    # Hooks can run from a linked worktree, so anchor on the main checkout's git directory.
+    return Path(out(root, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "agentos-approved"
+
+
+def approve(root: Path, sha: str) -> None:
+    with _approved_file(root).open("a") as f:
+        f.write(sha + "\n")
+
+
+def approved(root: Path) -> set[str]:
+    path = _approved_file(root)
+    return set(system.read(path).split()) if path.exists() else set()
+
+
+def unchecked_base(root: Path, sha: str) -> str | None:
+    """What to diff `sha` against to see everything in it that nobody has checked yet: its nearest
+    ancestor that is approved or already on a remote. None when there is nothing left to check."""
+    ok = approved(root)
+    if sha in ok:
+        return None
+    new = set(out(root, "rev-list", sha, "--not", "--remotes").split())
+    if sha not in new:
+        return None
+    for commit in out(root, "rev-list", "--first-parent", sha).splitlines():
+        if commit in ok or commit not in new:
+            return commit
+    return EMPTY_TREE
+
+
+def tidy(name: str) -> str:
+    """A path as git writes it, whatever slashes the model used."""
+    return posixpath.normpath(name.strip().replace("\\", "/")) if name.strip() else ""
+
+
+def safe_new_file(wt: Path, name: str, mine=()) -> Path:
+    """Resolve a path the model chose for a test file. Refuses anything but a new, committable file."""
+    path = wt / name
+    parts = [p.lower() for p in name.split("/")]
+    if name in ("", ".") or name.startswith("/") or PureWindowsPath(name).drive or "\\" in name or \
+            ".." in parts or ".git" in parts or not path.resolve().is_relative_to(wt.resolve()):
+        raise ValueError(f"{name!r} is not a path inside the project")
+    if name not in mine and (path.exists() or path.is_symlink()):
+        raise ValueError(f"{name} already exists. Use a new file name")
+    if git(wt, "check-ignore", "-q", name, check=False).returncode == 0:
+        raise ValueError(f"{name} is ignored by git")
+    return path
+
+
 def land(root: Path, base_branch: str, integ: str, title: str) -> str:
     """Bring the finished work into the user's branch. Never touches uncommitted changes:
     git itself refuses if they overlap."""
@@ -225,9 +306,9 @@ def land(root: Path, base_branch: str, integ: str, title: str) -> str:
     n = out(root, "rev-list", "--count", f"HEAD..{integ}")
     if n == "0":
         return "nothing new to land"
-    p = git(root, "merge", "--ff", "--no-edit", "-m", clean_message(title), integ, check=False)
+    p = git(root, "merge", "--ff", "--no-edit", "-m", clean_message(title), integ, check=False, own=True)
     if p.returncode:
         reason = (p.stderr + p.stdout).strip()
-        git(root, "merge", "--abort", check=False)
+        git(root, "merge", "--abort", check=False, own=True)
         raise GitError(f"could not merge {integ} into {base_branch}:\n{reason}")
     return f"{n} commit{'s' if n != '1' else ''} landed on {base_branch}"

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentos-orchestrator"
-version = "0.1.0"
-description = "One orchestrator model running a team of coding agents (Claude, Codex, Gemini, anything with a CLI) in parallel."
+version = "0.2.0"
+description = "One orchestrator model running a team of coding agents (Claude, Codex, Gemini, Grok, anything with a CLI) in parallel."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

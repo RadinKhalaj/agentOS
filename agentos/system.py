@@ -1,0 +1,176 @@
+"""Everything that differs between Windows and the rest: processes, launchers, shells, files."""
+
+from __future__ import annotations
+
+import functools
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+WINDOWS = os.name == "nt"
+
+
+class LaunchError(OSError):
+    pass
+
+
+# ---- files ---------------------------------------------------------------------------------------
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def write(path: Path, text: str) -> None:
+    """UTF-8 with plain newlines everywhere: Windows' defaults would break shell scripts and hooks."""
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def swap_in(tmp: Path, dest: Path) -> None:
+    """os.replace, but patient: on Windows it fails while anything else has the file open."""
+    for _ in range(40 if WINDOWS else 1):
+        try:
+            return os.replace(tmp, dest)
+        except PermissionError:
+            if not WINDOWS:
+                raise
+            time.sleep(0.05)
+    os.replace(tmp, dest)
+
+
+def cache_dir() -> Path:
+    if base := os.environ.get("XDG_CACHE_HOME"):
+        return Path(base) / "agentos"
+    if WINDOWS and os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "agentos"
+    return Path.home() / ".cache" / "agentos"
+
+
+def setup_console() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8" if WINDOWS else None, errors="replace")
+    if WINDOWS:
+        os.system("")  # switches on ANSI colours in older consoles
+        # Otherwise a claude.exe sitting in the project folder would be run instead of the real one.
+        os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
+
+# ---- launching -----------------------------------------------------------------------------------
+
+def _shim_target(path: Path) -> list[str] | None:
+    """What an npm-style .cmd launcher really runs.
+
+    Going through the .cmd would hand our arguments to cmd.exe, which mangles quotes (and so every
+    JSON schema) and can be made to run whatever follows a stray & in them.
+    """
+    text = read(path)
+    targets = [t for t in re.findall(r'"%(?:~dp0|dp0%)\\?([^"%]+)"', text) if not t.lower().endswith("node.exe")]
+    if not targets:
+        return None
+    target = Path(os.path.normpath(path.parent / targets[-1].replace("\\", os.sep)))
+    if not target.exists():
+        return None
+    if target.suffix.lower() == ".exe":
+        return [str(target)]
+    progs = [p for p in re.findall(r'SET "?_prog=([^"\r\n]+)"?', text, re.I) if "dp0" not in p]
+    local = path.parent / "node.exe"
+    prog = str(local) if local.exists() else shutil.which(progs[-1] if progs else "node")
+    return [prog, str(target)] if prog else None
+
+
+def resolve(argv: list[str]) -> list[str]:
+    """argv with its program made directly executable."""
+    found = shutil.which(argv[0])
+    if not found:
+        raise LaunchError(f"{argv[0]} is not installed")
+    if not WINDOWS:
+        return argv
+    if found.lower().endswith((".cmd", ".bat")):
+        if real := _shim_target(Path(found)):
+            return [*real, *argv[1:]]
+        if any(re.search(r'["&|<>^%!\r\n]', a) for a in argv[1:]):
+            raise LaunchError(f"{found} is a batch file, which can't be given these arguments safely")
+    return [found, *argv[1:]]
+
+
+@functools.cache
+def shell() -> list[str]:
+    """How to run a command line. On Windows that's the bash that comes with Git, so that plans,
+    tests and hooks can use the same commands everywhere."""
+    if not WINDOWS:
+        return ["/bin/sh", "-c"]
+    if git := shutil.which("git"):
+        exec_path = subprocess.run([git, "--exec-path"], capture_output=True, text=True).stdout.strip()
+        for parent in Path(exec_path).parents:
+            for sub in ("bin/bash.exe", "usr/bin/bash.exe"):
+                if (parent / sub).exists():
+                    return [str(parent / sub), "-c"]
+    raise LaunchError("Git Bash not found. Install Git for Windows from https://git-scm.com")
+
+
+def describe() -> str:
+    """For the models: what commands on this machine can count on."""
+    system = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
+    tools = [t for t in ("python3", "python", "node", "npm", "pnpm", "bun", "uv", "go", "cargo", "docker")
+             if (p := shutil.which(t)) and "WindowsApps" not in p]  # those are Store adverts, not Python
+    how = "Git Bash (POSIX syntax, not cmd or PowerShell)" if WINDOWS else "sh"
+    return f"This machine runs {system}. Commands run in {how}. Installed: {', '.join(tools) or 'no common tools'}."
+
+
+# ---- process groups ------------------------------------------------------------------------------
+
+if WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.CreateJobObjectW.restype = wintypes.HANDLE
+    _k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    _k32.OpenProcess.restype = wintypes.HANDLE
+    _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    _k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _PROCESS_SET_QUOTA_AND_TERMINATE = 0x0100 | 0x0001
+
+
+class Group:
+    """A process and everything it starts, so all of it can be stopped together."""
+
+    SPAWN = {"creationflags": 0x00000200} if WINDOWS else {"start_new_session": True}  # new process group
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        self.job = None
+        if WINDOWS:
+            self.job = _k32.CreateJobObjectW(None, None)
+            handle = _k32.OpenProcess(_PROCESS_SET_QUOTA_AND_TERMINATE, False, pid)
+            if handle:
+                _k32.AssignProcessToJobObject(self.job, handle)
+                _k32.CloseHandle(handle)
+
+    def ask(self) -> None:
+        """Let it exit by itself. Windows has no such request, so there it is simply ended."""
+        if WINDOWS:
+            _k32.TerminateJobObject(self.job, 1)
+        else:
+            self._signal(signal.SIGTERM)
+
+    def end(self) -> None:
+        if not WINDOWS:
+            self._signal(signal.SIGKILL)
+        elif self.job:
+            _k32.TerminateJobObject(self.job, 1)
+            _k32.CloseHandle(self.job)
+            self.job = None
+
+    def _signal(self, sig) -> None:
+        try:
+            os.killpg(self.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass

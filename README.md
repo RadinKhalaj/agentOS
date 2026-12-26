@@ -2,24 +2,26 @@
 
 One orchestrator model running a team of coding agents on your project, in parallel. Built for hackathons.
 
-You describe what you want. The orchestrator (Claude Opus 5.6 by default) splits it into tasks and assigns each to
-the model that suits it. The agents build at the same time, each in its own checkout. The orchestrator tests, reviews
-and merges their work, then lands it in your branch as commits **by you**.
+You describe what you want. The orchestrator, which can be Claude, GPT, Gemini, Grok or anything else with a CLI, decides
+how many agents the job needs and what each one is: its role, model, effort and instructions. They build at the same time,
+each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
+what passes. Then it lands in your branch as commits **by you**.
 
 ```
-             goal ──► orchestrator ──► plan ──► you approve
-                                                  │
-              ┌──────────────┬──────────────┬─────┴────────┐
-            fable          sonnet         astra          neon       one git worktree each
-              └──────────────┴──────┬───────┴──────────────┘
-                     check ► review ► merge ◄── sent back with feedback if it fails
-                                    │
-                    test and review the whole ──► your branch
+             goal ──► orchestrator ──► team + plan ──► you approve
+                                                          │
+           ┌───────────────────┬───────────────────┬──────┴───────────┐
+     realtime backend     frontend & design     data import       demo & docs      one git worktree each
+       on astra              on fable            on sonnet          on neon
+           └───────────────────┴─────────┬─────────┴──────────────────┘
+          check ► orchestrator's edge-case tests ► its review ► merge ◄── sent back with feedback if it fails
+                                         │
+                  test and review the whole ──► your branch ──► push (only what was approved)
 ```
 
 ## Set up
 
-You need Python 3.11+, git, and macOS, Linux or WSL. AgentOS has no dependencies and no API keys of its own: it drives
+You need Python 3.11+ and git, on Windows, macOS or Linux. AgentOS has no dependencies and no API keys of its own: it drives
 the coding CLIs you're already logged in to. Install the ones you want; it works with whatever it finds.
 
 | Agent | Model | CLI | Log in |
@@ -27,10 +29,19 @@ the coding CLIs you're already logged in to. Install the ones you want; it works
 | `opus`, `fable`, `sonnet` | Claude Opus 5.6, Fable 5.2, Sonnet 5.6 | [`claude`](https://code.claude.com/docs) | `claude`, then `/login` |
 | `astra` | GPT-6.3 Astra | [`codex`](https://developers.openai.com/codex) | `codex login` |
 | `neon` | Gemini 4 Neon | [`agy`](https://antigravity.google/docs/cli) (Google plan) or [`gemini`](https://geminicli.com) (API key) | run `agy`, or set `GEMINI_API_KEY` |
+| `grok` | Grok 4.6 | `grok`, from `npm i -g @xai-official/grok` | `grok login`, or set `XAI_API_KEY` |
 | your own | anything | `opencode`, or any command | see [Configure](#configure) |
 
 ```bash
 pipx install git+https://github.com/RadinKhalaj/agentOS
+```
+
+On Windows, install [Git for Windows](https://git-scm.com) first: AgentOS runs commands in the Git Bash that comes with
+it, so plans and tests work the same everywhere. AgentOS itself runs from PowerShell, cmd or Windows Terminal. If you
+don't have `pipx`:
+
+```powershell
+py -m pip install --user pipx; py -m pipx ensurepath
 ```
 
 Then, in your project's repo:
@@ -56,7 +67,14 @@ agentos run "a habit tracker with streaks and a shareable public page"
 agentos run -f BRIEF.md --time 5h
 ```
 
-It prints the plan and opens a dashboard. Approve it, or say what to change. While it runs, type in the terminal or the
+```bash
+agentos run -o google "a multiplayer drawing game"
+```
+
+`-o` picks who leads: a vendor (`anthropic`, `openai`, `google`, `grok`), an agent (`astra`) or a model id. Without it,
+the first installed of opus, astra, grok, neon, fable, sonnet leads. The team can mix every vendor whoever leads it.
+
+It prints the team and plan and opens a dashboard. Approve it, or say what to change. While it runs, type in the terminal or the
 dashboard to steer: "use Postgres instead", "add a landing page", "what's left?".
 
 | | |
@@ -64,6 +82,7 @@ dashboard to steer: "use Postgres instead", "add a landing page", "what's left?"
 | `agentos say "..."` | message the orchestrator from another terminal |
 | `agentos status` | where things stand |
 | `agentos stop`, `agentos resume` | pause and continue; also recovers from a crash or closed laptop |
+| `agentos check` | have the orchestrator test and review commits you haven't pushed yet |
 | `agentos land` | merge a run that finished with gaps |
 | `agentos ui` | look back at the last run |
 | `agentos clean` | delete leftover branches and worktrees |
@@ -75,12 +94,28 @@ Useful flags for `run`: `--time 3h` scopes the plan to fit and wraps up when tim
 before starting; every agent gets a copy and it is never committed. Commit your own changes first, because agents start
 from your last commit.
 
+## Nothing gets through unchecked
+
+- **Every task** gets edge-case tests written by the orchestrator, from what was asked for and not just from what was
+  built. A failing test can't be overruled by a good review. The agents can't change these tests: the originals are put
+  back before every run. They are committed with the work, so you keep them.
+- **The whole project** gets tests of how the pieces work together, and every task's tests run again on the merged result.
+- **Every push** goes through a git `pre-push` hook. Commits from a completed run pass straight through. Anything else, such
+  as your own commits, is tested and reviewed first, which takes a few minutes. If it isn't approved, the push is blocked
+  and you're told why.
+- **If the orchestrator can't answer**, work waits for it or its fallback. Nothing is merged without it.
+
+It's still a model's judgement plus the tests it thought of, so look at the result yourself too. The hook can't be made
+absolute: `git push --no-verify` skips it when you're at the deadline, and pushes made outside this clone don't see it.
+Set `check_pushes = false` to turn it off.
+
 ## What happens when things go wrong
 
-- **An agent hits a rate limit, crashes or times out:** another one takes over its partial work. The orchestrator has fallbacks too.
-- **A check or review fails:** the task goes back to the same agent with the feedback, twice at most.
+- **An agent hits a rate limit, crashes or times out:** another model takes over the role and its partial work.
+- **A check, test or review fails:** the task goes back to the same agent with the feedback, twice at most.
 - **Two agents touch the same lines:** the later one resolves the conflict before merging.
 - **A task still fails:** whatever depends on it is held, the partial work stays on a branch, and the orchestrator plans a follow-up.
+- **The orchestrator's own test is wrong:** it corrects the test, and the agent isn't blamed.
 - **The combined check fails at the end:** nothing lands on its own. You decide with `agentos land`.
 
 ## Commits are yours
@@ -88,16 +123,19 @@ from your last commit.
 Agents only edit files. AgentOS makes every commit, one per task, using your git name and email. Anything an agent commits
 itself is folded into that commit, and AI co-author and "generated with" lines are removed. AgentOS refuses to run if git's
 identity is unset or belongs to an AI tool. `agentos init` also adds a `commit-msg` hook that removes those lines when you
-use the CLIs directly. It never pushes.
+use the CLIs directly. AgentOS never pushes; you do.
 
 ## Configure
 
 Settings live in `.agentos/config.toml`, which git ignores. `agentos init` writes one with every option explained. Put the
-same file at `~/.config/agentos/config.toml` to reuse it everywhere.
+same file at `~/.config/agentos/config.toml` (Windows: `%APPDATA%\agentos\config.toml`) to reuse it everywhere.
 
 ```toml
 [orchestrator]
-agent = "opus"
+agent = "openai"                      # or leave it on "auto"
+
+[run]
+max_agents = 8                        # the most the orchestrator may hire
 
 [agents.sonnet]
 max_parallel = 4
@@ -118,15 +156,17 @@ good_at = "small edits"
 ### Safety
 
 Agents run commands on your machine without asking you each time. `autonomy = "guarded"` (the default) keeps each CLI's own
-protection: Claude's auto mode, Codex's workspace sandbox (with network, so installs work), Gemini's edit-only mode.
+protection: Claude's auto mode, Codex's workspace sandbox (with network, so installs work), Gemini's edit-only mode, Grok's
+auto mode and sandbox (on Linux the sandbox needs `bubblewrap`; without it Grok runs in auto mode alone).
 `"yolo"` turns all of that off; use it only in a container or VM. In either mode, AgentOS runs the plan's setup and check
-commands unsandboxed. You see those before approving, but follow-up tasks added later aren't shown for approval.
+commands and the orchestrator's tests unsandboxed. You see the setup and check commands before approving, but not the tests or
+any follow-up tasks, which come later.
 
 ### Costs
 
-Every task costs at least two model calls (build and review), and agents running in parallel use up plan limits quickly.
-To spend less, set `review = false`, disable `fable`, or lower `max_parallel`. `max_cost_usd` stops new tasks past a limit,
-but it only counts what the CLIs report in dollars: Claude and opencode do, Codex, Gemini and Antigravity don't.
+Every task costs at least three model calls (build, write tests, review), and agents running in parallel use up plan limits quickly.
+To spend less, lead with a cheaper model (`-o sonnet`), disable `fable`, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
+but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
 
 ## Develop
 
@@ -138,9 +178,11 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 
 | File | |
 |---|---|
-| `orchestrator.py` | the run loop: plan, schedule, check, review, merge |
+| `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
+| `gate.py` | the check before a push |
 | `adapters.py` | launching each CLI and reading its output. New CLIs go here |
-| `gitops.py` | worktrees, commits, merging, attribution |
+| `gitops.py` | worktrees, commits, merging, attribution, hooks |
+| `system.py` | what differs between Windows, macOS and Linux |
 | `prompts.py` | everything the models are told |
 | `server.py`, `ui.html` | the dashboard (localhost only, token protected) |
 | `cli.py`, `config.py` | commands and settings |

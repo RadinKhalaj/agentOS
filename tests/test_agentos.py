@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -12,56 +13,96 @@ from unittest import mock
 
 from agentos import config
 from agentos import gitops as g
+from agentos import system
 from agentos.adapters import ADAPTERS, LIMITED, OFFLINE, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
+from agentos.gate import pushed
 from agentos.orchestrator import Orchestrator, Store, new_state, runs_dir
 from agentos.server import Dashboard
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine"}
-DONE = {"done": True, "summary": "built it", "tasks": []}
+DONE = {"done": True, "summary": "built it", "fix_tests": "", "team": [], "tasks": []}
+NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
 
-def task(tid, prompt, agent="sonnet", deps=(), verify="", commit=None):
-    return {"id": tid, "title": tid.title(), "agent": agent, "prompt": prompt, "depends_on": list(deps),
-            "files": [], "verify": verify, "commit": commit or f"Add {tid}"}
+def tests(path, script, command=None):
+    return {"cases": [{"name": path, "checks": "works"}], "files": [{"path": path, "content": script}],
+            "command": command or f"sh {path}", "reason": ""}
 
 
-def plan(*tasks, verify="", setup=""):
-    return {"summary": "s", "conventions": "c", "setup": setup, "verify": verify, "tasks": list(tasks)}
+def member(mid, model="sonnet", **kw):
+    return {"id": mid, "role": f"{mid} expert", "model": model, "effort": "default", "instructions": "be good", **kw}
+
+
+def task(tid, prompt, agent="sonnet", deps=(), verify="", commit=None, owner=None):
+    """`agent` is the model; unless an owner is given, plan() makes a team member per task."""
+    return {"id": tid, "title": tid.title(), "owner": owner or f"{tid}-dev", "_model": agent, "prompt": prompt,
+            "depends_on": list(deps), "files": [], "verify": verify, "commit": commit or f"Add {tid}"}
+
+
+def staffed(tasks, team=None):
+    team = team or [member(t["owner"], t["_model"]) for t in tasks]
+    return {"team": team, "tasks": [{k: v for k, v in t.items() if k != "_model"} for t in tasks]}
+
+
+def plan(*tasks, verify="", setup="", team=None):
+    return {"summary": "s", "conventions": "c", "setup": setup, "verify": verify, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name).resolve()
         self.fake, self.root, bin_ = self.tmp / "fake", self.tmp / "repo", self.tmp / "bin"
         for d in (self.fake, self.root, bin_):
             d.mkdir()
-        for cli in ("claude", "codex", "gemini"):
-            (bin_ / cli).symlink_to(FAKE_CLI)
-        env = {"PATH": f"{bin_}:/usr/local/bin:/usr/bin:/bin", "FAKE": str(self.fake), "HOME": str(self.tmp),
+        for cli in ("claude", "codex", "gemini", "grok"):
+            self.install(bin_, cli)
+        if system.WINDOWS:
+            keep = {**os.environ, "PATH": f"{bin_};{os.environ['PATH']}"}
+        else:
+            keep = {"PATH": f"{bin_}:/usr/local/bin:/usr/bin:/bin"}
+        env = {**keep, "PYTHONPATH": str(FAKE_CLI.parent.parent), "FAKE": str(self.fake), "HOME": str(self.tmp),
                "XDG_CACHE_HOME": str(self.tmp / "cache"), "XDG_CONFIG_HOME": str(self.tmp / "config"),
                "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
         patch = mock.patch.dict(os.environ, env, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        self.stores = []
+        self.addCleanup(lambda: [store.close() for store in self.stores])
         self.git("config", "--global", "user.name", "Dev")
         self.git("config", "--global", "user.email", "dev@example.com")
         self.git("config", "--global", "init.defaultBranch", "main")
         self.git("init", "-q")
-        self.replies(review=[OK], final=[DONE], steer=[{"reply": "ok", "cancel": [], "tasks": []}])
+        self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[{"reply": "ok", "cancel": [], "team": [], "tasks": []}])
+
+    def install(self, bin_, cli):
+        """Put a fake CLI on PATH, the way npm would on this system."""
+        if not system.WINDOWS:
+            script = f"#!/bin/sh\nexec '{sys.executable}' '{self.tmp}/impl/{cli}.py' \"$@\"\n"
+            (bin_ / cli).write_text(script)
+            (bin_ / cli).chmod(0o755)
+        else:
+            (bin_ / f"{cli}.cmd").write_text(
+                f'@ECHO off\nSET "_prog={sys.executable}"\n"%_prog%"  "%~dp0\\..\\impl\\{cli}.py" %*\n')
+        impl = self.tmp / "impl"
+        impl.mkdir(exist_ok=True)
+        (impl / f"{cli}.py").write_text(
+            f"__file__ = {str(FAKE_CLI)!r}\nexec(compile(open(__file__, encoding='utf-8').read(), __file__, 'exec'))\n",
+            encoding="utf-8")
 
     def git(self, *a, cwd=None):
-        return subprocess.run(["git", *a], cwd=cwd or self.root, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", *a], cwd=cwd or self.root, check=True, capture_output=True,
+                              encoding="utf-8").stdout.strip()
 
     def replies(self, **kinds):
         for kind, value in kinds.items():
             (self.fake / f"{kind}.json").write_text(json.dumps(value))
 
     def calls(self):
-        return [json.loads(x) for x in (self.fake / "calls.jsonl").read_text().splitlines()]
+        return [json.loads(x) for x in (self.fake / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
 
     def make(self, auto=True, minutes=None, **run):
         g.ensure_commit(self.root)
@@ -70,6 +111,7 @@ class Base(unittest.TestCase):
         cfg.run.update(run)
         state = new_state(self.root, "build a thing", minutes)
         self.store = Store(runs_dir(self.root) / state["id"], state)
+        self.stores.append(self.store)
         return Orchestrator(self.root, cfg, self.store, auto_approve=auto)
 
     def go(self, orch):
@@ -152,7 +194,7 @@ class RunTests(Base):
     def test_failure_blocks_dependents_keeps_work_and_does_not_land(self):
         self.replies(plan=[plan(task("good", "SH: echo 1 > good.txt"),
                                 task("bad", "SH: echo 1 > bad.txt", verify="false"), task("child", "x", deps=["bad"]))],
-                     final=[{"done": False, "summary": "gaps", "tasks": []}])
+                     final=[{**DONE, "done": False, "summary": "gaps"}])
         s = self.go(self.make(max_revisions=0))
         t = self.by_id(s)
         self.assertEqual((s["status"], t["bad"]["status"], t["child"]["status"]), ("partial", "failed", "blocked"))
@@ -168,7 +210,7 @@ class RunTests(Base):
 
     def test_follow_up_round(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
-                     final=[{"done": False, "summary": "", "tasks": [task("a", "SH: echo 2 > b.txt", deps=["a"])]}, DONE])
+                     final=[{**DONE, "done": False, **staffed([task("a", "SH: echo 2 > b.txt", deps=["a"])])}, DONE])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["round"], [t["id"] for t in s["tasks"]]), ("done", 1, ["a", "a-2"]))
         self.assertTrue((self.root / "b.txt").exists())
@@ -184,7 +226,7 @@ class RunTests(Base):
 
     def test_steering_adds_and_cancels(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; sleep 30"))],
-                     steer=[{"reply": "switching", "cancel": ["a"], "tasks": [task("b", "SH: echo 1 > b.txt")]}])
+                     steer=[{"reply": "switching", "cancel": ["a"], **staffed([task("b", "SH: echo 1 > b.txt")])}])
         orch = self.make()
 
         async def main():
@@ -243,10 +285,11 @@ class RunTests(Base):
         self.assertEqual((orch.s["status"], orch.s["tasks"][0]["status"]), ("stopped", "pending"))
         orch.store.save()
         store = Store.open(orch.store.path)
+        self.stores.append(store)
         store.state["status"] = "running"
         s = self.go(Orchestrator(self.root, orch.cfg, store))
         self.assertEqual(s["status"], "done")
-        self.assertIn("--resume", self.calls()[-3]["args"])
+        self.assertTrue(any("--resume" in c["args"] for c in self.calls()))
 
     def test_circular_plan_is_retried(self):
         self.replies(plan=[plan(task("a", "x", deps=["b"]), task("b", "x", deps=["a"])), plan(task("a", "SH: echo > a.txt"))])
@@ -266,6 +309,171 @@ class RunTests(Base):
         s = self.go(orch)
         self.assertEqual((s["status"], s["landed"]), ("done", ""))
         self.assertEqual((self.root / "a.txt").read_text(), "mine\n")
+
+
+class TeamTests(Base):
+    def test_orchestrator_designs_the_team(self):
+        team = [member("api", "opus", role="Realtime backend engineer", effort="low", instructions="Mind the sockets."),
+                member("ui", "astra"), member("idle", "neon")]
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", owner="api"), task("b", "SH: echo 1 > b.txt", owner="api"),
+                                task("c", "SH: echo 1 > c.txt", owner="ui"), team=team)])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual([m["id"] for m in s["team"]], ["api", "ui"])
+        work = [c for c in self.calls() if "Realtime backend engineer on a team" in c["prompt"]]
+        self.assertEqual(len(work), 2)
+        self.assertIn("Mind the sockets.", work[0]["prompt"])
+        self.assertEqual(work[0]["args"][work[0]["args"].index("--effort") + 1], "low")
+        # One member does one task at a time, even though both were ready at the start.
+        (a,), (b,) = (t["spans"] for t in s["tasks"][:2])
+        self.assertGreaterEqual(b["start"], a["end"])
+
+    def test_every_vendor_can_orchestrate(self):
+        for lead, cli in (("anthropic", "claude"), ("openai", "codex"), ("google", "gemini"), ("grok", "grok")):
+            with self.subTest(lead):
+                for f in self.fake.iterdir():
+                    f.unlink()
+                self.replies(plan=[plan(task(cli, f"SH: echo 1 > {cli}.txt"))], tests=[NO_TESTS], review=[OK], final=[DONE])
+                orch = self.make()
+                orch.cfg.orchestrator["agent"] = orch.cfg.find(lead)
+                s = self.go(orch)
+                self.assertEqual((s["status"], s["error"]), ("done", ""))
+                self.assertEqual([c["cli"] for c in self.calls()], [cli, "claude", cli, cli, cli])
+                time.sleep(1)  # run ids have one-second resolution
+
+    def test_auto_orchestrator_is_whatever_is_installed(self):
+        self.assertEqual(config.load(None).leaders(), ["opus", "astra", "grok", "neon", "fable", "sonnet"])
+        next((self.tmp / "bin").glob("claude*")).unlink()
+        self.assertEqual(config.load(None).leaders(), ["astra", "grok", "neon"])
+        only = config.build(config._merge(config.DEFAULTS, {"orchestrator": {"agent": "xai", "fallback": []}}))
+        self.assertEqual(only.leaders(), ["grok"])
+
+
+class ReviewGateTests(Base):
+    def test_orchestrators_tests_are_run_and_committed_with_the_work(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("tests/a.sh", "echo junk > left.tmp; test -s a.txt")])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done")
+        self.assertEqual(sorted(self.git("ls-files").split()), ["a.txt", "tests/a.sh"])
+        self.assertTrue(s["tasks"][0]["tests"]["passed"])
+
+    def test_approval_cannot_override_failing_tests(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("t.sh", "echo 'SH: touch edge'; test -f edge")])
+        s = self.go(self.make())  # the reviewer always says approve
+        self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 1))
+        self.assertIn("edge", self.git("ls-files"))
+
+    def test_worker_cannot_weaken_the_tests(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
+                     tests=[tests("t.sh", "echo 'SH: echo true > t.sh'; false")])
+        s = self.go(self.make(max_revisions=1))
+        self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
+
+    def test_wrong_tests_are_corrected_without_blaming_the_worker(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("bad.sh", "false"), tests("good.sh", "true")],
+                     review=[{"verdict": "fix_tests", "feedback": "too strict"}, OK])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0))
+        self.assertEqual(self.git("ls-files").split(), ["a.txt", "good.sh"])
+
+    def test_test_files_cannot_escape_or_overwrite(self):
+        bad = [tests(p, "x") for p in ("../out.sh", "a.txt")]
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[*bad, tests("ok.sh", "true")])
+        self.assertEqual(self.go(self.make())["status"], "done")
+        self.assertEqual((self.root / "a.txt").read_text(), "1\n")
+        names = ["/etc/x", "../x", ".git/hooks/x", ".GIT/x", "C:/x", "C:x", "a\\b", "", ".env"]
+        if not system.WINDOWS:  # needs a privilege there
+            (self.root / "link").symlink_to(self.tmp)
+            names.append("link/x")
+        for name in names:
+            with self.assertRaises(ValueError):
+                g.safe_new_file(self.root, name)
+
+    def test_nothing_merges_without_the_orchestrator(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; echo 'Not logged in' > $FAKE/claude.fail", "astra"))])
+        orch = self.make()
+        orch.cfg.orchestrator.update(agent="opus", fallback=[])
+        s = self.go(orch)
+        self.assertEqual((s["status"], s["landed"], s["tasks"][0]["status"]), ("failed", "", "failed"))
+        self.assertTrue(s["tasks"][0]["kept_branch"])
+        self.assertFalse((self.root / "a.txt").exists())
+
+    def test_waits_for_a_rate_limited_orchestrator(self):
+        limit = "echo 'usage limit' > $FAKE/claude.fail"
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "astra", verify=limit))])
+        orch = self.make()
+        orch.cfg.orchestrator.update(agent="opus", fallback=[])
+        with mock.patch("agentos.orchestrator.COOLDOWN", 1):
+            real = asyncio.sleep
+
+            async def sleep(n, *a):
+                if (self.fake / "claude.fail").exists() and n > 0.9:  # the limit lifts while we wait
+                    (self.fake / "claude.fail").unlink()
+                await real(n, *a)
+            with mock.patch("agentos.orchestrator.asyncio.sleep", sleep):
+                s = self.go(orch)
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
+
+    def test_integration_tests_guard_the_combined_result(self):
+        two = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
+        for script, status in (("test -f a.txt && test -f b.txt", "done"), ("false", "partial")):
+            with self.subTest(status):
+                for f in self.fake.iterdir():
+                    f.unlink()
+                self.replies(plan=[two], tests=[NO_TESTS, NO_TESTS, tests(f"{status}.sh", script)], review=[OK], final=[DONE])
+                s = self.go(self.make())
+                self.assertEqual((s["status"], bool(s["landed"])), (status, status == "done"))
+                self.assertIs(s["integration"]["tests"]["passed"], status == "done")
+                self.assertEqual(f"{status}.sh" in self.git("ls-files"), status == "done")
+                time.sleep(1)
+                two = plan(task("c", "SH: echo 1 > c.txt"), task("d", "SH: echo 1 > d.txt"))
+
+    def test_push_is_blocked_until_approved(self):
+        bare = self.tmp / "remote.git"
+        self.git("init", "-q", "--bare", str(bare))
+        self.git("remote", "add", "origin", str(bare))
+        self.assertEqual(g.install_hook(self.root, "pre-push"), "installed")
+
+        def push():
+            p = subprocess.run(["git", "push", "-q", "origin", "main"], cwd=self.root, capture_output=True,
+                               encoding="utf-8")
+            return p.returncode == 0, p.stdout + p.stderr
+
+        # A finished run has been approved as a whole, so it goes straight through.
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        self.assertEqual(self.go(self.make())["status"], "done")
+        before = len(self.calls())
+        self.assertEqual(push(), (True, ""))
+        self.assertEqual(len(self.calls()), before)
+
+        # A commit made by hand hasn't been.
+        (self.root / "mine.txt").write_text("x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "By hand")
+        self.replies(review=[{"verdict": "revise", "feedback": "it leaks a key"}], tests=[tests("t.sh", "test -f mine.txt")])
+        ok, text = push()
+        self.assertFalse(ok)
+        self.assertIn("it leaks a key", text)
+        self.assertNotIn("By hand", self.git("log", "--format=%s", "main", cwd=bare))
+        self.replies(review=[OK])
+        ok, text = push()
+        self.assertTrue(ok, text)
+        self.assertIn("By hand", self.git("log", "--format=%s", "main", cwd=bare))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+        # With no orchestrator to ask, it stays closed.
+        self.git("commit", "-q", "--allow-empty", "-m", "Another")
+        for cli in ("claude", "codex", "gemini", "grok"):
+            (self.fake / f"{cli}.fail").write_text("usage limit")
+        ok, text = push()
+        self.assertFalse(ok)
+        self.assertIn("could not be checked", text)
+
+    def test_pushed_refs(self):
+        z = "0" * 40
+        self.assertEqual(pushed([f"refs/heads/x abc refs/heads/x {z}", f"(delete) {z} refs/heads/y def"]), [("abc", "x")])
 
 
 class GitTests(Base):
@@ -291,7 +499,7 @@ class GitTests(Base):
     def test_existing_hook_is_left_alone(self):
         path = self.root / ".git/hooks/commit-msg"
         path.parent.mkdir(exist_ok=True)
-        path.write_text("#!/bin/sh\n")
+        path.write_text("#!/bin/sh\n", newline="\n")
         self.assertIn("skipped", g.install_hook(self.root))
         self.assertEqual(path.read_text(), "#!/bin/sh\n")
 
@@ -310,6 +518,7 @@ class AdapterTests(Base):
             ("opus", "claude", "Read,Glob,Grep", "auto", "bypassPermissions"),
             ("astra", "codex", "read-only", "workspace-write", "--dangerously-bypass-approvals-and-sandbox"),
             ("neon", "gemini", "plan", "auto_edit", "yolo"),
+            ("grok", "grok", "read_file,grep,list_dir", "auto", "--always-approve"),
         ]:
             def argv(**kw):
                 return ADAPTERS[cli].build(cfg.agents[name], Turn("p", self.root, **kw), self.tmp)[0]
@@ -319,7 +528,8 @@ class AdapterTests(Base):
             self.assertIn(yolo, argv(autonomy="yolo"))
 
     def test_custom_command_agent(self):
-        a = config.Agent("x", ["command"], command=["sh", "-c", 'cat "$1"; echo; echo done', "sh", "{prompt_file}"])
+        code = "import sys; print(open(sys.argv[1]).read()); print('done')"
+        a = config.Agent("x", ["command"], command=[sys.executable, "-c", code, "{prompt_file}"])
         r = asyncio.run(run_agent(a, Turn("hello {model}", self.root), lambda *a: None))
         self.assertEqual((r.ok, r.text), (True, "hello {model}\ndone"))
 
@@ -334,6 +544,35 @@ class AdapterTests(Base):
         self.assertFalse(ok)
         self.assertIn("timed out", out)
 
+    def test_arguments_survive_the_launcher(self):
+        # On Windows these CLIs are .cmd files, and cmd.exe would mangle or even run parts of this.
+        nasty = json.dumps({"a": 'q"uote & echo pwned | %PATH% ^ <x> é'})
+        argv = system.resolve(["claude", nasty])
+        code = "import sys, json; print(json.loads(sys.argv[1])['a'])"
+        out = subprocess.run([sys.executable, "-X", "utf8", "-c", code, argv[-1]], capture_output=True, encoding="utf-8").stdout
+        self.assertEqual(out.strip(), json.loads(nasty)["a"])
+        self.assertFalse(argv[0].lower().endswith(".cmd"))
+
+    def test_npm_launcher_is_seen_through(self):
+        pkg = self.tmp / "npm" / "node_modules" / "@x" / "cli"
+        pkg.mkdir(parents=True)
+        (pkg / "cli.js").touch()
+        (pkg / "real.exe").touch()
+        shim = self.tmp / "npm" / "x.cmd"
+        (self.tmp / "npm" / "node.exe").touch()
+        shim.write_text('@ECHO off\nIF EXIST "%dp0%\\node.exe" (\n  SET "_prog=%dp0%\\node.exe"\n) ELSE (\n  SET "_prog=node"\n)\n'
+                        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@x\\cli\\cli.js" %*\n')
+        self.assertEqual(system._shim_target(shim), [str(self.tmp / "npm" / "node.exe"), str(pkg / "cli.js")])
+        shim.write_text('@ECHO off\n"%dp0%\\node_modules\\@x\\cli\\real.exe"   %*\n')
+        self.assertEqual(system._shim_target(shim), [str(pkg / "real.exe")])
+        shim.write_text("@echo off\necho hi\n")
+        self.assertIsNone(system._shim_target(shim))
+
+    def test_long_prompt_for_agy_goes_through_a_file(self):
+        argv, _ = ADAPTERS["agy"].build(config.load(None).agents["neon"], Turn("é" * 20_000, self.root), self.tmp)
+        self.assertLess(len(" ".join(argv)), 1000)
+        self.assertEqual((self.root / ".agentos/prompt.md").read_text(encoding="utf-8"), "é" * 20_000)
+
     def test_error_kinds(self):
         for text in ("You've hit your session limit", "429 Too Many Requests", "RESOURCE_EXHAUSTED"):
             self.assertTrue(LIMITED.search(text), text)
@@ -345,11 +584,54 @@ class AdapterTests(Base):
         self.assertIsNone(extract_json("nope {"))
 
 
+class CommandLineTests(Base):
+    """The real program in its own process, as a user would start it."""
+
+    def start(self, *args, **kw):
+        flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if system.WINDOWS else {}
+        return subprocess.Popen([sys.executable, "-m", "agentos", *args], cwd=self.root, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", **flags, **kw)
+
+    def run_cli(self, *args):
+        p = self.start(*args)
+        out, _ = p.communicate(timeout=60)
+        return p.returncode, out
+
+    def test_init_doctor_run_status(self):
+        code, out = self.run_cli("init")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("installed"), 2 + 6, out)  # two hooks, six agents
+        self.assertIn("claude: working", self.run_cli("doctor", "--ping")[1])
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        code, out = self.run_cli("run", "--yes", "--no-open", "-o", "openai", "build — it")
+        self.assertEqual(code, 0, out)
+        self.assertIn("landed on main", out)
+        self.assertIn("a-dev", self.run_cli("status")[1])
+
+    def test_say_stop_and_resume_from_another_process(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; sleep 45"))])
+        p = self.start("run", "--yes", "--no-open", "thing")
+        lines = []
+        for line in p.stdout:
+            lines.append(line)
+            if "started: A" in line:
+                break
+        time.sleep(1.5)
+        self.assertEqual(self.run_cli("run", "--yes", "other")[0], 1)  # one run per repo
+        self.assertEqual(self.run_cli("say", "hello?")[1].strip(), "sent")
+        self.assertEqual(self.run_cli("stop")[1].strip(), "sent")
+        rest, _ = p.communicate(timeout=30)
+        self.assertIn("Stopped", rest, lines)
+        code, out = self.run_cli("resume", "--yes", "--no-open")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.root / "a.txt").exists(), out)
+
+
 class MiscTests(Base):
     def test_config_errors_are_explained(self):
-        for bad, msg in [({"run": {"max_paralel": 3}}, "max_paralel"), ({"run": {"autonomy": "x"}}, "guarded"),
+        for bad, msg in [({"run": {"max_agent": 3}}, "max_agent"), ({"run": {"review": False}}, "no longer exists"), ({"run": {"autonomy": "x"}}, "guarded"),
                          ({"agents": {"z": {"cli": "zed"}}}, "zed"), ({"orchestrator": {"agent": "zz"}}, "zz"),
-                         ({"run": {"max_parallel": "4"}}, "should be int"), ({"agents": {"opus": {"modle": "x"}}}, "modle")]:
+                         ({"run": {"max_agents": "4"}}, "should be int"), ({"agents": {"opus": {"modle": "x"}}}, "modle")]:
             with self.assertRaisesRegex(config.ConfigError, msg):
                 config.build(config._merge(config.DEFAULTS, bad))
 

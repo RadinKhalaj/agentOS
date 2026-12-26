@@ -35,13 +35,20 @@ class Agent:
         return None
 
 
+# Who leads when the user doesn't say: the first of these that's installed.
+LEADERS = ["opus", "astra", "grok", "neon", "fable", "sonnet"]
+VENDORS = {"anthropic": "opus", "claude": "opus", "openai": "astra", "gpt": "astra", "codex": "astra",
+           "google": "neon", "gemini": "neon", "xai": "grok"}
+REMOVED = {"run.max_parallel": "it's now run.max_agents: the orchestrator picks the team size, up to that many",
+           "run.review": "every change is now tested and reviewed by the orchestrator before it is merged"}
+
 DEFAULTS = {
-    "orchestrator": {"agent": "opus", "fallback": ["fable", "astra", "sonnet"]},
+    "orchestrator": {"agent": "auto", "fallback": ["auto"]},
     "run": {
-        "max_parallel": 4,
+        "max_agents": 8,
         "max_revisions": 2,
         "max_rounds": 2,
-        "review": True,
+        "check_pushes": True,
         "task_timeout_min": 30,
         "max_cost_usd": 0,
         "autonomy": "guarded",
@@ -51,44 +58,50 @@ DEFAULTS = {
     "project": {"setup": "", "verify": "", "copy": [".env", ".env.local"]},
     "agents": {
         "opus": {
-            "cli": "claude", "model": "claude-opus-5-6", "effort": "high",
+            "cli": "claude", "model": "claude-opus-5-6", "effort": "high", "max_parallel": 3,
             "good_at": "architecture, tricky backend logic, integration, debugging",
         },
         "fable": {
-            "cli": "claude", "model": "claude-fable-5-2", "effort": "high", "max_parallel": 1,
+            "cli": "claude", "model": "claude-fable-5-2", "effort": "high", "max_parallel": 2,
             "good_at": "the single hardest task: long, ambiguous or algorithmically deep work. "
                        "Slowest and most expensive, so use sparingly",
         },
         "sonnet": {
-            "cli": "claude", "model": "claude-sonnet-5-6", "effort": "medium", "max_parallel": 3,
+            "cli": "claude", "model": "claude-sonnet-5-6", "effort": "medium", "max_parallel": 4,
             "good_at": "fast, well-specified feature work: UI components, CRUD, API routes, tests, docs",
         },
         "astra": {
-            "cli": "codex", "model": "gpt-6.3-astra", "effort": "high",
+            "cli": "codex", "model": "gpt-6.3-astra", "effort": "high", "max_parallel": 3,
             "good_at": "terminal-heavy work, backend services, infra and scripts, hard bug fixes",
         },
         "neon": {
-            "cli": ["agy", "gemini"], "model": "gemini-4-neon",
+            "cli": ["agy", "gemini"], "model": "gemini-4-neon", "max_parallel": 3,
             "good_at": "frontend and visual work, multimodal features, large-context reading; good value",
+        },
+        "grok": {
+            "cli": "grok", "model": "grok-4.6", "effort": "high", "max_parallel": 3,
+            "good_at": "quick iteration, scripting and backend work, a second opinion from another vendor",
         },
     },
 }
 
-KNOWN_CLIS = {"claude", "codex", "gemini", "agy", "opencode", "command"}
+KNOWN_CLIS = {"claude", "codex", "gemini", "agy", "grok", "opencode", "command"}
 
 TEMPLATE = """\
 # AgentOS config for this project. Everything here is optional: delete what you don't need.
-# To reuse settings across hackathons, put the same file at ~/.config/agentos/config.toml.
+# To reuse settings across hackathons, put the same file at ~/.config/agentos/config.toml
+# (on Windows: %APPDATA%\\agentos\\config.toml).
 
 [orchestrator]
-agent = "opus"                          # plans, reviews every diff, decides when it's done
-fallback = ["fable", "astra", "sonnet"] # takes over if that agent is rate limited
+agent = "auto"          # designs the team, writes the tests, reviews every change. Any agent below, from any
+                        # vendor: "opus", "astra", "neon", "grok"... "auto" = the best one you have installed
+fallback = ["auto"]     # who takes over if it's rate limited. "auto" = any other; [] = wait for it instead
 
 [run]
-max_parallel = 4        # agents working at once
+max_agents = 8          # ceiling on team size; the orchestrator decides how many it actually needs
 max_revisions = 2       # times a task is sent back after failing verify or review
 max_rounds = 2          # follow-up rounds the orchestrator may add at the end
-review = true           # false = merge as soon as verify passes (faster, riskier)
+check_pushes = true     # git pre-push hook: nothing leaves this machine without the orchestrator's approval
 task_timeout_min = 30
 max_cost_usd = 0        # stop launching tasks past this; 0 = no cap (see README: Costs)
 autonomy = "guarded"    # "guarded" keeps each CLI's own safety; "yolo" skips all permission checks
@@ -100,13 +113,13 @@ setup = ""              # run in every fresh worktree, e.g. "npm install". Empty
 verify = ""             # run on the combined result, e.g. "npm test". Empty = orchestrator decides
 copy = [".env", ".env.local"]  # untracked files each worktree needs (never committed)
 
-# Built-in agents: opus, fable, sonnet (claude), astra (codex), neon (agy or gemini).
+# Built-in agents: opus, fable, sonnet (claude), astra (codex), neon (agy or gemini), grok (grok).
 # Override any field, or switch one off:
 #
 # [agents.fable]
 # enabled = false
 #
-# Add your own. cli is claude, codex, gemini, agy, opencode or command:
+# Add your own. cli is claude, codex, gemini, agy, grok, opencode or command:
 #
 # [agents.glm]
 # cli = "opencode"
@@ -130,6 +143,25 @@ class Config:
     def installed(self) -> dict[str, Agent]:
         return {n: a for n, a in self.agents.items() if a.enabled and a.resolve_cli()}
 
+    def find(self, name: str) -> str:
+        """An agent by its name, vendor or model id."""
+        name = name.strip().lower()
+        for n, a in self.agents.items():
+            if name in (n.lower(), a.model.lower()):
+                return n
+        if VENDORS.get(name) in self.agents:
+            return VENDORS[name]
+        raise ConfigError(f"no agent called {name!r}. You have: {', '.join(self.agents)}")
+
+    def leaders(self) -> list[str]:
+        """Agents that may orchestrate, best first. Only installed ones."""
+        have = self.installed()
+        order = [n for n in dict.fromkeys([*LEADERS, *self.agents]) if n in have]
+        out = []
+        for name in [self.orchestrator["agent"], *self.orchestrator["fallback"]]:
+            out += order if name == "auto" and out else order[:1] if name == "auto" else [self.find(name)]
+        return [n for n in dict.fromkeys(out) if n in have]
+
 
 def _merge(base: dict, over: dict) -> dict:
     out = dict(base)
@@ -139,6 +171,8 @@ def _merge(base: dict, over: dict) -> dict:
 
 
 def global_path() -> Path:
+    if not os.environ.get("XDG_CONFIG_HOME") and os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "agentos" / "config.toml"
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agentos" / "config.toml"
 
 
@@ -149,7 +183,7 @@ def load(root: Path | None) -> Config:
         if not path.exists():
             continue
         try:
-            data = _merge(data, tomllib.loads(path.read_text()))
+            data = _merge(data, tomllib.loads(path.read_text(encoding="utf-8-sig")))
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"{path}: {e}") from None
     return build(data)
@@ -161,6 +195,8 @@ def build(data: dict) -> Config:
             raise ConfigError(f"unknown section [{section}]")
     for section in ("orchestrator", "run", "project"):
         for key, val in data[section].items():
+            if why := REMOVED.get(f"{section}.{key}"):
+                raise ConfigError(f"{section}.{key} no longer exists: {why}")
             if key not in DEFAULTS[section]:
                 raise ConfigError(f"unknown setting {section}.{key}")
             want = type(DEFAULTS[section][key])
@@ -170,8 +206,8 @@ def build(data: dict) -> Config:
         raise ConfigError('run.autonomy must be "guarded" or "yolo"')
     if data["run"]["land"] not in ("auto", "manual"):
         raise ConfigError('run.land must be "auto" or "manual"')
-    if data["run"]["max_parallel"] < 1:
-        raise ConfigError("run.max_parallel must be at least 1")
+    if data["run"]["max_agents"] < 1:
+        raise ConfigError("run.max_agents must be at least 1")
 
     agents = {}
     for name, spec in data["agents"].items():
@@ -190,7 +226,8 @@ def build(data: dict) -> Config:
             raise ConfigError(f"agents.{name}: cli = \"command\" needs a command list")
         if agents[name].max_parallel < 1:
             raise ConfigError(f"agents.{name}.max_parallel must be at least 1")
+    cfg = Config(data["orchestrator"], data["run"], data["project"], agents)
     for name in [data["orchestrator"]["agent"], *data["orchestrator"]["fallback"]]:
-        if name not in agents:
-            raise ConfigError(f"orchestrator refers to unknown agent {name!r}")
-    return Config(data["orchestrator"], data["run"], data["project"], agents)
+        if name != "auto":
+            cfg.find(name)
+    return cfg

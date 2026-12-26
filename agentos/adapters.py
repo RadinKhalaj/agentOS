@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
-import signal
+import shutil
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from . import system
 from .config import Agent
 
 LIMITED = re.compile(
     r"rate.?limit|usage limit|hit your .{0,30}limit|limit reached|quota|resource.?exhausted"
     r"|overloaded|too many requests|\b429\b|\b529\b", re.I)
 OFFLINE = re.compile(
-    r"not logged in|log ?in again|please run /login|codex login|invalid.{0,10}api.?key|api key not valid"
+    r"not logged in|not signed in|not authenticated|unknown model|log ?in again|please run /login|codex login|invalid.{0,10}api.?key|api key not valid"
     r"|authentication.?(error|failed)|unauthorized|\b401\b|model.{0,40}(not found|does not exist|not supported)"
     r"|no access to model|set an auth method", re.I)
 
@@ -124,6 +125,32 @@ class Claude(Adapter):
                 r.error = r.text or "; ".join(map(str, ev.get("errors") or [])) or ev.get("subtype", "error")
 
 
+class Grok(Claude):
+    """xAI's Grok Build. Its streaming-messages-json output is the same wire format Claude Code uses."""
+
+    def build(self, a, t, tmp):
+        path = tmp / "prompt.md"
+        system.write(path, t.prompt)
+        argv = ["grok", "--no-auto-update", "--output-format", "streaming-messages-json", "--prompt-file", str(path)]
+        if a.model:
+            argv += ["-m", a.model]
+        if a.effort:
+            argv += ["--reasoning-effort", a.effort]
+        if t.readonly:
+            argv += ["--tools", "read_file,grep,list_dir"]
+        elif t.autonomy == "yolo":
+            argv += ["--always-approve"]
+        else:
+            argv += ["--permission-mode", "auto"]
+            if sys.platform != "linux" or shutil.which("bwrap"):  # on Linux it won't start without bubblewrap
+                argv += ["--sandbox", "workspace"]
+        if t.schema:
+            argv += ["--json-schema", json.dumps(t.schema)]
+        if t.session:
+            argv += ["--resume", t.session]
+        return argv, ""
+
+
 class Codex(Adapter):
     def build(self, a, t, tmp):
         argv = ["codex", "exec", "--json", "--skip-git-repo-check", "-C", str(t.cwd)]
@@ -139,7 +166,7 @@ class Codex(Adapter):
             argv += ["-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
         if t.schema:
             path = tmp / "schema.json"
-            path.write_text(json.dumps(t.schema))
+            system.write(path, json.dumps(t.schema))
             argv += ["--output-schema", str(path)]
         if t.session:
             argv += ["resume", t.session]
@@ -256,7 +283,13 @@ class Agy(Adapter):
         else:
             argv += ["--mode", "auto"]
         argv += ["--print-timeout", f"{int(t.timeout)}s"]
-        return argv + [*a.args, "-p", t.prompt], ""
+        prompt = t.prompt
+        if len(prompt.encode()) > 25_000:  # too long for a command line, on Windows above all
+            path = t.cwd / ".agentos" / "prompt.md"  # inside the workspace it may read; ignored by git
+            path.parent.mkdir(exist_ok=True)
+            system.write(path, prompt)
+            prompt = "Read .agentos/prompt.md in the current directory and do exactly what it says."
+        return argv + [*a.args, "-p", prompt], ""
 
 
 class Command(Adapter):
@@ -265,7 +298,7 @@ class Command(Adapter):
 
     def build(self, a, t, tmp):
         path = tmp / "prompt.md"
-        path.write_text(t.prompt)
+        system.write(path, t.prompt)
         values = {"{prompt_file}": str(path), "{prompt}": t.prompt, "{model}": a.model}
         argv = []
         for arg in a.command:
@@ -279,7 +312,7 @@ class Command(Adapter):
 
 
 ADAPTERS: dict[str, Adapter] = {
-    "claude": Claude(), "codex": Codex(), "gemini": Gemini(),
+    "claude": Claude(), "grok": Grok(), "codex": Codex(), "gemini": Gemini(),
     "opencode": OpenCode(), "agy": Agy(), "command": Command(),
 }
 
@@ -306,23 +339,16 @@ def missing_keys(data, schema: dict) -> list[str]:
     return [k for k in schema["required"] if k not in data]
 
 
-def kill_group(pid: int, sig=signal.SIGKILL) -> None:
-    try:
-        os.killpg(pid, sig)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
-async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, shell=False) -> tuple[int | None, str]:
+async def _spawn(argv, cwd, stdin: str, on_line, timeout: float) -> tuple[int | None, str]:
     """Run a process in its own group. Returns (exit code or None on timeout, stderr tail).
 
     The whole group is killed at the end, so dev servers an agent left behind can't hold ports or
     keep our pipes open.
     """
     kw = dict(cwd=cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-              stderr=asyncio.subprocess.PIPE, start_new_session=True, limit=64 * 1024 * 1024)
-    proc = await (asyncio.create_subprocess_shell(argv, **kw) if shell
-                  else asyncio.create_subprocess_exec(*argv, **kw))
+              stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024, **system.Group.SPAWN)
+    proc = await asyncio.create_subprocess_exec(*system.resolve(argv), **kw)
+    group = system.Group(proc.pid)
     err: list[str] = []
 
     async def pump(stream, sink):
@@ -333,7 +359,7 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, shell=False) ->
                 continue
             if not line:
                 return
-            sink(line.decode("utf-8", "replace").rstrip("\n"))
+            sink(line.decode("utf-8", "replace").rstrip("\r\n"))
 
     def keep_err(line):
         err.append(line)
@@ -353,19 +379,19 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, shell=False) ->
             code = await asyncio.wait_for(proc.wait(), timeout)
         except asyncio.TimeoutError:
             code = None
-            kill_group(proc.pid, signal.SIGTERM)
+            group.ask()
         # Normally the pipes close with the process; a leftover child can hold them open.
         await asyncio.wait(tasks, timeout=2)
         return code, "\n".join(err)
     except asyncio.CancelledError:
-        kill_group(proc.pid, signal.SIGTERM)
+        group.ask()
         try:
             await asyncio.wait_for(asyncio.shield(proc.wait()), 3)
         except asyncio.TimeoutError:
             pass
         raise
     finally:
-        kill_group(proc.pid)
+        group.end()
         for task in tasks:
             task.cancel()
 
@@ -376,7 +402,7 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
         return Result(error=f"not logged in: no CLI installed for {agent.name} ({', '.join(agent.cli)})")
     adapter = ADAPTERS[cli]
     prompt = turn.prompt
-    if turn.schema and cli not in ("claude", "codex"):
+    if turn.schema and cli not in ("claude", "codex", "grok"):
         prompt += ("\n\nReply with ONLY one JSON object matching this JSON Schema, no prose and no code fence:\n"
                    + json.dumps(turn.schema))
         turn = Turn(**{**turn.__dict__, "prompt": prompt})
@@ -403,7 +429,7 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
             plain.append(line)
             emit("text", line)
 
-    with tempfile.TemporaryDirectory(prefix="agentos-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="agentos-", ignore_cleanup_errors=True) as tmp:
         argv, stdin = adapter.build(agent, turn, Path(tmp))
         if cli not in ("agy", "command") and agent.args:
             argv[2 if cli in ("codex", "opencode") else 1:0] = agent.args
@@ -435,6 +461,9 @@ async def run_shell(cmd: str, cwd: Path, timeout: float = 600) -> tuple[bool, st
         out.append(line)
         del out[:-150]
 
-    code, _ = await _spawn(f"( {cmd}\n) 2>&1", cwd, "", keep, timeout, shell=True)
+    try:
+        code, _ = await _spawn([*system.shell(), f"( {cmd}\n) 2>&1"], cwd, "", keep, timeout)
+    except OSError as e:
+        return False, str(e)
     tail = "\n".join(out)[-6000:]
     return code == 0, tail if code is not None else f"{tail}\n[timed out after {timeout:.0f}s]"
