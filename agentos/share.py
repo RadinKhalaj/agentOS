@@ -73,7 +73,7 @@ class Share:
             [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"], stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", **system.Group.SPAWN)
         self.group = system.Group(p.pid)
-        found, said, ready = [], [], threading.Event()
+        found, said, up, ready = [], [], [], threading.Event()
 
         def read():  # to the end, or the pipe fills up and it stalls
             for line in p.stderr:
@@ -81,12 +81,15 @@ class Share:
                 del said[:-20]
                 if not found and (m := re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)) and "//api." not in m[0]:
                     found.append(m[0])
+                if "Registered tunnel connection" in line:  # before that, the address leads nowhere
+                    up.append(True)
                     ready.set()
             ready.set()
         threading.Thread(target=read, daemon=True).start()
         ready.wait(TUNNEL_WAIT)
-        if not found:
-            raise OSError("cloudflared could not open a tunnel: " + (next((x for x in reversed(said) if "ERR" in x), "no answer"))[-300:])
+        if not (found and up):
+            why = next((x for x in reversed(said) if " ERR " in x or "failed" in x), "")
+            raise OSError("cloudflared couldn't open a tunnel. This network may block it: try a phone hotspot. " + why[-300:])
         return found[0]
 
     def _stop(self) -> None:

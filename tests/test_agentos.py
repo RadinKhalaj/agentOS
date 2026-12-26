@@ -1042,11 +1042,18 @@ class ShareTests(Base):
             self.assertIn("needs cloudflared", dash.share.start("internet")["error"])
         script = self.tmp / "tunnel.py"
         script.write_text("import sys, time\nprint('INF Requesting https://api.trycloudflare.com/tunnel', file=sys.stderr)\n"
-                          "print('INF |  https://some-words-here.trycloudflare.com  |', file=sys.stderr, flush=True)\ntime.sleep(60)\n")
+                          "print('INF |  https://some-words-here.trycloudflare.com  |', file=sys.stderr)\n"
+                          "print('INF Registered tunnel connection connIndex=0', file=sys.stderr, flush=True)\ntime.sleep(60)\n")
+        broken = self.tmp / "broken.py"
+        broken.write_text("import sys\nprint('failed to request quick Tunnel: no such host', file=sys.stderr)\n")
         real = subprocess.Popen
         with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
              mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(script)], **k)):
             got = dash.share.start("internet")
+        with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
+             mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(broken)], **k)):
+            other = share.Share(lambda address: dash.serve(address, 0, guests=True))
+            self.assertIn("no such host", other.start("internet")["error"])
         self.assertTrue(got["team"].startswith("https://some-words-here.trycloudflare.com/#"), got)
         tunnel = dash.share.tunnel
         dash.share.stop()
