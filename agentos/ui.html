@@ -129,7 +129,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
 @media (max-width: 900px) {
   body, body:has(#alarm:not([hidden])) { display: block; height: auto; } header { flex-wrap: wrap; position: sticky; top: 0; z-index: 6; } header > h1 { flex-basis: 60%; }
-  #welcome { top: 210px; } #welcome .mark { height: 64px; } #welcome h2 { font-size: 25px; } #stage { overflow: visible; }
+  #wires > circle { display: none; } #welcome { top: 210px; } #welcome .mark { height: 64px; } #welcome h2 { font-size: 25px; } #stage { overflow: visible; }
   #hall { height: auto; } #talk { border-left: 0; border-top: 1px solid var(--line); height: 80dvh; } #look { position: fixed; z-index: 9; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

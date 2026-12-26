@@ -222,17 +222,22 @@ def conflict_markers(wt: Path, files: list[str]) -> list[str]:
     return bad
 
 
+def catch_up(wt: Path, branch: str, integ: str) -> list[str]:
+    """Merge what the others have finished into a task's worktree. Returns files left with conflict markers."""
+    collapse(wt, branch, integ)
+    p = git(wt, "merge", "--no-verify", "--no-edit", integ, check=False)
+    files = out(wt, "diff", "--name-only", "--diff-filter=U").splitlines() if p.returncode else []
+    if p.returncode and not files:
+        raise GitError(f"merge failed: {(p.stderr or p.stdout).strip()}")
+    return files
+
+
 def integrate(wt: Path, branch: str, integ_wt: Path, integ: str, message: str) -> tuple[str, list[str] | str]:
     """Land a task on the integration branch as a single commit.
 
     Returns ("ok", ""), ("conflict", files) with markers left in the worktree, or ("hook", output).
     """
-    collapse(wt, branch, integ)
-    p = git(wt, "merge", "--no-verify", "--no-edit", integ, check=False)
-    if p.returncode:
-        files = out(wt, "diff", "--name-only", "--diff-filter=U").splitlines()
-        if not files:
-            raise GitError(f"merge failed: {(p.stderr or p.stdout).strip()}")
+    if files := catch_up(wt, branch, integ):
         return "conflict", files
     git(wt, "reset", "--soft", integ)
     if _staged(wt):

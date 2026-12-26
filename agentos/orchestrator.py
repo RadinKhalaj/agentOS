@@ -134,7 +134,7 @@ def new_task(tid: str, title: str, prompt: str, **kw) -> dict:
     return {"id": tid, "title": title, "owner": "", "agent": "", "prompt": prompt, "depends_on": [], "files": [],
             "verify": "", "commit": title, "round": 0, "status": "pending", "error": "", "note": "", "session": None,
             "tried": [], "revisions": 0, "conflicts": 0, "fix": "", "spans": [], "kept_branch": "", "started": False,
-            "tests": None, **kw}
+            "after": [], "tests": None, **kw}
 
 
 def slug(text: str) -> str:
@@ -484,6 +484,8 @@ class Orchestrator:
                 self.set(t, "blocked", f"needs {', '.join(dead)}")
                 self.log("warn", f"blocked: needs {', '.join(dead)}", t["id"])
                 continue
+            if any(o["status"] in OPEN for o in map(self.task, t.get("after", ())) if o):
+                continue
             if any(d["status"] != "done" for d in deps) or len(self.jobs) >= max(self.cfg.run["max_agents"], self.s["size"]):
                 continue
             if all(n in self.offline or n in t["tried"] for n in self.agents):
@@ -497,6 +499,14 @@ class Orchestrator:
                     t["agent"], t["session"] = name, None
                 t["status"] = "running"
                 self.jobs[t["id"]] = asyncio.create_task(self.run_task(t))
+
+    def others_open(self, t: dict) -> list[str]:
+        """Unfinished tasks that aren't themselves waiting for this one."""
+        waiting = {t["id"]}
+        while more := {o["id"] for o in self.s["tasks"] if o["status"] in OPEN and o["id"] not in waiting
+                       and waiting & {*o["depends_on"], *o.get("after", ())}}:
+            waiting |= more
+        return [o["id"] for o in self.s["tasks"] if o["status"] in OPEN and o["id"] not in waiting]
 
     def branch(self, t: dict) -> str:
         return f"agentos/{self.s['id']}/{t['id']}"
@@ -560,6 +570,11 @@ class Orchestrator:
         else:
             reply = ""
         conflicts: list[str] = []
+        if t.get("after") and t["started"]:  # it waited for the others, so give it what they made
+            conflicts = await asyncio.to_thread(g.catch_up, wt, branch, integ)
+            reply += "\n\nWork the others have finished since is now merged into your checkout."
+            if conflicts:
+                reply += " These files have conflict markers to resolve, keeping both sides' intent:\n" + "\n".join(conflicts)
         while True:
             if t["session"] and reply:
                 prompt = reply
@@ -589,6 +604,12 @@ class Orchestrator:
             # A conflict isn't the agent's fault, so it has its own allowance.
             count, limit = ("conflicts", 3) if conflicts else ("revisions", self.cfg.run["max_revisions"])
             t[count] += 1
+            if t[count] > limit and not conflicts and not t.get("after") and (others := self.others_open(t)):
+                # It may need something a teammate hasn't merged yet, whatever the plan said.
+                t["after"], t["revisions"], t["fix"] = others, 0, P.fix(reason, detail)
+                self.log("warn", f"still failing, so it waits for the others' work and tries again: {reason}", tid)
+                self.set(t, "pending", "waiting for the others' work")
+                return
             if t[count] > limit:
                 self.set(t, "failed", f"{reason} (after {limit} {'attempts to resolve' if conflicts else 'revisions'})")
                 self.log("error", f"failed: {t['error']}", tid)

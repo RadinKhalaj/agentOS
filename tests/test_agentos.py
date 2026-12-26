@@ -400,6 +400,13 @@ class EditedTeamTests(Base):
         self.assertIn("second-pair-of-hands", {t["owner"] for t in s["tasks"]})
         self.assertIn("Second pair of hands on a team", "".join(c["prompt"] for c in self.calls() if c["cli"] == "grok"))
 
+    def test_task_that_needed_the_others_waits_and_tries_again(self):
+        self.replies(plan=[plan(task("tests", "SH: echo x >> t.txt", verify="test -f lib.txt"),
+                                task("lib", "SH: sleep 3; echo 1 > lib.txt"))])
+        s = self.go(self.make(max_revisions=0))
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]]), ("done", ["done", "done"]))
+        self.assertEqual(s["tasks"][0]["after"], ["lib"])
+
     def test_orchestrator_can_assign_and_change_the_team_when_asked(self):
         self.replies(plan=[plan(task("a", "SH: sleep 1; echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]),
                                 task("c", "SH: sleep 1; echo 1 > c.txt"))],

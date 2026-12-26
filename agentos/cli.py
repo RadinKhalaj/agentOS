@@ -469,9 +469,9 @@ def cmd_panes(args) -> int:
 def cmd_team(args) -> int:
     root = repo()
     if args.op:
-        need = {"add": "a role", "set": "who", "remove": "who"}[args.op]
         if not args.who:
-            raise Fail(f"say {need}, e.g. agentos team {args.op} {'\"Mobile developer\"' if args.op == 'add' else 'ID'}")
+            raise Fail('say what their role is, e.g. agentos team add "Mobile developer"' if args.op == "add"
+                       else f"say who, e.g. agentos team {args.op} ID. `agentos team` lists them")
         who = " ".join(args.who)
         e = {"op": {"set": "change"}.get(args.op, args.op), "role" if args.op == "add" else "id": who,
              "model": args.model, "effort": args.effort, "instructions": args.brief}

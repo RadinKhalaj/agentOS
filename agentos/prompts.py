@@ -95,6 +95,8 @@ your other instructions mention them.
 - Each task must change files. Aim for 10-25 minutes of agent work each; don't create tasks for trivia.
 - `verify` runs unattended from the repo root: it must exit by itself and need no input (never a dev server \
 or watch mode). A task's own verify must not rely on tasks it doesn't depend on.
+- Before a task is merged, its files are tested with only its dependencies in place. A task that imports, runs or \
+tests what another task makes must list it in `depends_on`; a shared convention isn't enough.
 - This is usually hackathon work: a working, demoable result beats completeness. Get the core path working first."""
 
 
