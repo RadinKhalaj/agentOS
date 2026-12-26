@@ -80,12 +80,14 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"  # the tools disagree about where it is
+          mkdir -p "$ANDROID_AVD_HOME"
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$SDK/sdkmanager" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
           echo no | "$SDK/avdmanager" create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0'
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0' || { cat emulator.log; exit 1; }
       - name: The app's worker on Android
         run: |
           python - <<'EOF'
@@ -105,6 +107,16 @@ jobs:
           path: |
             shots
             emulator.log
+      - name: Small copies of the screenshots
+        if: always()
+        run: |
+          pip install -q pillow
+          python - <<'EOF'
+          import base64, io; from pathlib import Path; from PIL import Image
+          for p in sorted(Path("shots").glob("*.png")):
+              im = Image.open(p).convert("RGB"); im.thumbnail((400, 900)); out = io.BytesIO(); im.save(out, "WEBP", quality=60)
+              print(f"SHOT {p.stem} {base64.b64encode(out.getvalue()).decode()}")
+          EOF
 
   codespace:  # what "Connect my Claude" opens
     runs-on: ubuntu-latest
