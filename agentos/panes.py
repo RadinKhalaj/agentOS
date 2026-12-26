@@ -69,9 +69,9 @@ class Panes:
         for m in team:
             if m["id"] not in self.open:
                 self.open.append(m["id"])  # first, so one that fails isn't retried forever
-                getattr(self, self.kind)([sys.executable, "-m", "agentos", "watch", m["id"], "--run", self.run_id])
+                getattr(self, self.kind)(m["role"], [sys.executable, "-m", "agentos", "watch", m["id"], "--run", self.run_id])
 
-    def tmux(self, cmd: list[str]) -> None:
+    def tmux(self, role: str, cmd: list[str]) -> None:
         line = shlex.join(cmd)
         if self.where:
             run("tmux", "split-window", "-d", "-t", self.where, "-c", self.root, line)
@@ -86,9 +86,10 @@ class Panes:
             self.hint = f"tmux attach -t {session}"
         run("tmux", "set-option", "-w", "-t", self.where, "pane-border-status", "top")
 
-    def zellij(self, cmd: list[str]) -> None:
+    def zellij(self, role: str, cmd: list[str]) -> None:
         if self.where:
-            run("zellij", "action", "new-pane", "--no-focus", "--tab-id", self.where, "--cwd", self.root, "--", *cmd)
+            run("zellij", "action", "new-pane", "--no-focus", "--tab-id", self.where, "--name", role,
+                "--cwd", self.root, "--", *cmd)
             return
         try:
             self.where = run("zellij", "action", "new-tab", "--no-focus", "--name", "agentos", "--cwd", self.root, "--", *cmd)
@@ -97,7 +98,7 @@ class Panes:
         if not self.where.isdigit():
             raise PanesError("zellij didn't say which tab it opened; try a newer version")
 
-    def cmux(self, cmd: list[str]) -> None:
+    def cmux(self, role: str, cmd: list[str]) -> None:
         line, n = shlex.join(cmd), len(self.surfaces)
         if not n:
             out = run("cmux", "new-workspace", "--name", "agentos", "--cwd", self.root, "--command", line)

@@ -659,7 +659,7 @@ class ClosedTerminalTests(Base):
 
 
 class PaneTests(Base):
-    TEAM = [{"id": f"m{i}"} for i in range(5)]
+    TEAM = [{"id": f"m{i}", "role": f"role {i}"} for i in range(5)]
 
     def open(self, kind, answers):
         said = []
