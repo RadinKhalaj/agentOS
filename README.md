@@ -168,7 +168,7 @@ Set `check_pushes = false` to turn it off.
 - **A check, test or review fails:** the task goes back to the same agent with the feedback, twice at most.
 - **Two agents touch the same lines:** the later one resolves the conflict before merging.
 - **A task still fails:** whatever depends on it is held, the partial work stays on a branch, and the orchestrator plans a follow-up.
-- **The orchestrator's own test is wrong:** it corrects the test, and the agent isn't blamed.
+- **The orchestrator's own test or check command is wrong:** it corrects it and runs it again, and the agent isn't blamed.
 - **The combined check fails at the end:** nothing lands on its own. You decide with `agentos land`.
 
 ## Commits are yours

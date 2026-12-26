@@ -1058,6 +1058,13 @@ class Orchestrator:
                 s["integration"]["fix"] = d["fix_tests"]
                 self.log("test", f"correcting the integration tests: {d['fix_tests']}")
                 continue
+            check = d.get("fix_check", "").strip()
+            if check and not ok and check != s["plan"]["verify"] and s["plan"]["verify"] and \
+                    not self.cfg.project["verify"] and test_fixes < TEST_FIXES and not cut_short:
+                test_fixes += 1
+                s["plan"]["verify"] = check
+                self.log("test", f"correcting the project check: {check}")
+                continue
             if d["done"] or not d["tasks"] or left <= 0:
                 complete = ok and d["done"] and not (cut_short and unfinished)
                 break

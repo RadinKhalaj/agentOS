@@ -25,7 +25,7 @@ from agentos.server import Dashboard
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine"}
-DONE = {"done": True, "summary": "built it", "fix_tests": "", "team": [], "tasks": []}
+DONE = {"done": True, "summary": "built it", "fix_tests": "", "fix_check": "", "team": [], "tasks": []}
 STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
@@ -552,6 +552,15 @@ class ReviewGateTests(Base):
             s = self.go(orch)
         self.assertEqual(s["status"], "done", s["error"])
         self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
+
+    def test_wrong_project_check_is_corrected_unless_it_is_the_users(self):
+        final = {"done": False, "summary": "the check is wrong", "fix_tests": "", "fix_check": "", "team": [], "tasks": []}
+        for mine, status in (("", "done"), ("false", "partial")):
+            self.replies(plan=[{**plan(task("a", f"SH: echo '{mine}' > a.txt")), "verify": "false"}],
+                         final=[{**final, "fix_check": "test -f a.txt"}, {**final, "done": True}])
+            orch = self.make()
+            orch.cfg.project["verify"] = mine
+            self.assertEqual(self.go(orch)["status"], status)
 
     def test_integration_tests_guard_the_combined_result(self):
         two = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))

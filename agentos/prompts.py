@@ -52,6 +52,8 @@ REVIEW = _obj(verdict={"type": "string", "enum": ["approve", "revise", "fix_test
               feedback={"type": "string", "description": "for revise and fix_tests: exactly what to fix. For approve: one line"})
 FINAL = _obj(done={"type": "boolean"}, summary=_S,
              fix_tests={"type": "string", "description": "if the integration tests themselves are wrong: what to fix. Else empty"},
+             fix_check={"type": "string", "description": "if the project check command itself is wrong: the command to run "
+                        "instead, checking at least as much. Else empty"},
              team=_TEAM, tasks=_TASKS)
 _ASSIGN = {"type": "array", "description": "pending tasks to hand to someone else",
            "items": _obj(task=_S, owner={"type": "string", "description": "a team member id"})}
@@ -97,6 +99,7 @@ your other instructions mention them.
 or watch mode). A task's own verify must not rely on tasks it doesn't depend on.
 - Before a task is merged, its files are tested with only its dependencies in place. A task that imports, runs or \
 tests what another task makes must list it in `depends_on`; a shared convention isn't enough.
+- Keep `verify` simple: run the test suite or one plain command. Put real logic in test files, not in one-liners.
 - This is usually hackathon work: a working, demoable result beats completeness. Get the core path working first."""
 
 
@@ -340,7 +343,8 @@ You have read-only tools on purpose; the results above are real, from commands A
 and what is missing or unverified. If something important is missing or broken, set done to false and add only the \
 follow-up tasks needed ({rounds_left} follow-up round{'s' if rounds_left != 1 else ''} left). They start from the \
 combined result; use new ids, and give them to \
-existing team members or add new ones. If the integration tests are what's wrong, explain in fix_tests and add no tasks. Polish that isn't needed for the goal isn't a reason to continue.
+existing team members or add new ones. If the integration tests are what's wrong, explain in fix_tests and add no tasks. If the project check command is what's wrong, not the code, put a \
+corrected one in fix_check and add no tasks: it is run before you decide again. Polish that isn't needed for the goal isn't a reason to continue.
 
 # {PLANNING_RULES}"""
 
