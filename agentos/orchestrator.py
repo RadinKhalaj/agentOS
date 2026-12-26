@@ -179,12 +179,28 @@ class Orchestrator:
         self.warned_cost = False
         self.s.setdefault("size", 0)
         self.s.setdefault("lead", {"agent": "", **{k: cfg.orchestrator[k] for k in ("effort", "instructions")}})
+        for name in [self.s["lead"]["agent"], self.s["orchestrator"], *(m["agent"] for m in self.s["team"])]:
+            self.use(name)
         self.talks = Talks(self)
         self.new_lead = asyncio.Event()  # the user put another model in charge
         self.patient = True  # wait for a rate-limited orchestrator instead of giving up
         self.main: asyncio.Task | None = None
 
     # ---- small helpers -------------------------------------------------------------------------
+
+    def use(self, name: str) -> None:
+        self.cfg.use(name)
+        if name not in self.agents and name in self.cfg.agents and name in (have := self.cfg.installed()):
+            self.agents[name] = have[name]
+
+    def notice(self, text: str) -> None:
+        """If the user names one of the other models their CLIs offer, it can be picked."""
+        said = re.sub(r"[^a-z0-9.]+", "-", text.lower())
+        for name in [n for n in self.cfg.extra if re.search(rf"(?<![\w.]){re.escape(n.lower())}(?![\w]|\.\d)", said)]:
+            self.use(name)
+
+    def pickable(self) -> list[str]:
+        return [*(n for n in self.agents if n not in self.offline), *self.cfg.extra]
 
     def log(self, kind: str, text: str, task: str = "", agent: str = "", lead: bool = False, **extra) -> None:
         """`lead` marks what the orchestrator itself says and does, as opposed to a team member."""
@@ -222,7 +238,8 @@ class Orchestrator:
         return True
 
     def lead_changed(self, e: dict, who: str, by: str = "") -> None:
-        lead = edit_lead(self.s["lead"], e, [n for n in self.agents if n not in self.offline])
+        lead = edit_lead(self.s["lead"], e, self.pickable())
+        self.use(lead["agent"])
         if lead["agent"] and lead["agent"] != self.s["orchestrator"]:
             self.s["orchestrator"] = lead["agent"]
             self.new_lead.set()  # whoever is waiting on this one wakes up
@@ -270,6 +287,7 @@ class Orchestrator:
                 "state": "offline" if n in self.offline else "limited" if self.cooling.get(n, 0) > now else "ready",
                 "why": self.offline.get(n, "")}
             for n, a in self.agents.items()}
+        self.s["more"] = {n: a.model for n, a in self.cfg.extra.items()}
 
     async def call(self, agent: Agent, turn: Turn, task: str = "", speaker: str = "") -> Result:
         """Run one agent turn, record its cost and take the agent out of rotation if it can't work."""
@@ -458,7 +476,8 @@ class Orchestrator:
         """The user changed the team by hand. Whatever they do, every task keeps an owner."""
         try:
             e = json.loads(text)
-            m = edit_team(self.s["team"], e, [n for n in self.agents if n not in self.offline])
+            m = edit_team(self.s["team"], e, self.pickable())
+            self.use(m["agent"])
         except (ValueError, KeyError, TypeError, AttributeError) as err:
             self.log("warn", f"the team wasn't changed: {err}")
             return
@@ -508,6 +527,7 @@ class Orchestrator:
     async def make_plan(self, feedback: str = "") -> None:
         self.s["status"] = "planning"
         self.log("step", "replanning" if feedback else "planning")
+        self.notice(f"{self.s['goal']} {feedback}")
         self.store.save()
         previous = json.dumps({**self.s["plan"], "tasks": [
             {k: t[k] for k in ("id", "title", "owner", "prompt", "depends_on", "files", "verify")}
@@ -994,6 +1014,7 @@ class Orchestrator:
         return f"{by}, a teammate of the user, says: {text}" if by else text
 
     async def _steer(self, text: str, quiet: bool, by: str) -> None:
+        self.notice(text)
         try:
             d = await self.think(P.steer(self.s["goal"], self.rules(), self.s["team"], self.s["tasks"],
                                          [a for n, a in self.agents.items() if self.usable(n)], self.signed(text, by),

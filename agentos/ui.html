@@ -137,7 +137,7 @@ button.tick:hover { color: var(--ink); }
 #say .box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); padding: 6px 6px 6px 12px; }
 #say .box:focus-within { border-color: var(--check); }
 #say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
-#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #say small { display: flex; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
+#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #say small { display: flex; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: light-dark(#fff, #2a0a05); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
@@ -198,7 +198,8 @@ const now = () => S.ended || clock()
 const task = id => S.tasks.find(t => t.id === id) || (S.integration?.id === id ? S.integration : null)
 const crew = () => S.team.filter(m => !m.gone)
 // Who can be hired, and whether the team can be changed right now.
-const models = () => lobby ? lobby.models : Object.fromEntries(Object.entries(S.agents).filter(([, a]) => a.state !== "offline").map(([n, a]) => [n, a.model]))
+const models = () => lobby ? lobby.models : Object.fromEntries(Object.entries(S.agents).filter(([, a]) => a.state !== "offline").map(([n, a]) => [n, a.model]).concat(Object.entries(S.more || {})))
+const label = n => { const m = models()[n]; return m && m !== n ? `${n} (${m})` : n }
 const editable = () => live && connected && (S.status === "idle" || !S.ended && ["approval", "running"].includes(S.status))
 const talks = () => S.ended ? [] : (S.talks || []).filter(t => t.status === "open")
 const name = id => id === "orchestrator" ? "Orchestrator" : id === "you" ? "You" : id === "everyone" ? "everyone" : S.team.find(m => m.id === id)?.role || id
@@ -317,7 +318,7 @@ function closer() {
   const boss = look === "lead", mine = boss ? { ...(lobby ? lobby.leader : S.lead), agent: S.orchestrator } : m
   const form = $("edit"), can = boss ? live && connected && !!(lobby || S.lead && !S.ended) : editable() && (adding || m && !m.gone)
   if (can && form.dataset.for !== look) {
-    form.dataset.for = look; $("emodel").replaceChildren(...Object.entries(models()).map(([n, x]) => new Option(`${n} (${x})`, n)))
+    form.dataset.for = look; $("emodel").replaceChildren(...Object.keys(models()).map(n => new Option(label(n), n)))
     $("erole").value = m?.role || ""; $("emodel").value = mine?.agent || $("emodel").options[0]?.value; $("eeffort").value = mine?.effort || ""; $("ebrief").value = mine?.instructions || ""
     $("rolebox").hidden = boss; $("erole").required = !boss; $("ebrief").placeholder = boss ? "How to lead: keep the team small, be strict about accessibility" : "What to focus on, what to avoid"
   }
@@ -433,7 +434,7 @@ function draw() {
   const from = $("from"), able = ["", ...crew().map(m => m.id)]; from.hidden = !canAsk()
   if (from.dataset.for !== able.join()) { const v = from.value; from.dataset.for = able.join(); from.replaceChildren(...able.map(w => new Option(w ? name(w) : "the orchestrator", w))); from.value = able.includes(v) ? v : "" }
   const leads = $("leads"); leads.hidden = !lobby
-  if (lobby && document.activeElement !== leads) { if (leads.length !== lobby.leaders.length) leads.replaceChildren(...lobby.leaders.map(n => new Option(n, n))); leads.value = lobby.lead }
+  if (lobby && document.activeElement !== leads) { if (leads.length !== lobby.leaders.length) leads.replaceChildren(...lobby.leaders.map(n => new Option(label(n), n))); leads.value = lobby.lead }
   const size = $("size"); size.hidden = !lobby; if (size.length < 2) for (let n = 1; n <= 12; n++) size.add(new Option(n === 1 ? "1 agent" : n + " agents", n))
   if (lobby && document.activeElement !== size) size.value = lobby.size
   if (lobby && idle) { S.orchestrator = lobby.lead; S.team = lobby.team }

@@ -21,6 +21,14 @@ if "--prompt-file" in args:
     prompt = Path(args[args.index("--prompt-file") + 1]).read_text(encoding="utf-8")
 fake = Path(os.environ["FAKE"])
 
+if args == ["debug", "models"]:  # what codex offers. gpt-6.3-astra is already one of our agents
+    print(json.dumps({"models": [{"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2, "description": "everyday work"},
+                                 {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1}, {"slug": "secret", "visibility": "hide"}]}))
+    sys.exit()
+if args == ["models"]:
+    print("Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5")
+    sys.exit()
+
 
 def emit(**ev):
     print(json.dumps(ev), flush=True)

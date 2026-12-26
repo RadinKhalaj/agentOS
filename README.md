@@ -95,6 +95,9 @@ in the middle of the run.
 - **Click the orchestrator** to put another model in charge, change how hard it thinks, or tell it how to lead ("keep the
   team small", "be strict about accessibility"). This works at any moment, even while it's thinking: the new one takes over
   with the plan, tests and history intact. It always has to test and review everything, whatever you tell it.
+- **Any model your tools offer**, not just the ones in the table above. AgentOS asks Codex and Grok which models your
+  account has and lists them all wherever you pick a model. They're only used if you pick them or name one ("put
+  gpt-6.2-sol in charge"). For anything else, see [Configure](#configure).
 - **Pick a team size** next to the chat box, or `-n 3` on the command line.
 - Or just say it: "do this with two agents", "put Grok on the frontend".
 

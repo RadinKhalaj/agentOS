@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
+import re
 import shutil
+import subprocess
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import system
 
 
 class ConfigError(Exception):
@@ -139,12 +144,56 @@ copy = [".env", ".env.local"]  # untracked files each worktree needs (never comm
 """
 
 
+def _ask(*argv: str) -> str:
+    try:
+        return subprocess.run(system.resolve(list(argv)), capture_output=True, stdin=subprocess.DEVNULL, timeout=10,
+                              encoding="utf-8", errors="replace").stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _codex_models() -> list[tuple[str, str]]:
+    try:
+        found = [m for m in json.loads(_ask("codex", "debug", "models"))["models"] if m.get("visibility") == "list"]
+        return [(m["slug"], m.get("description") or "") for m in sorted(found, key=lambda m: m.get("priority", 99))]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def _grok_models() -> list[tuple[str, str]]:
+    return [(m, "") for m in re.findall(r"^\s*[*-]\s+(grok-[\w.-]+)", _ask("grok", "models"), re.M)]
+
+
+# How to find out what else a CLI can run. Claude's has no such command.
+LISTS = {"claude": lambda: [("claude-haiku-5-5", "quick, simple and well-specified changes; the cheapest Claude")],
+         "codex": _codex_models, "grok": _grok_models}
+
+
 @dataclass
 class Config:
     orchestrator: dict
     run: dict
     project: dict
     agents: dict[str, Agent]
+    extra: dict[str, Agent] = field(default_factory=dict)  # what else the installed CLIs offer. Only used if the user picks it
+
+    def discover(self) -> None:
+        """Ask the CLIs which other models this account can use."""
+        have = {a.resolve_cli() for a in self.installed().values()}
+        known = {a.model for a in self.agents.values()}
+        for cli in [c for c in LISTS if c in have]:
+            for model, about in LISTS[cli]():
+                if model not in known and model not in self.agents:
+                    self.extra[model] = Agent(model, [cli], model, "" if cli == "claude" else "high", about, 3)
+
+    def use(self, name: str) -> None:
+        """The user picked this one, so from now on it's an agent like the others."""
+        if name in self.extra:
+            self.agents[name] = self.extra.pop(name)
+
+    def choices(self) -> dict[str, str]:
+        """Everything the user can pick, with its model."""
+        return {n: a.model for n, a in [*self.installed().items(), *self.extra.items()]}
 
     def installed(self) -> dict[str, Agent]:
         return {n: a for n, a in self.agents.items() if a.enabled and a.resolve_cli()}
@@ -152,7 +201,7 @@ class Config:
     def find(self, name: str) -> str:
         """An agent by its name, vendor or model id."""
         name = name.strip().lower()
-        for n, a in self.agents.items():
+        for n, a in [*self.agents.items(), *self.extra.items()]:
             if name in (n.lower(), a.model.lower()):
                 return n
         if VENDORS.get(name) in self.agents:

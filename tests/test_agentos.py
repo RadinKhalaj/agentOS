@@ -375,6 +375,23 @@ class EditedTeamTests(Base):
     def crew(self, s):
         return [m["id"] for m in s["team"] if not m.get("gone")]
 
+    def test_other_models_of_an_installed_cli_can_be_picked(self):
+        cfg = config.load(None)
+        cfg.discover()
+        self.assertEqual(set(cfg.extra), {"claude-haiku-5-5", "gpt-6.2-sol", "grok-4.5"})
+        self.assertFalse(set(cfg.extra) & set(cfg.leaders()))  # never used unless someone asks
+        self.replies(plan=[plan(task("a", "SH: sleep 2; echo 1 > a.txt", "opus"))], steer=[STEER])
+        orch = self.make()
+        orch.cfg.discover()
+        s = self.go_and(orch, {"op": "change", "id": "orchestrator", "model": "gpt-6.2-sol"},
+                        {"op": "add", "role": "Painter", "model": "grok-4.5"}, ("message", "let Claude Haiku 5.5 do the docs"))
+        self.assertEqual((s["status"], s["orchestrator"], s["team"][-1]["agent"]), ("done", "gpt-6.2-sol", "grok-4.5"))
+        self.assertEqual(list(s["more"]), ["claude-haiku-5-5"])
+        led = [c for c in self.calls() if "gpt-6.2-sol" in c["args"]]
+        self.assertTrue(led and all(c["cli"] == "codex" for c in led))
+        orch.notice("use claude-haiku-5-5, please.")
+        self.assertIn("claude-haiku-5-5", orch.agents)
+
     def test_removing_a_busy_agent_hands_its_work_over(self):
         once = "[ -f $FAKE/x ] || { touch $FAKE/x; echo half > a.txt; sleep 30; }; echo whole >> a.txt"
         self.replies(plan=[plan(task("a", f"SH: {once}", "opus"), task("b", "SH: sleep 1; echo 1 > b.txt", "astra"))])
@@ -966,6 +983,7 @@ class WindowTests(Base):
                 time.sleep(0.1)
             self.fail(d["state"]["status"])
 
+        self.assertIn("gpt-6.2-sol", call("/api/state")["lobby"]["leaders"])
         call("/api/lead", "grok")
         call("/api/team", json.dumps({"op": "add", "role": "Painter", "model": "astra"}))
         call("/api/team", json.dumps({"op": "change", "id": "orchestrator", "instructions": "Keep it small."}))

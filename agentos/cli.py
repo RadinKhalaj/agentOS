@@ -176,8 +176,9 @@ async def window(root: Path, cfg: config.Config, args) -> int:
     try:
         while True:
             on_stop(loop, lambda _: me.cancel())
+            leaders = [*cfg.leaders(), *cfg.extra]
             lobby = dash.lobby = {"leaders": leaders, "lead": cfg.leaders()[0], "leader": cfg.orchestrator, "repo": root.name, "team": [], "size": args.agents,
-                                  "models": {n: a.model for n, a in cfg.installed().items()}}
+                                  "models": cfg.choices()}
             dash.send = lambda kind, text, by="": loop.call_soon_threadsafe(inbox.put_nowait, (kind, text, by))
             if code is None:  # only now is it ready to take a click
                 code = 0
@@ -193,6 +194,7 @@ async def window(root: Path, cfg: config.Config, args) -> int:
                 if kind == "message":
                     break
                 if kind == "lead" and text in leaders:
+                    cfg.use(text)
                     cfg.orchestrator["agent"] = lobby["lead"] = text
                 elif kind == "size" and text.isdigit():
                     lobby["size"] = min(int(text), 20)
@@ -200,7 +202,7 @@ async def window(root: Path, cfg: config.Config, args) -> int:
                     try:
                         e = json.loads(text)
                         if e.get("id") == LEAD and e.get("op") != "add":
-                            edit_lead(cfg.orchestrator, e, lobby["models"])
+                            cfg.use(edit_lead(cfg.orchestrator, e, lobby["models"])["agent"])
                             lobby["lead"] = cfg.leaders()[0]
                         elif e.get("op") == "remove":
                             lobby["team"] = [m for m in lobby["team"] if m["id"] != e.get("id")]
@@ -322,8 +324,10 @@ def spend(s: dict) -> str:
 
 def load_config(root: Path, args) -> config.Config:
     cfg = config.load(root)
+    cfg.discover()
     if args.orchestrator:
         name = cfg.find(args.orchestrator)
+        cfg.use(name)
         if name not in cfg.installed():
             raise Fail(f"{name} can't orchestrate: {' or '.join(cfg.agents[name].cli)} isn't installed, or it's switched off")
         cfg.orchestrator["agent"] = name
@@ -710,6 +714,9 @@ def cmd_doctor(args) -> int:
             print(label + paint(f"{a.resolve_cli()}: {plain(results[name].error)[:300]}", "red") + role)
         else:
             print(label + paint(f"{a.resolve_cli()}: {'working' if results else 'installed'}", "green") + role)
+    cfg.discover()
+    if cfg.extra:
+        print(f"\nYou can also pick: {', '.join(cfg.extra)}")
     if not results:
         print("\nInstalled doesn't mean logged in: `agentos doctor --ping` sends each agent a tiny real request.")
     return 1 if bad or not ready else 0
