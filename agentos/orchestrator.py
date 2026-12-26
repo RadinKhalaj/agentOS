@@ -104,7 +104,7 @@ def latest_run(root: Path) -> Path | None:
 def new_run_id() -> str:
     """Sorts by time, to the millisecond, and is never the same twice, also not on two computers sharing a repo."""
     now = time.time()
-    return f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime(now))}{int(now * 1000) % 1000:03}-{secrets.token_hex(3)}"
+    return f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime(now))}{int(now * 1000) % 1000:03}-{secrets.token_hex(6)}"
 
 
 def unfinished(s: dict) -> bool:
