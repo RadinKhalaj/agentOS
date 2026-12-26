@@ -3,212 +3,399 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentOS</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2215%22 fill=%22%230f1f24%22/><g transform=%22translate%285.8 2.6%29 scale%28.82%29%22><g stroke-width=%222.6%22 stroke-linejoin=%22round%22><path d=%22M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z%22 fill=%22%237fc6ff%22 stroke=%22%237fc6ff%22/><path d=%22M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/><path d=%22M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z%22 fill=%22%2367d8a0%22 stroke=%22%2367d8a0%22/></g><circle cx=%2232%22 cy=%2249.5%22 r=%226%22 fill=%22%23ffb651%22/></g></svg>">
 <style>
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f6f7f4, #14171a); --panel: light-dark(#ffffff, #1b1f23); --line: light-dark(#dcdfd8, #2d3338);
-  --ink: light-dark(#1d2420, #e4e8e5); --soft: light-dark(#5d675f, #98a39c);
-  --accent: light-dark(#14653f, #6fce9d); --on-accent: light-dark(#fff, #10201a);
-  --warn: light-dark(#8a5200, #e8b45c); --bad: light-dark(#b0302a, #f08a80);
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --bg: light-dark(#edf1ee, #0b1417); --floor: light-dark(#fafcfa, #15282d); --panel: light-dark(#fbfcfb, #101c20);
+  --raise: light-dark(#e6ece8, #1a2b30); --line: light-dark(#ccd6d0, #25393f);
+  --ink: light-dark(#17231f, #e9f0eb); --soft: light-dark(#54645d, #8fa5a3);
+  --work: light-dark(#9a5a00, #ffb651); --check: light-dark(#1b67a5, #7fc6ff);
+  --good: light-dark(#14704a, #67d8a0); --bad: light-dark(#b1372a, #ff8672);
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100dvh; display: grid; grid-template: auto auto auto 1fr / minmax(0, 1fr); background: var(--bg); color: var(--ink);
-  font: 14px/1.45 system-ui, sans-serif; }
 [hidden] { display: none !important; }
-button, input { font: inherit; color: inherit; }
-button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
-button.go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-header { display: flex; gap: 10px 24px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-h1 { font-size: 16px; margin: 0; flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stat { color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stat b { color: var(--ink); font-weight: 600; }
-#banner { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: center; }
-#banner p { margin: 0; flex: 1; white-space: pre-wrap; max-height: 30vh; overflow: auto; }
-#banner.bad p { color: var(--bad); }
-#lanes { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
-.lane { display: grid; grid-template-columns: 240px 1fr; align-items: center; gap: 10px; }
-.lane .who { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
-.lane .who b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; }
-.lane .who span { color: var(--soft); font-size: 12px; }
-.track { position: relative; background: light-dark(#eaede6, #22272b); border-radius: 4px; }
-.bar { position: absolute; height: 18px; border: 0; border-radius: 3px; padding: 0 6px; font-size: 11px; line-height: 18px; text-align: left;
-  overflow: hidden; white-space: nowrap; background: light-dark(#bcd9c8, #2f5a46); color: var(--ink); min-width: 3px; }
-.bar.live { background: var(--accent); color: var(--on-accent); }
-.bar.bad { background: light-dark(#f0c9c5, #63332f); }
-main { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr) minmax(240px, 320px); min-height: 0; }
-main > section { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-main > section:last-child { border: 0; }
-h2 { font-size: 13px; margin: 0; padding: 10px 14px; color: var(--soft); font-weight: 600; }
-.scroll { flex: 1; overflow: auto; min-height: 0; }
-.task { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; padding: 9px 14px; }
-.task[aria-pressed=true] { background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
-.task .top { display: flex; justify-content: space-between; gap: 8px; }
-.task .title { font-weight: 600; }
-.task .sub { color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
-.st { font-size: 12px; white-space: nowrap; color: var(--soft); }
-.st.live, .st.done { color: var(--accent); } .st.bad { color: var(--bad); } .st.live { font-weight: 600; }
-#log { padding: 4px 14px 14px; font: 12.5px/1.5 var(--mono); }
-.ev { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 2px 0; }
-.ev time { color: var(--soft); }
-.ev div { white-space: pre-wrap; overflow-wrap: anywhere; }
-.ev.tool div { color: var(--soft); } .ev.warn div, .ev.revise div { color: var(--warn); } .ev.error div { color: var(--bad); }
-.ev.test div { color: light-dark(#22577a, #8cc4ea); }
-.ev.done div, .ev.review div { color: var(--accent); } .ev.text div { font-family: system-ui, sans-serif; font-size: 13.5px; }
-.ev b { font-weight: 600; }
-#detail { padding: 0 14px 10px; border-bottom: 1px solid var(--line); }
-#detail summary { cursor: pointer; color: var(--soft); }
-#detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); max-height: 35vh; overflow: auto; margin: 6px 0 0; }
-#chat { padding: 0 14px 14px; }
-.msg { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; } .msg b { display: block; font-size: 12px; color: var(--soft); }
-form { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
-form input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
-.empty { color: var(--soft); padding: 0 14px; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 400px; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 system-ui, sans-serif; }
+button, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--check); outline-offset: 2px; }
+.btn { border: 1px solid var(--line); background: var(--raise); border-radius: 8px; padding: 6px 14px; }
+.btn.go { background: var(--good); border-color: var(--good); color: light-dark(#fff, #06231a); font-weight: 650; }
+
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px 22px; padding: 11px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mark { height: 24px; flex: none; }
+#welcome .mark { height: 92px; margin-bottom: 18px; } #welcome .mark :is(path, circle) { animation: seat .5s calc(var(--i, 0) * 70ms) cubic-bezier(.2, .8, .3, 1.4) backwards; transform-origin: 32px 49.5px; }
+@keyframes seat { from { opacity: 0; transform: scale(.6); } }
+.stat { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stat b { color: var(--ink); font-weight: 650; }
+
+/* The stage: the orchestrator conducts, the team sits around it. */
+#stage { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+#hall { position: relative; min-height: 0; overflow: auto; background: radial-gradient(60% 60% at 50% 88%, var(--floor), transparent); }
+#wires { position: absolute; left: 0; top: 0; pointer-events: none; }
+#wires path { fill: none; stroke: var(--line); stroke-width: 1.5; }
+#wires path.flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 22; }
+#wires path.flow:not(.work, .check, .merge, .back) { stroke: none; } #wires .fin { stroke: var(--good); opacity: .35; }
+#wires circle { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 6; } #wires.busy circle { stroke: var(--check); animation: call 1.8s ease-in-out infinite; }
+@keyframes call { 0%, 60%, 100% { opacity: .25; } 25% { opacity: 1; } }
+#wires .work { stroke: var(--work); opacity: .55; } #wires .check { stroke: var(--check); opacity: .6; }
+#wires .merge { stroke: var(--good); opacity: .8; } #wires .back { stroke: var(--bad); }
+#wires .flow.check, #wires .flow.merge { opacity: 1; animation: in 1s linear infinite; }
+#wires .flow.back, #wires .flow.work { opacity: 1; animation: out 1s linear infinite; } #wires .flow.work { animation-duration: 2.4s; }
+@keyframes in { to { stroke-dashoffset: -22.1; } } @keyframes out { to { stroke-dashoffset: 22.1; } }
+
+.player { position: absolute; transform: translate(-50%, 0); width: 176px; border: 0; background: none; padding: 0; text-align: center; border-radius: 14px;
+  animation: enter .5s cubic-bezier(.2, .8, .3, 1) backwards; transition: left .6s, top .6s; }
+@keyframes enter { from { opacity: 0; transform: translate(-50%, 14px) scale(.9); } }
+.dial { position: relative; display: block; width: var(--d); height: var(--d); margin: 0 auto 4px; color: var(--soft); }
+.dial svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.dial .face { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+.dial .beat { stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; fill: none; }
+.dial .rest { stroke: var(--line); stroke-width: 2; stroke-linecap: round; fill: none; }
+.dial span { position: absolute; inset: 0; display: grid; place-content: center; font: 600 calc(var(--d) * .135) / 1.25 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--ink); }
+.dial small { font-size: 11px; line-height: 1.2; max-width: 74px; font-weight: 500; color: var(--tone, var(--soft)); }
+.work > .dial { color: var(--work); --tone: var(--work); } .check > .dial { color: var(--check); --tone: var(--check); }
+.merge > .dial, .good > .dial { color: var(--good); --tone: var(--good); } .bad > .dial { color: var(--bad); --tone: var(--bad); }
+:is(.work, .check, .merge, .good, .bad) > .dial .face { stroke: currentColor; }
+.player:hover .face, .player[aria-expanded=true] .face { fill: var(--raise); stroke: currentColor; }
+.name, .on, .now { text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 5px var(--bg), 0 0 8px var(--bg); }
+.name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 650; line-height: 1.3; }
+.on { display: block; font-size: 12px; color: var(--soft); }
+.now { display: block; font: 11.5px/1.5 var(--mono); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 17px; }
+#lead .name { font-size: 16px; }
+#welcome { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); width: min(520px, 86%); text-align: center; text-wrap: balance; }
+#welcome h2 { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; } #welcome p { margin: 0; color: var(--soft); font-size: 15px; }
+
+/* The branch: every task is a stop on its way into the project. */
+#rail { display: flex; align-items: flex-start; overflow-x: auto; padding: 16px 18px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+.stop { position: relative; flex: 1 0 118px; max-width: 220px; border: 0; background: none; padding: 20px 8px 0 0; text-align: left; font-size: 12.5px; line-height: 1.35; }
+.stop::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--line); }
+.stop::after { content: ""; position: absolute; left: 0; top: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); border: 2px solid var(--line); }
+.stop.good::before { background: var(--good); } .stop.good::after { background: var(--good); border-color: var(--good); }
+.stop.work::after { border-color: var(--work); background: var(--work); } .stop.check::after { border-color: var(--check); background: var(--check); }
+.stop.merge::after { border-color: var(--good); } .stop.bad::after { border-color: var(--bad); background: var(--bad); }
+:is(.stop.work, .stop.check, .stop.merge)::after { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 14%, transparent); } }
+.stop b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; }
+.stop i { font-style: normal; color: var(--soft); } .stop:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.stop.end { flex: 0 0 auto; padding-right: 0; cursor: default; } .stop.end::before { width: 14px; } .stop.end::after { border-radius: 3px; }
+
+/* A closer look at one player. */
+#look { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(520px, 100%); display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line);
+  box-shadow: 18px 0 50px rgb(0 0 0 / .22); animation: slide .22s ease-out; }
+@keyframes slide { from { transform: translateX(-24px); opacity: 0; } }
+#look header { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 16px 18px 12px; }
+#look h2 { margin: 0; font-size: 18px; line-height: 1.25; } #look .sub { color: var(--soft); }
+#look .sub, #askabout { grid-column: 1; } #askabout { justify-self: start; margin-top: 8px; }
+#add { position: absolute; left: 16px; top: 14px; z-index: 2; }
+#edit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+#edit label { display: grid; gap: 3px; font-size: 12.5px; color: var(--soft); } #edit .wide { grid-column: 1 / -1; }
+#edit :is(input, select, textarea) { width: 100%; color: var(--ink); font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
+#edit textarea { resize: vertical; min-height: 62px; } #edit .acts { display: flex; gap: 8px; align-items: center; } #edit .acts .btn:last-child { margin-left: auto; color: var(--bad); }
+#more { overflow: auto; max-height: 48%; flex: none; border-bottom: 1px solid var(--line); padding: 0 18px; }
+#more details { border-top: 1px solid var(--line); padding: 9px 0; } #more details:first-child { border: 0; }
+#more summary { cursor: pointer; font-weight: 600; } #more summary i { font-style: normal; font-weight: 400; color: var(--tone, var(--soft)); }
+#more p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); } #more ul { margin: 4px 0 6px; padding-left: 18px; } #more li b { font-weight: 600; }
+.good { --tone: var(--good); } .bad { --tone: var(--bad); } .work { --tone: var(--work); } .check { --tone: var(--check); } .merge { --tone: var(--good); }
+#log { flex: 1; min-height: 0; overflow: auto; padding: 10px 18px 18px; font: 12.5px/1.5 var(--mono); }
+.ev { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; padding: 2px 0; } .ev time { color: var(--soft); } .ev div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev.tool div { color: var(--soft); } .ev.text div { font: 13.5px/1.5 system-ui, sans-serif; }
+.ev:is(.test, .review, .verify) div { color: var(--check); } .ev:is(.warn, .revise) div { color: var(--work); } .ev.error div { color: var(--bad); } .ev.done div { color: var(--good); }
+
+/* The only way in: a conversation with the orchestrator. */
+#talk { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
+#feed { flex: 1; min-height: 0; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+#feed > * { flex-shrink: 0; } #feed > :first-child { margin-top: auto; }
+.said { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; }
+.said b { display: block; font-size: 12.5px; color: var(--soft); font-weight: 600; }
+.said.you { align-self: flex-end; max-width: 86%; background: var(--raise); padding: 8px 13px; border-radius: 14px 14px 4px 14px; max-height: 260px; overflow: auto; }
+.said ul { margin: 8px 0; padding: 0; list-style: none; white-space: normal; } .said li { padding: 6px 0; border-top: 1px solid var(--line); } .said li span { color: var(--soft); display: block; font-size: 13px; }
+.said .btn { margin: 4px 8px 4px 0; }
+.tick { font-size: 13px; color: var(--soft); border: 0; background: none; padding: 0 0 0 16px; text-align: left; position: relative; overflow-wrap: anywhere; }
+.tick::before { content: ""; position: absolute; left: 2px; top: .55em; width: 7px; height: 7px; border-radius: 50%; background: var(--tone, var(--line)); }
+button.tick:hover { color: var(--ink); }
+#busy { padding: 0 18px 10px; color: var(--soft); font-size: 13px; } #busy::after { content: "..."; display: inline-block; width: 1.2em; overflow: hidden; vertical-align: bottom; animation: dots 1.4s steps(4) infinite; }
+@keyframes dots { from { width: 0; } }
+#say { border-top: 1px solid var(--line); padding: 12px 14px; }
+#say .box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); padding: 6px 6px 6px 12px; }
+#say .box:focus-within { border-color: var(--check); }
+#say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
+#say small { display: flex; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
+#alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: light-dark(#fff, #2a0a05); font-weight: 600; }
+body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
+
 @media (max-width: 900px) {
-  body { height: auto; display: block; } main { display: block; }
-  main > section { border-right: 0; border-bottom: 1px solid var(--line); } .scroll { max-height: 60vh; }
-  .lane { grid-template-columns: 100px 1fr; }
+  body, body:has(#alarm:not([hidden])) { display: block; height: auto; } header { flex-wrap: wrap; position: sticky; top: 0; z-index: 6; } header > h1 { flex-basis: 60%; }
+  #welcome { top: 210px; } #welcome .mark { height: 64px; } #welcome h2 { font-size: 25px; } #stage { overflow: visible; }
+  #hall { height: auto; } #talk { border-left: 0; border-top: 1px solid var(--line); height: 80dvh; } #look { position: fixed; z-index: 9; }
 }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 </style>
+<div id="alarm" role="alert" hidden></div>
 <header>
+  <svg class="mark" viewBox="1 17 62 40" role="img" aria-label="AgentOS"><g stroke-width="2.6" stroke-linejoin="round"><path d="M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z" style="fill:var(--good);stroke:var(--good)"/><path d="M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z" style="fill:var(--check);stroke:var(--check)"/><path d="M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z" style="fill:var(--good);stroke:var(--good)"/><path d="M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z" style="fill:var(--good);stroke:var(--good)"/></g><circle cx="32" cy="49.5" r="6" style="fill:var(--work)"/></svg>
   <h1 id="goal">AgentOS</h1>
   <span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
   <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
-  <button id="stop" hidden>Stop</button>
+  <button class="btn" id="stop" hidden>Stop</button>
 </header>
-<div id="banner" hidden><p></p><button class="go" id="approve" hidden>Approve plan</button></div>
-<div id="lanes"></div>
-<main>
-  <section><h2>Tasks</h2><div class="scroll" id="tasks"></div></section>
-  <section><h2 id="logtitle">Activity</h2><div id="detail" hidden><details><summary>Instructions and notes</summary><pre></pre></details></div>
-    <div class="scroll" id="logbox"><div id="log"></div></div></section>
-  <section><h2 id="lead">Orchestrator</h2><div class="scroll" id="chatbox"><div id="chat"></div></div>
-    <form id="say"><input id="text" autocomplete="off" aria-label="Message the orchestrator" placeholder="Ask or change something"><button>Send</button></form></section>
-</main>
+<div id="stage">
+  <div id="hall"><svg id="wires" aria-hidden="true"></svg>
+    <div id="welcome" hidden><h2>What are we building?</h2><p>Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.</p></div>
+    <div id="players"></div><button class="btn" id="add" hidden>Add an agent</button></div>
+  <div id="rail" hidden></div>
+  <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><button class="btn" id="askabout">Ask the orchestrator about this</button></header>
+    <form id="edit" hidden><label class="wide">Role<input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
+      <label>Runs on<select id="emodel"></select></label><label>Thinks<select id="eeffort"><option value="">as usual</option><option value="low">quickly</option><option value="medium">normally</option><option value="high">hard</option></select></label>
+      <label class="wide">Brief<textarea id="ebrief" placeholder="What to focus on, what to avoid"></textarea></label>
+      <div class="acts wide"><button class="btn go" id="esave">Save changes</button><button class="btn" type="button" id="eremove">Remove from the team</button></div></form>
+    <div id="more"></div><div id="log"></div></aside>
+</div>
+<section id="talk" aria-label="Conversation with the orchestrator">
+  <div id="feed" role="log"></div><div id="busy" hidden></div>
+  <form id="say"><div class="box"><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button class="btn go" id="send">Send</button></div>
+    <small><span id="hint"></span><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select></small></form>
+</section>
 <script>
-const $ = id => document.getElementById(id)
-const token = location.hash.slice(1)
-const LIVE = ["running", "verifying", "testing", "reviewing", "merging"], BAD = ["failed", "blocked", "cancelled"]
-const SAYS = { planning: "planning", approval: "waiting for your approval", running: "running", done: "finished",
-  partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, events = [], selected = "", connected = false, drawn = "", logKey = "", logCount = 0
+const $ = id => document.getElementById(id), token = location.hash.slice(1)
+const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
+const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", merging: "merging" }
+const SAYS = { idle: "ready", planning: "planning", approval: "waiting for you", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false
 
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
-const span = s => { s = Math.max(0, Math.round(s)); const h = s / 3600 | 0, m = (s % 3600) / 60 | 0
-  return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s` }
-const tone = st => LIVE.includes(st) ? "live" : BAD.includes(st) ? "bad" : st === "done" ? "done" : ""
-const stat = (id, value, label) => { $(id).replaceChildren(el("b", "", value), " " + label) }
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
+const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
+const span = s => { s = Math.max(0, Math.round(s)); const h = s / 3600 | 0, m = (s % 3600) / 60 | 0; return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s` }
+const stat = (id, value, label = "") => $(id).replaceChildren(el("b", "", value), " " + label)
+const set = (e, text) => { if (e.textContent !== text) e.textContent = text }
+const line = (text, n = 150) => { const s = text.split("\n")[0]; return s.length > n ? s.slice(0, n) + "…" : s }
+const now = () => S.ended || Date.now() / 1000
+const task = id => S.tasks.find(t => t.id === id) || (S.integration?.id === id ? S.integration : null)
+const crew = () => S.team.filter(m => !m.gone)
+// Who can be hired, and whether the team can be changed right now.
+const models = () => lobby ? lobby.models : Object.fromEntries(Object.entries(S.agents).filter(([, a]) => a.state !== "offline").map(([n, a]) => [n, a.model]))
+const editable = () => live && connected && (S.status === "idle" || !S.ended && ["approval", "running"].includes(S.status))
+const active = t => t.status in DOING
+// Agents only ever talk and use tools. Everything else, and all testing and reviewing, is the orchestrator.
+const by = e => (e.kind === "text" || e.kind === "tool") && !e.lead && task(e.task)?.owner || "lead"
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Token": token }, body: body && JSON.stringify(body) })
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status })
   return r.json()
 }
-function select(id) { selected = selected === id ? "" : id; draw(true) }
+const post = (kind, text = "") => api("/api/" + kind, { text }).catch(e => alert("That didn't reach the orchestrator: " + e.message))
 
-function banner() {
-  const b = $("banner"), p = b.firstElementChild
-  let text = ""
-  if (S.status === "approval") text = S.plan.summary + "\n\nCheck the team and tasks below, then approve. To change the plan, tell the orchestrator what you want."
-  else if (S.error) text = S.error
-  else if (S.result && S.ended) text = S.result + "\n\n" + (S.landed ? S.landed + "." : "Not in your branch yet. Merge it with: agentos land")
-  if (!connected) text = "Lost contact with AgentOS. If the run is still going in your terminal, this page will reconnect." + (text ? "\n\n" + text : "")
-  b.hidden = !text; b.className = S.error || !connected ? "bad" : ""; p.textContent = text
-  $("approve").hidden = !(live && connected && S.status === "approval")
+/* ---- the stage ---- */
+const BARS = 44, BUCKET = 3  // a dial shows the last couple of minutes, newest at the top
+function player(id) {
+  let b = document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)
+  if (b) return b
+  b = el("button", "player"); b.dataset.id = id; if (id === "lead") b.id = "lead"
+  const s = svg("svg", { viewBox: "-50 -50 100 100" }); s.append(svg("circle", { class: "face", r: 33 }), svg("path", { class: "rest" }), svg("path", { class: "beat" }))
+  const dial = el("span", "dial", s, el("span", ""))
+  b.append(dial, el("span", "name"), el("span", "on"), el("span", "now")); b.onclick = () => open(id)
+  $("players").append(b); return b
 }
-function lanes() {
-  const spans = S.tasks.flatMap(t => t.spans.map((s, i) => ({ ...s, t, last: i === t.spans.length - 1 })))
-  const now = S.ended || Date.now() / 1000, from = Math.min(...spans.map(s => s.start), now), width = Math.max(now - from, 60)
-  $("lanes").replaceChildren(...S.team.map(m => {
-    const row = el("div", "lane"), who = el("div", "who"), track = el("div", "track"), ends = []
-    const mine = spans.filter(s => s.owner === m.id), model = mine.reduce((x, s) => !x || s.start > x.start ? s : x, null)?.agent || m.agent
-    const a = S.agents[model] || {}
-    who.append(el("b", "", m.role), el("span", "", model + (a.state && a.state !== "ready" ? `, ${a.state}` : ""))); who.title = [m.role, a.model, a.why, m.instructions].filter(Boolean).join("\n")
-    for (const s of mine.sort((x, y) => x.start - y.start)) {
-      const end = s.end || now; let r = ends.findIndex(e => e <= s.start); if (r < 0) r = ends.length; ends[r] = end
-      const bar = el("button", "bar " + (!s.end && !S.ended ? "live" : s.last && BAD.includes(s.t.status) ? "bad" : ""), s.t.title)
-      bar.style.cssText = `left:${(s.start - from) / width * 100}%;width:${(end - s.start) / width * 100}%;top:${r * 20}px`
-      bar.title = `${s.t.title}, ${span(end - s.start)}`; bar.onclick = () => select(s.t.id); track.append(bar)
-    }
-    track.style.height = Math.max(1, ends.length) * 20 - 2 + "px"; row.append(who, track); return row
-  }))
+function beats(b, id) {
+  const n = new Array(BARS).fill(0), t0 = now()
+  for (let i = events.length - 1; i >= 0; i--) { const age = (t0 - events[i].t) / BUCKET | 0; if (age >= BARS) break; if (by(events[i]) === id) n[Math.max(0, age)]++ }
+  let on = "", off = ""
+  n.forEach((c, i) => { const a = -Math.PI / 2 - i / BARS * 2 * Math.PI, x = Math.cos(a), y = Math.sin(a), r = 38 + Math.min(12, c ? 3 + c * 2.2 : 0)
+    if (c) on += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}L${(x * r).toFixed(1)} ${(y * r).toFixed(1)}`; else off += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}l0 .01` })
+  b.querySelector(".beat").setAttribute("d", on); b.querySelector(".rest").setAttribute("d", off)
 }
-function tasks() {
-  $("tasks").replaceChildren(...S.tasks.map(t => {
-    const b = el("button", "task"), top = el("div", "top"), worked = t.spans.reduce((n, s) => n + (s.end || S.ended || Date.now() / 1000) - s.start, 0)
-    top.append(el("span", "title", t.title), el("span", "st " + tone(t.status), t.status))
-    const bits = [t.owner]
-    if (worked) bits.push(span(worked))
-    if (t.revisions) bits.push(`sent back ${t.revisions}×`)
-    if (t.tests?.paths.length) bits.push(`${t.tests.cases.length} tests${t.tests.passed == null ? "" : t.tests.passed ? " passed" : " failing"}`)
-    if (t.status === "pending" && t.depends_on.length) bits.push("after " + t.depends_on.join(", "))
-    b.append(top, el("div", "sub", bits.join(" · ")))
-    if (t.error && t.status !== "done") b.append(el("div", "sub", t.error + (t.kept_branch ? ` Work kept on ${t.kept_branch}` : "")))
-    b.setAttribute("aria-pressed", t.id === selected); b.onclick = () => select(t.id); return b
-  }))
-  if (!S.tasks.length) $("tasks").append(el("p", "empty", "The orchestrator is reading the repo and designing the team."))
+function places(n, W, H) {
+  if (W < 640) {  // narrow: rows of two, orchestrator underneath
+    const rows = n ? Math.ceil(n / 2) : 2; return { h: rows * 190 + 250, d: 84, lead: [W / 2, rows * 190 + 20], at: i => [W * (n % 2 && i === n - 1 ? .5 : i % 2 ? .75 : .25), (i / 2 | 0) * 190 + 16] }
+  }
+  const two = n > 5, h = Math.max(H, two ? 640 : 500), lead = [W / 2, h - 236], out = two ? Math.ceil(n * .56) : n
+  const arc = (i, k, rx, ry, wide) => { const a = Math.PI / 2 + (k === 1 ? 0 : (.5 - i / (k - 1)) * wide); return [W / 2 + rx * Math.cos(a), lead[1] - ry * Math.sin(a)] }
+  const rx = Math.min(W / 2 - 100, 560), ry = lead[1] - 18
+  return { h, d: two ? 78 : 104, lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * .8)) : arc(i - out, n - out, rx * .66, ry * .42, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
+}
+function stage() {
+  const team = crew()
+  const hall = $("hall"), W = hall.clientWidth, P = places(team.length, W, hall.clientHeight), wires = $("wires")
+  $("players").style.height = P.h + "px"; wires.setAttribute("width", W); wires.setAttribute("height", P.h)
+  const lead = player("lead"), leadTasks = S.tasks.filter(t => ["testing", "reviewing"].includes(t.status))
+  const thinking = ["planning"].includes(S.status) || leadTasks.length || waiting
+  const last = events.findLast(e => e.lead && (e.kind === "tool" || e.kind === "text"))
+  lead.style.cssText = `left:${P.lead[0]}px;top:${P.lead[1]}px;--d:138px;width:280px`
+  lead.className = "player " + (S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" ? "work" : thinking || S.status === "running" ? "check" : "")
+  const wholeCheck = S.status === "running" && S.tasks.length && S.tasks.every(t => !active(t) && t.status !== "pending")
+  const [big, small] = S.status === "running" ? wholeCheck ? ["", "testing it all together"] : leadTasks.length ? [leadTasks.length, leadTasks.every(t => t.status === "testing") ? "in testing" : "in review"] : [S.tasks.filter(active).length, "at work"] : ["", SAYS[S.status]]
+  face(lead, big, small, "Orchestrator", S.orchestrator ? `${S.orchestrator}${S.agents[S.orchestrator] ? ", " + S.agents[S.orchestrator].model : ""}` : "", last && !S.ended ? line(last.text, 80) : "")
+  beats(lead, "lead")
+  const ids = new Set(["lead", ...team.map(m => m.id)])
+  document.querySelectorAll(".player").forEach(p => ids.has(p.dataset.id) || p.remove())
+  team.forEach((m, i) => {
+    const [x, y] = P.at(i), mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), b = player(m.id), next = mine.filter(t => t.status === "pending")
+    const doneAll = mine.length && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => TONE[t.status] === "bad")
+    const tone = t ? TONE[t.status] : broke ? "bad" : doneAll ? "good" : ""
+    b.style.cssText = `left:${x}px;top:${y}px;--d:${P.d}px;animation-delay:${i * 90}ms`; b.className = "player " + tone
+    const s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
+    face(b, s ? span(now() - s.start) : doneAll ? "✓" : "", t ? DOING[t.status] : broke ? "stuck" : doneAll ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free", m.role, model + (a && a.state !== "ready" ? `, ${a.state}` : ""),
+      t ? t.status === "running" ? line(events.findLast(e => e.task === t.id && by(e) === m.id)?.text || t.title, 60) : t.title : next.length && next[0].depends_on.length ? "after " + next[0].depends_on.join(", ") : next.length ? "next: " + next[0].title : "")
+    b.title = m.instructions; beats(b, m.id)
+    // From under the agent's name to the orchestrator, whose dial covers the end.
+    const from = [x, y + b.offsetHeight + 5], to = [P.lead[0], P.lead[1] + 69], bend = [(from[0] + to[0]) / 2 + (from[0] - to[0]) * .2, Math.max((from[1] + to[1]) / 2 + 24, from[1])]
+    const d = `M${from}Q${bend} ${to}`, back = (sentBack[m.id] || 0) > Date.now()
+    let g = wires.children[i]; if (g?.tagName === "circle") { wires.replaceChildren(); g = null } if (!g) { g = svg("g", {}); g.append(svg("path", {}), svg("path", {})); wires.append(g) }
+    const cls = back ? "back" : t ? tone : doneAll ? "fin" : ""
+    g.children[0].setAttribute("d", d); g.children[1].setAttribute("d", d); g.children[0].setAttribute("class", cls); g.children[1].setAttribute("class", "flow " + cls)
+  })
+  while (wires.children.length > (team.length || 7)) wires.lastChild.remove()
+  // Nobody hired yet: empty seats.
+  wires.classList.toggle("busy", S.status === "planning")
+  if (!team.length && wires.children.length !== 7 || wires.dataset.at !== W + "," + P.h) { wires.dataset.at = W + "," + P.h; if (!team.length) wires.replaceChildren(...[...Array(7).keys()].map(i => {
+    const a = Math.PI * (.93 - i * .86 / 6), R = Math.min(W / 2 - 60, 520), c = svg("circle", { r: 24, cx: W / 2 + R * Math.cos(a), cy: P.lead[1] + 40 - (P.lead[1] - 20) * Math.sin(a) * (W < 640 ? .5 : 1) }); c.style.animationDelay = i * .16 + "s"; return c })) }
+  document.querySelectorAll(".player").forEach(p => p.setAttribute("aria-expanded", p.dataset.id === look))
+}
+function face(b, big, small, name, on, doing) {
+  const c = b.querySelector(".dial > span"), key = big + "|" + small
+  if (c.dataset.key !== key) { c.dataset.key = key; c.replaceChildren(String(big), el("small", "", small)) }
+  set(b.querySelector(".name"), name); set(b.querySelector(".on"), on); set(b.querySelector(".now"), doing || "")
+}
+function rail() {
+  $("rail").hidden = !S.tasks.length
+  $("rail").replaceChildren(...S.tasks.map(t => {
+    const tests = t.tests?.paths.length ? `, ${t.tests.cases.length} test${t.tests.cases.length === 1 ? "" : "s"}` : ""
+    const b = el("button", "stop " + (TONE[t.status] || ""), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : DOING[t.status] || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
+    b.onclick = () => open(t.owner, t.id); return b
+  }), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")))
+}
+
+/* ---- a closer look ---- */
+function open(id, tid = "") { look = look === id && !tid ? null : id; openTask = tid; logged = 0; $("log").replaceChildren(); drawn = ""; draw(); if (look) $("close").focus({ preventScroll: true }) }
+function shut() { const id = look || "lead"; look = null; drawn = ""; draw(); document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)?.focus() }
+function closer() {
+  const m = S.team.find(m => m.id === look), adding = look === "+"; if (look && look !== "lead" && !adding && !m) look = null
+  if (adding && !editable()) look = null
+  $("look").hidden = !look; if (!look) return
+  // Fill the form when it opens, not on every update, or it would undo what's being typed.
+  const form = $("edit"), can = editable() && (adding || m && !m.gone)
+  if (can && form.dataset.for !== look) {
+    form.dataset.for = look; $("emodel").replaceChildren(...Object.entries(models()).map(([n, x]) => new Option(`${n} (${x})`, n)))
+    $("erole").value = m?.role || ""; $("emodel").value = m?.agent || $("emodel").options[0]?.value; $("eeffort").value = m?.effort || ""; $("ebrief").value = m?.instructions || ""
+  }
+  form.hidden = !can; if (!can) form.dataset.for = ""
+  $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = adding || crew().length < 2 && S.status !== "idle"; $("log").hidden = adding || S.status === "idle"
+  set($("who"), adding ? "Add an agent" : m ? m.role : "Orchestrator")
+  set($("what"), adding ? "The orchestrator finds work for them and checks everything they do." : m ? [m.agent, m.effort && m.effort + " effort", "takes orders only from the orchestrator"].filter(Boolean).join(", ") : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything`)
+  $("askabout").hidden = !m || !live || S.status === "idle"
+  const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
+  const p = text => text && el("p", "", text)
+  const about = t => fold(t.title, (t.status === "done" ? "merged" : DOING[t.status] || t.status), TONE[t.status] || "", t.id === openTask || opened.has(t.title),
+    p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
+  const proof = t => !t.tests ? [] : !t.tests.paths.length ? [p("No tests: " + t.tests.reason)] : [el("p", "", `The orchestrator's tests, ${t.tests.passed == null ? "not run yet" : t.tests.passed ? "all passing" : "failing"}:`), el("ul", "", ...t.tests.cases.map(c => el("li", "", el("b", "", c.name), ": " + c.checks)))]
+  const opened = new Set([...$("more").querySelectorAll("details[open]")].map(d => d.dataset.key)), scroll = $("more").scrollTop
+  const kids = adding ? [] : m ? [m.instructions && !can && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
+    : [S.plan?.conventions && fold("Rules for everyone", "", "", opened.has("Rules for everyone"), p(S.plan.conventions)), S.integration?.tests && fold("Tests of the whole project", S.integration.tests.passed ? "passing" : "", S.integration.tests.passed ? "good" : "check", opened.has("Tests of the whole project"), ...proof(S.integration))]
+  $("more").replaceChildren(...kids.filter(Boolean)); $("more").querySelectorAll("details").forEach(d => d.dataset.key = d.querySelector("summary").firstChild.textContent.trim()); $("more").scrollTop = scroll
+  openTask = ""
 }
 function log() {
-  const box = $("logbox"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40
-  if (logKey !== selected) { $("log").replaceChildren(); logKey = selected; logCount = 0 }
-  // The overview leaves out agents' own chatter; pick a task to see it.
-  const add = events.slice(logCount).filter(e => selected ? e.task === selected : e.kind !== "text" && e.kind !== "tool")
-  logCount = events.length
-  $("log").append(...add.map(e => {
-    const row = el("div", "ev " + e.kind), body = el("div")
-    if (!selected && e.task) body.append(el("b", "", e.task + " "))
-    body.append(e.text); row.append(el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 8)), body); return row
-  }))
-  while ($("log").childElementCount > 1500) $("log").firstElementChild.remove()
+  if (!look) return
+  const box = $("log"), stick = !logged || box.scrollHeight - box.scrollTop - box.clientHeight < 40, own = new Set(S.tasks.filter(t => t.owner === look).map(t => t.id))
+  const add = events.slice(logged).filter(e => look === "lead" ? by(e) === "lead" && e.kind !== "chat" : own.has(e.task)); logged = events.length
+  box.append(...add.map(e => el("div", "ev " + e.kind, el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 8)), el("div", "", (look === "lead" && e.task ? e.task + ": " : look !== "lead" && e.lead ? "orchestrator: " : "") + e.text))))
+  while (box.childElementCount > 1500) box.firstChild.remove()
   if (stick && add.length) box.scrollTop = box.scrollHeight
 }
-function draw(force) {
+
+/* ---- the conversation ---- */
+const said = (who, ...kids) => el("div", "said " + (who === "you" ? "you" : "them"), who !== "you" && el("b", "", "Orchestrator"), ...kids)
+function people() { return crew().map(m => el("li", "", m.role, el("span", "", `${m.agent}: ${S.tasks.filter(t => t.owner === m.id).map(t => t.title).join("; ") || "nothing yet"}`))) }
+function plan() {
+  const go = el("button", "btn go", "Start the team"); go.onclick = () => { go.disabled = true; post("approve") }
+  return said("orchestrator", S.plan.summary, el("ul", "team", ...people()),
+    el("div", "ask", go, "or tell me what to change. Click an agent to edit it."))
+}
+function says(t, text) {
+  text = line(text); if (!t) return text[0].toUpperCase() + text.slice(1)
+  return t.title + (/^(started|merged): /.test(text) ? " " + text.split(":")[0] : ": " + text)
+}
+function feed() {
+  const box = $("feed"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, add = []
+  if (!greeted && S.goal) add.push(said("you", S.goal.split("\n\nLater request from the user:")[0]))
+  if (!greeted && lobby && !S.goal) add.push(said("orchestrator", `Hi. I'll lead the work in ${lobby.repo}. Describe what you want: what it does, who it's for, how long we have. I'll come back with a team and a plan before anything starts.`))
+  for (const e of events.slice(fed)) {
+    if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(said(you ? "you" : "orchestrator", e.text.slice(you ? 5 : 14))); waiting = you }
+    else if (e.kind === "plan" && S.plan) { add.push(plan()); waiting = false }
+    else if (e.kind === "result") add.push(said("orchestrator", e.text))
+    else if (["step", "team", "test", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
+      const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", team: "check", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.text))
+      if (t) b.onclick = () => open(t.owner || "lead", t.id)
+      if (e.kind === "revise" && t && Date.now() / 1000 - e.t < 5) sentBack[t.owner] = Date.now() + 4000
+      add.push(b)
+    }
+  }
+  fed = events.length; greeted = true
+  box.append(...add); while (box.childElementCount > 800) box.firstChild.remove()
+  const asks = [...box.querySelectorAll(".ask")]; asks.forEach((a, i) => a.hidden = !(live && S.status === "approval" && i === asks.length - 1))
+  if (S.status === "approval") { const list = [...box.querySelectorAll(".team")].at(-1), new_ = people(); if (list && list.textContent !== new_.map(x => x.textContent).join("")) list.replaceChildren(...new_) }
+  if (add.length && stick) box.scrollTop = box.scrollHeight
+}
+
+function draw() {
   if (!S) return
-  banner()
-  $("goal").textContent = S.goal.split("\n")[0]; $("goal").title = S.goal
-  stat("status", SAYS[S.status] || S.status, "")
+  $("alarm").hidden = connected; if (!connected) set($("alarm"), "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
+  set($("goal"), S.goal ? line(S.goal, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = S.goal
+  document.title = (S.status === "approval" ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(S.goal, 60) : "AgentOS")
+  const idle = S.status === "idle", listening = live && connected && (!S.ended || !!lobby)
+  stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
   stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
-  const now = S.ended || Date.now() / 1000
-  if (S.deadline && !S.ended) stat("clock", span(S.deadline - now), "left"); else stat("clock", span(now - S.created), "elapsed")
-  stat("cost", "$" + S.cost.toFixed(2), `reported, ${(S.tokens / 1000).toFixed(0)}k tokens`)
-  $("lead").textContent = "Orchestrator" + (S.orchestrator ? ` (${S.orchestrator})` : "")
-  $("stop").hidden = !live || !connected || !!S.ended; $("say").hidden = !live
-  // Rebuilding replaces the buttons, so only do it when something moved, and give focus back.
-  const key = JSON.stringify([S.tasks, S.team, S.agents, S.status, selected, S.tasks.some(t => LIVE.includes(t.status)) && now | 0])
-  if (force || key !== drawn) {
-    drawn = key
-    const box = document.activeElement?.parentElement?.id === "tasks" ? [...$("tasks").children].indexOf(document.activeElement) : -1
-    lanes(); tasks(); if (box >= 0) $("tasks").children[box]?.focus()
-    const t = S.tasks.find(t => t.id === selected)
-    $("logtitle").textContent = t ? t.title : "Activity"; $("detail").hidden = !t
-    if (t) { const text = [t.prompt, t.files.length && "Owns: " + t.files.join(", "), t.verify && "Check: " + t.verify,
-      t.tests && (t.tests.paths.length ? `Orchestrator's tests (${t.tests.command}):\n` + t.tests.cases.map(c => `- ${c.name}: ${c.checks}`).join("\n") : "No tests: " + t.tests.reason), t.note && "Handoff note:\n" + t.note].filter(Boolean).join("\n\n")
-      const pre = $("detail").querySelector("pre"); if (pre.textContent !== text) pre.textContent = text }
-  }
-  log()
-  if ($("chat").childElementCount !== S.chat.length) {
-    $("chat").replaceChildren(...S.chat.map(m => { const p = el("p", "msg"); p.append(el("b", "", m.who), m.text); return p }))
-    $("chatbox").scrollTop = $("chatbox").scrollHeight
-  }
+  if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
+  stat("cost", "$" + S.cost.toFixed(2), `reported, ${S.tokens < 1000 ? S.tokens : (S.tokens / 1000).toFixed(0) + "k"} tokens`)
+  $("stop").hidden = !live || !connected || !!S.ended || !!lobby; $("welcome").hidden = !idle || lobby?.team.length
+  $("text").disabled = $("send").disabled = !listening
+  $("text").placeholder = !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
+  set($("hint"), lobby ? "Led by" : live && !S.ended ? "Goes to the orchestrator, which directs the team." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
+  const leads = $("leads"); leads.hidden = !lobby
+  if (lobby && document.activeElement !== leads) { if (leads.length !== lobby.leaders.length) leads.replaceChildren(...lobby.leaders.map(n => new Option(n, n))); leads.value = lobby.lead }
+  const size = $("size"); size.hidden = !lobby; if (size.length < 2) for (let n = 1; n <= 12; n++) size.add(new Option(n === 1 ? "1 agent" : n + " agents", n))
+  if (lobby && document.activeElement !== size) size.value = lobby.size
+  if (lobby && idle) { S.orchestrator = lobby.lead; S.team = lobby.team }
+  $("add").hidden = !editable()
+  feed()
+  $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? "Orchestrator is designing the team" : "Orchestrator is thinking")
+  // Rebuilding replaces what's focused or scrolled, so only when something really changed.
+  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests]), S.team, S.landed, S.integration?.tests, look, openTask, live, S.status, connected])
+  if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
+  stage(); log()
 }
 async function poll() {
   try {
     const d = await api("/api/state?since=" + events.length)
-    S = d.state; live = d.live; events.push(...d.events); connected = true
-    draw()
+    if (S && d.state.id !== S.id) { events = []; fed = logged = 0; greeted = false; look = null; waiting = false; sentBack = {}; $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; return poll() }
+    S = d.state; live = d.live; lobby = d.lobby; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
-    if (S.ended && live) return  // the process is about to exit: this is the final state
   } catch (e) {
-    if (e.status === 403) { $("banner").hidden = false; $("banner").firstElementChild.textContent = "This link is missing its key or is from an older run. Open the link AgentOS printed in your terminal."; return }
-    if (connected || !S) { connected = false; draw() }
+    if (e.status === 403) { $("alarm").hidden = false; set($("alarm"), "This link is missing its key or is from an older run. Open the link AgentOS printed in your terminal."); return }
+    if (!e.status && !(e instanceof TypeError)) console.error(e)
+    connected = !!S?.ended && !lobby; live = false; draw()
+    if (!S) { $("alarm").hidden = false; set($("alarm"), "Can't reach AgentOS. Is it still running in your terminal?") }
   }
   setTimeout(poll, 1000)
 }
-$("approve").onclick = async () => { $("approve").hidden = true; await api("/api/approve", {}).catch(e => alert(e.message)) }
-$("stop").onclick = async () => { if (confirm("Stop all agents? You can continue later with: agentos resume")) await api("/api/stop", {}).catch(e => alert(e.message)) }
+$("stop").onclick = () => confirm("Stop all agents? You can continue later with: agentos resume") && post("stop")
+$("close").onclick = shut; addEventListener("keydown", e => { if (e.key === "Escape" && look) shut() })
+$("askabout").onclick = () => { $("text").value = `About the ${$("who").textContent}: `; $("text").focus() }
+$("welcome").prepend(document.querySelector(".mark").cloneNode(true)); $("welcome").querySelectorAll(".mark path").forEach((p, i) => p.style.setProperty("--i", i + 1))
+$("add").onclick = () => { open("+"); $("erole").focus() }
+$("edit").onsubmit = async e => { e.preventDefault(); const adding = look === "+"
+  await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : look, role: $("erole").value, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
+$("eremove").onclick = async () => { await post("team", JSON.stringify({ op: "remove", id: look })); shut() }
+$("size").onchange = e => post("size", e.target.value)
+$("leads").onchange = e => post("lead", e.target.value)
+$("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit() } }
 $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").value.trim(); if (!text) return
-  try { await api("/api/message", { text }); $("text").value = "" } catch (err) { alert("Not sent: " + err.message) } }
+  try { await api("/api/message", { text }); $("text").value = ""; waiting = true; draw() } catch (err) { alert("Not sent: " + err.message) } }
+addEventListener("resize", () => S && stage())
 poll()
 </script>
 </html>

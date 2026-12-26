@@ -53,7 +53,13 @@ REVIEW = _obj(verdict={"type": "string", "enum": ["approve", "revise", "fix_test
 FINAL = _obj(done={"type": "boolean"}, summary=_S,
              fix_tests={"type": "string", "description": "if the integration tests themselves are wrong: what to fix. Else empty"},
              team=_TEAM, tasks=_TASKS)
-STEER = _obj(reply={"type": "string", "description": "short answer to the user"}, cancel=_LIST, team=_TEAM, tasks=_TASKS)
+_ASSIGN = {"type": "array", "description": "pending tasks to hand to someone else",
+           "items": _obj(task=_S, owner={"type": "string", "description": "a team member id"})}
+_CHANGE = {"type": "array", "description": "existing members to put on another model or effort",
+           "items": _obj(id=_S, model=_S, effort=MEMBER["properties"]["effort"])}
+STEER = _obj(reply={"type": "string", "description": "short answer to the user"}, cancel=_LIST, assign=_ASSIGN,
+             remove={**_LIST, "description": "members to take off the team; their open tasks go to the others"},
+             change=_CHANGE, team=_TEAM, tasks=_TASKS)
 
 
 
@@ -97,8 +103,14 @@ def _roster(agents) -> str:
                      f"Up to {a.max_parallel} at once" for a in agents)
 
 
-def _team(team) -> str:
-    return "\n".join(f"- {m['id']}: {m['role']} (on {m['agent']})" for m in team)
+def _team(team, size=0) -> str:
+    text = "\n".join(f"- {m['id']}: {m['role']} (on {m['agent']})" for m in team if not m.get("gone"))
+    if gone := [m["role"] for m in team if m.get("gone")]:
+        text += f"\nTaken off the team, so don't bring them back: {'; '.join(gone)}."
+    if size:
+        text += (f"\nThe user set the team size: exactly {size}. Don't add members unless the user asks for it; "
+                 "get the job done with these.")
+    return text
 
 
 def _clock(minutes: float | None) -> str:
@@ -108,7 +120,16 @@ def _clock(minutes: float | None) -> str:
             "Scope the work to fit.\n")
 
 
-def plan(goal, agents, max_agents, minutes, project, feedback="", previous=None) -> str:
+def plan(goal, agents, max_agents, minutes, project, feedback="", previous=None, chosen=(), size=0) -> str:
+    wants = ""
+    if [m for m in chosen if not m.get("gone")]:
+        wants += ("\n# Team members the user chose\nThey are on the team already. Don't list them in `team`, but give each "
+                  f"of them work, by id.\n{_team(chosen)}\n")
+    elif chosen:
+        wants += f"\n# The user's changes to the team{_team(chosen)}\n"
+    if size:
+        wants += (f"\nThe user wants a team of exactly {size}, counting any they chose. Split the work so that {size} can "
+                  "do all of it.\n")
     fixed = "".join(f"\nThe user has fixed the {k} command: `{project[k]}`. Return it unchanged."
                     for k in ("setup", "verify") if project[k])
     again = ""
@@ -124,7 +145,7 @@ already there first (it may be empty).
 # Models you can put on the team
 {_roster(agents)}
 At most {max_agents} agents can work at the same time. That's a ceiling, not a target.
-{_clock(minutes)}{fixed}
+{_clock(minutes)}{fixed}{wants}
 # The machine
 {describe()}
 
@@ -281,7 +302,7 @@ def _status(tasks) -> str:
     return "\n".join(lines) or "(none)"
 
 
-def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left) -> str:
+def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0) -> str:
     return f"""You are the orchestrator. Every task has finished or stopped. The current directory has the combined \
 result: read it and judge whether it meets the goal and the pieces actually fit together.
 
@@ -298,7 +319,7 @@ result: read it and judge whether it meets the goal and the pieces actually fit 
 {verified}
 
 # Your team
-{_team(team)}
+{_team(team, size)}
 
 # Models available for new team members
 {_roster(agents)}
@@ -313,7 +334,7 @@ existing team members or add new ones. If the integration tests are what's wrong
 # {PLANNING_RULES}"""
 
 
-def steer(goal, conventions, team, tasks, agents, message, minutes) -> str:
+def steer(goal, conventions, team, tasks, agents, message, minutes, size=0) -> str:
     return f"""You are the orchestrator of a team of coding agents, mid-project. The user has sent you a message. \
 The current directory has what's been merged so far.
 
@@ -327,7 +348,7 @@ The current directory has what's been merged so far.
 {_status(tasks)}
 
 # Your team
-{_team(team)}
+{_team(team, size)}
 
 # Models available for new team members
 {_roster(agents)}
@@ -338,6 +359,7 @@ The current directory has what's been merged so far.
 # Decide
 Reply briefly. If work has to change, add tasks (new ids; they may depend on existing ones) and list ids of \
 unfinished tasks to cancel. A running task can't be edited: cancel it and add a replacement, or add a follow-up \
-that depends on it. Give tasks to existing team members, or add new ones if the work calls for it. If it was only a question, change nothing.
+that depends on it. Give tasks to existing team members, or add new ones if the work calls for it. When the user asks for a different team, \
+do it with `team`, `remove`, `change` and `assign`: all of the work still has to get done. If it was only a question, change nothing.
 
 # {PLANNING_RULES}"""

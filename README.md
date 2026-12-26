@@ -1,4 +1,7 @@
-# AgentOS
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" alt="AgentOS" height="72">
+</picture>
 
 One orchestrator model running a team of coding agents on your project, in parallel. Built for hackathons.
 
@@ -6,6 +9,8 @@ You describe what you want. The orchestrator, which can be Claude, GPT, Gemini, 
 how many agents the job needs and what each one is: its role, model, effort and instructions. They build at the same time,
 each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
 what passes. Then it lands in your branch as commits **by you**.
+
+![The orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
 
 ```
              goal ──► orchestrator ──► team + plan ──► you approve
@@ -60,6 +65,31 @@ models your plan doesn't include.
 ## Use
 
 ```bash
+agentos
+```
+
+This opens a window in your browser. Tell the orchestrator what you want, and it comes back with a team and a plan. Press
+**Start the team** and watch: each agent's dial shows what it's doing right now, dots carry work to the orchestrator and
+back, and the line at the bottom fills in as tasks are merged. Click anyone to see their brief, tests and log. The chat goes
+only to the orchestrator, and it directs everyone else. When a job is done, describe the next one in the same window.
+
+### Your team, your call
+
+The orchestrator designs the team, and you can change it whenever you like: before you start, while you look at the plan, or
+in the middle of the run.
+
+- **Add an agent** with a role, a model and a brief. The orchestrator finds work for them.
+- **Click an agent** to change its model, effort, role or brief, or to remove it. Its unfinished work moves to the others,
+  who carry on from its files. The last agent can't be removed.
+- **Pick a team size** next to the chat box, or `-n 3` on the command line.
+- Or just say it: "do this with two agents", "put Grok on the frontend".
+
+From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
+`agentos team remove ID`.
+
+### From the terminal
+
+```bash
 agentos run "a habit tracker with streaks and a shareable public page"
 ```
 
@@ -74,8 +104,8 @@ agentos run -o google "a multiplayer drawing game"
 `-o` picks who leads: a vendor (`anthropic`, `openai`, `google`, `grok`), an agent (`astra`) or a model id. Without it,
 the first installed of opus, astra, grok, neon, fable, sonnet leads. The team can mix every vendor whoever leads it.
 
-It prints the team and plan and opens a dashboard. Approve it, or say what to change. While it runs, type in the terminal or the
-dashboard to steer: "use Postgres instead", "add a landing page", "what's left?".
+It prints the team and plan and opens the same window. Approve it, or say what to change. While it runs, type in the
+terminal or the window to steer: "use Postgres instead", "add a landing page", "what's left?".
 
 | | |
 |---|---|
@@ -205,5 +235,5 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `panes.py` | a pane per agent in tmux, zellij, cmux |
 | `system.py` | what differs between Windows, macOS and Linux |
 | `prompts.py` | everything the models are told |
-| `server.py`, `ui.html` | the dashboard (localhost only, token protected) |
+| `server.py`, `ui.html` | the window (localhost only, token protected) |
 | `cli.py`, `config.py` | commands and settings |

@@ -1,10 +1,12 @@
 import asyncio
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -18,12 +20,13 @@ from agentos import panes, system
 from agentos.adapters import ADAPTERS, LIMITED, OFFLINE, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
-from agentos.orchestrator import Orchestrator, Store, new_state, runs_dir
+from agentos.orchestrator import Orchestrator, Store, edit_team, new_state, runs_dir
 from agentos.server import Dashboard
 
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine"}
 DONE = {"done": True, "summary": "built it", "fix_tests": "", "team": [], "tasks": []}
+STEER = {"reply": "ok", "cancel": [], "assign": [], "remove": [], "change": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
 
@@ -79,7 +82,7 @@ class Base(unittest.TestCase):
         self.git("config", "--global", "user.email", "dev@example.com")
         self.git("config", "--global", "init.defaultBranch", "main")
         self.git("init", "-q")
-        self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[{"reply": "ok", "cancel": [], "team": [], "tasks": []}])
+        self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER])
 
     def install(self, bin_, cli):
         """Put a fake CLI on PATH, the way npm would on this system."""
@@ -229,7 +232,7 @@ class RunTests(Base):
 
     def test_steering_adds_and_cancels(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; sleep 30"))],
-                     steer=[{"reply": "switching", "cancel": ["a"], **staffed([task("b", "SH: echo 1 > b.txt")])}])
+                     steer=[{"reply": "switching", **STEER, "cancel": ["a"], **staffed([task("b", "SH: echo 1 > b.txt")])}])
         orch = self.make()
 
         async def main():
@@ -350,6 +353,82 @@ class TeamTests(Base):
         self.assertEqual(config.load(None).leaders(), ["astra", "grok", "neon"])
         only = config.build(config._merge(config.DEFAULTS, {"orchestrator": {"agent": "xai", "fallback": []}}))
         self.assertEqual(only.leaders(), ["grok"])
+
+
+class EditedTeamTests(Base):
+    """Whatever the user does to the team, the work gets done."""
+
+    def go_and(self, orch, *edits, when=lambda s: any(t["spans"] for t in s["tasks"])):
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not when(orch.s):
+                await asyncio.sleep(0.02)
+            for e in edits:
+                orch.submit(*(e if isinstance(e, tuple) else ("team", json.dumps(e))))
+            await asyncio.wait_for(job, 40)
+        asyncio.run(run())
+        return orch.s
+
+    def crew(self, s):
+        return [m["id"] for m in s["team"] if not m.get("gone")]
+
+    def test_removing_a_busy_agent_hands_its_work_over(self):
+        once = "[ -f $FAKE/x ] || { touch $FAKE/x; echo half > a.txt; sleep 30; }; echo whole >> a.txt"
+        self.replies(plan=[plan(task("a", f"SH: {once}", "opus"), task("b", "SH: sleep 1; echo 1 > b.txt", "astra"))])
+        s = self.go_and(self.make(), {"op": "remove", "id": "a-dev"}, when=lambda s: (self.fake / "x").exists())
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["b-dev"]))
+        self.assertEqual({t["owner"] for t in s["tasks"]}, {"b-dev"})
+        self.assertEqual((self.root / "a.txt").read_text().split(), ["half", "whole"])  # it carried on, not started over
+
+    def test_down_to_one_agent_and_no_further(self):
+        self.replies(plan=[plan(*(task(x, f"SH: sleep 0.3; echo 1 > {x}.txt") for x in "abc"))])
+        s = self.go_and(self.make(), *({"op": "remove", "id": f"{x}-dev"} for x in "abc"))
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["c-dev"]))
+        self.assertTrue(any("only one left" in e["text"] for e in self.store.events))
+
+    def test_changing_the_model_mid_task(self):
+        self.replies(plan=[plan(task("a", "SH: [ -f $FAKE/x ] || { touch $FAKE/x; sleep 30; }; echo 1 > a.txt", "opus"))])
+        s = self.go_and(self.make(), {"op": "change", "id": "a-dev", "model": "astra", "effort": "low"},
+                        when=lambda s: (self.fake / "x").exists())
+        self.assertEqual((s["status"], s["tasks"][0]["agent"], s["tasks"][0]["owner"]), ("done", "astra", "a-dev"))
+
+    def test_added_agent_gets_work_even_if_the_orchestrator_finds_none(self):
+        self.replies(plan=[plan(*(task(x, f"SH: sleep 0.5; echo 1 > {x}.txt", owner="solo") for x in "abc"),
+                                team=[member("solo")])])
+        s = self.go_and(self.make(), {"op": "add", "role": "Second pair of hands", "model": "grok"})
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["solo", "second-pair-of-hands"]))
+        self.assertIn("second-pair-of-hands", {t["owner"] for t in s["tasks"]})
+        self.assertIn("Second pair of hands on a team", "".join(c["prompt"] for c in self.calls() if c["cli"] == "grok"))
+
+    def test_orchestrator_can_assign_and_change_the_team_when_asked(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 1; echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]),
+                                task("c", "SH: sleep 1; echo 1 > c.txt"))],
+                     steer=[{**STEER, "assign": [{"task": "b", "owner": "c-dev"}], "remove": ["b-dev"],
+                             "change": [{"id": "c-dev", "model": "neon", "effort": "default"}]}])
+        s = self.go_and(self.make(), ("message", "do it with two, c on gemini"))
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["a-dev", "c-dev"]))
+        self.assertEqual([(t["owner"], t["agent"]) for t in s["tasks"]][1:], [("c-dev", "neon")] * 2)
+
+    def test_editing_before_the_start(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))])
+        s = self.go_and(self.make(auto=False), {"op": "remove", "id": "a-dev"}, {"op": "change", "id": "b-dev", "model": "grok"},
+                        {"op": "add", "role": "Painter", "model": "nope"}, ("approve", ""),
+                        when=lambda s: s["status"] == "approval")
+        self.assertEqual((s["status"], self.crew(s), {t["agent"] for t in s["tasks"]}), ("done", ["b-dev"], {"grok"}))
+        self.assertTrue(any("nope isn't available" in e["text"] for e in self.store.events))
+
+    def test_chosen_members_and_size_shape_the_plan(self):
+        self.replies(plan=[plan(*(task(x, f"SH: echo 1 > {x}.txt") for x in "abcd"))])
+        orch = self.make()
+        team = []
+        edit_team(team, {"op": "add", "role": "Game designer", "model": "neon"}, orch.agents)
+        orch.s.update(team=team, size=2)
+        s = self.go(orch)
+        self.assertEqual((s["status"], len(self.crew(s))), ("done", 2))
+        self.assertIn("game-designer", {t["owner"] for t in s["tasks"]})
+        prompt = self.calls()[0]["prompt"]
+        self.assertIn("game-designer: Game designer (on neon)", prompt)
+        self.assertIn("exactly 2", prompt)
 
 
 class ReviewGateTests(Base):
@@ -669,6 +748,44 @@ class ClosedTerminalTests(Base):
         if not system.WINDOWS:
             state = json.loads(next((self.root / ".agentos/runs").glob("*/state.json")).read_text())
             self.assertEqual(state["status"], "stopped")
+
+
+class WindowTests(Base):
+    def test_whole_job_from_the_window(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt")), plan(task("b", "SH: echo 1 > b.txt"))])
+        p = subprocess.Popen([sys.executable, "-u", "-m", "agentos", "run", "--no-open"], cwd=self.root,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        url = next(re.search(r"http://\S+", line)[0] for line in p.stdout if "http://" in line)
+        threading.Thread(target=p.stdout.read, daemon=True).start()
+        base, token = url.split("/#")
+
+        def call(path, text=None):
+            req = urllib.request.Request(base + path, None if text is None else json.dumps({"text": text}).encode(), {"X-Token": token})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.loads(r.read())
+
+        def wait(ready):
+            for _ in range(300):
+                if ready(d := call("/api/state")):
+                    return d
+                time.sleep(0.1)
+            self.fail(d["state"]["status"])
+
+        call("/api/lead", "grok")
+        call("/api/team", json.dumps({"op": "add", "role": "Painter", "model": "astra"}))
+        d = wait(lambda d: d["lobby"]["team"])
+        self.assertEqual((d["state"]["status"], d["lobby"]["lead"]), ("idle", "grok"))
+        for name in ("a", "b"):  # one window, one job after another
+            call("/api/message", f"build {name}")
+            wait(lambda d: d["state"]["status"] == "approval" and d["state"]["goal"] == f"build {name}")
+            call("/api/approve", "")
+            d = wait(lambda d: d["lobby"] and d["state"]["ended"])
+            self.assertEqual((d["state"]["status"], d["state"]["orchestrator"]), ("done", "grok"), d["state"]["error"])
+            self.assertTrue((self.root / f"{name}.txt").exists())
+            time.sleep(1)
 
 
 class PaneTests(Base):

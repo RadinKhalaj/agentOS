@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import __version__, config
 from . import gitops as g
@@ -25,7 +26,7 @@ from . import system
 from .adapters import Turn, run_agent
 from .panes import NAMES as MULTIPLEXERS, Panes, PanesError
 from .gate import check_commit, pushed
-from .orchestrator import DROPPED, Orchestrator, Store, latest_run, new_state, runs_dir
+from .orchestrator import DROPPED, Orchestrator, Store, edit_team, latest_run, new_state, runs_dir
 from .server import Dashboard
 
 COLORS = {"dim": "2", "bold": "1", "red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36"}
@@ -93,6 +94,8 @@ def print_plan(s: dict) -> None:
     plan = s["plan"]
     print(f"\nTeam, designed by {paint(s['orchestrator'], 'bold')}:")
     for m in s["team"]:
+        if m.get("gone"):
+            continue
         effort = f", {m['effort']} effort" if m["effort"] else ""
         print(f"  {paint(m['id'].ljust(14), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + effort, 'dim')}")
     print("\nTasks:")
@@ -121,7 +124,66 @@ def read_lines(loop, on_line) -> None:
         pass
 
 
-async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
+def on_stop(loop, stop) -> None:
+    """Call stop(signal) from the event loop on Ctrl-C, or when the terminal is closed."""
+    for sig in system.stop_signals():
+        if system.WINDOWS:
+            signal.signal(sig, lambda n, _: loop.call_soon_threadsafe(stop, n))
+        else:
+            loop.add_signal_handler(sig, stop, sig)
+
+
+async def window(root: Path, cfg: config.Config, args) -> int:
+    """`agentos` with no goal: a window where you tell the orchestrator what to build, run after run."""
+    loop, inbox, me = asyncio.get_running_loop(), asyncio.Queue(), asyncio.current_task()
+    leaders = cfg.leaders()
+    if not leaders:
+        raise Fail("no agent CLI found. Install at least one, then check with `agentos doctor`")
+    idle = {"id": "", "status": "idle", "goal": "", "created": time.time(), "deadline": None, "ended": None, "team": [],
+            "tasks": [], "plan": None, "orchestrator": leaders[0], "integration": None, "cost": 0, "tokens": 0,
+            "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
+    dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"])
+    print(f"Open {paint(dash.url, 'bold')} and tell the orchestrator what to build. Ctrl-C to quit.")
+    if not args.no_open:
+        webbrowser.open(dash.url)
+    code = 0
+    try:
+        while True:
+            on_stop(loop, lambda _: me.cancel())
+            lobby = dash.lobby = {"leaders": leaders, "lead": cfg.leaders()[0], "repo": root.name, "team": [], "size": args.agents,
+                                  "models": {n: a.model for n, a in cfg.installed().items()}}
+            dash.send = lambda kind, text: loop.call_soon_threadsafe(inbox.put_nowait, (kind, text))
+            while True:
+                kind, text = await inbox.get()
+                if kind == "message":
+                    break
+                if kind == "lead" and text in leaders:
+                    cfg.orchestrator["agent"] = lobby["lead"] = text
+                elif kind == "size" and text.isdigit():
+                    lobby["size"] = min(int(text), 20)
+                elif kind == "team":
+                    try:
+                        e = json.loads(text)
+                        if e.get("op") == "remove":
+                            lobby["team"] = [m for m in lobby["team"] if m["id"] != e.get("id")]
+                        else:
+                            edit_team(lobby["team"], e, lobby["models"])
+                    except (ValueError, AttributeError, TypeError) as err:
+                        print(paint(f"The team wasn't changed: {err}", "yellow"))
+            dash.send = None  # until the run is ready to listen
+            ensure_idle(root)
+            state = new_state(root, text, args.time, lobby["team"], lobby["size"])
+            code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
+            if args.quit:
+                return code
+            print("Ready for the next one. Ctrl-C to quit.")
+    except asyncio.CancelledError:
+        return code
+    finally:
+        dash.close()
+
+
+async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashboard | None = None) -> int:
     loop = asyncio.get_running_loop()
     s = store.state
 
@@ -145,15 +207,23 @@ async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
             except PanesError as e:
                 print(paint(f"No more panes, but the run goes on: {plain(str(e))}", "yellow"))
                 panes = None
-        if ev["kind"] == "plan" and not args.yes:
+        if ev["kind"] == "plan" and not args.yes or ev["kind"] == "team" and s["status"] == "approval":
             print_plan(s)
 
     orch = Orchestrator(root, cfg, store, on_event, auto_approve=args.yes)
-    dash = Dashboard(store, cfg.run["port"], lambda kind, text: loop.call_soon_threadsafe(orch.submit, kind, text))
+    own_window = dash is None
+
+    def send(kind, text):
+        loop.call_soon_threadsafe(orch.submit, kind, text)
+    if own_window:
+        dash = Dashboard(store, cfg.run["port"], send)
+    else:
+        dash.store, dash.send, dash.lobby = store, send, None
     live = root / ".agentos" / "live.json"
     dash.publish(live)
-    print(f"Dashboard: {paint(dash.url, 'bold')}")
-    if not args.no_open and sys.stdout.isatty():
+    if own_window:
+        print(f"Dashboard: {paint(dash.url, 'bold')}")
+    if own_window and not args.no_open and sys.stdout.isatty():
         webbrowser.open(dash.url)
 
     def on_line(line: str):
@@ -165,25 +235,26 @@ async def drive(root: Path, cfg: config.Config, store: Store, args) -> int:
         elif line and line.lower() not in ("y", "yes"):  # a "y" typed ahead isn't a message
             orch.submit("message", line)
 
-    if sys.stdin and sys.stdin.isatty():
+    if own_window and sys.stdin and sys.stdin.isatty():
         threading.Thread(target=read_lines, args=(loop, on_line), daemon=True).start()
     if s["status"] == "approval" and not args.yes:  # resumed before it was approved
         print_plan(s)
 
     job = asyncio.create_task(orch.execute())
-    for sig in system.stop_signals():
-        if system.WINDOWS:
-            signal.signal(sig, lambda *a: loop.call_soon_threadsafe(job.cancel))
-        else:
-            loop.add_signal_handler(sig, job.cancel)
+
+    def stop(sig):
+        args.quit = sig != signal.SIGINT  # the terminal is gone, so don't wait for another goal
+        job.cancel()
+    on_stop(loop, stop)
     try:
         await job
     except asyncio.CancelledError:
         print("\nStopped. Continue with `agentos resume`.")
     finally:
         live.unlink(missing_ok=True)
-        await asyncio.sleep(1.5)  # one last poll, so the dashboard shows how it ended
-        dash.close()
+        if own_window:
+            await asyncio.sleep(1.5)  # one last poll, so the dashboard shows how it ended
+            dash.close()
         store.close()
     summary(s, orch)
     return 0 if s["status"] == "done" else 1
@@ -263,9 +334,7 @@ def cmd_run(args) -> int:
             raise Fail(f"can't read {args.file}: {e.strerror}") from None
         except UnicodeDecodeError:
             raise Fail(f"{args.file} isn't a UTF-8 text file") from None
-    if not goal:
-        raise Fail('say what to build: agentos run "a habit tracker with streaks", or agentos run -f BRIEF.md')
-    if not args.yes and not sys.stdin.isatty():
+    if goal and not args.yes and not sys.stdin.isatty():
         print("No terminal to ask for approval on: approve in the dashboard, or pass --yes.")
     root = repo()
     ensure_idle(root)
@@ -279,7 +348,10 @@ def cmd_run(args) -> int:
         print("Empty repository: created an initial commit to branch from.")
     if g.out(root, "status", "--porcelain", "--ignore-submodules"):
         print(paint("You have uncommitted changes. Agents start from the last commit and won't see them.", "yellow"))
-    state = new_state(root, goal, args.time)
+    args.quit = False
+    if not goal:
+        return asyncio.run(window(root, cfg, args))
+    state = new_state(root, goal, args.time, size=args.agents)
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
 
 
@@ -294,6 +366,7 @@ def cmd_resume(args) -> int:
     root = repo()
     ensure_idle(root)
     g.identity(root)
+    args.quit = False
     store = Store.open(pick_run(root, args.id))
     s = store.state
     if "team" not in s:
@@ -390,6 +463,25 @@ def cmd_panes(args) -> int:
     except PanesError as e:
         raise Fail(str(e)) from None
     print(panes.hint)
+    return 0
+
+
+def cmd_team(args) -> int:
+    root = repo()
+    if args.op:
+        need = {"add": "a role", "set": "who", "remove": "who"}[args.op]
+        if not args.who:
+            raise Fail(f"say {need}, e.g. agentos team {args.op} {'\"Mobile developer\"' if args.op == 'add' else 'ID'}")
+        who = " ".join(args.who)
+        e = {"op": {"set": "change"}.get(args.op, args.op), "role" if args.op == "add" else "id": who,
+             "model": args.model, "effort": args.effort, "instructions": args.brief}
+        return cmd_send("team", json.dumps(e))
+    s = Store.peek(pick_run(root, None))
+    for m in s.get("team", []):
+        if not m.get("gone"):
+            todo = [t["title"] for t in s["tasks"] if t["owner"] == m["id"] and t["status"] != "done"]
+            print(f"{paint(m['id'].ljust(18), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'], 'dim')}"
+                  f"{'  ' + plain('; '.join(todo)) if todo else ''}")
     return 0
 
 
@@ -552,12 +644,14 @@ def main() -> None:
         leading(sp)
         sp.add_argument("--panes", action="store_true",
                         help="a live terminal pane per agent, in tmux, zellij or cmux")
+        sp.add_argument("-n", "--agents", type=int, default=0, metavar="N",
+                        help="exactly this many agents; the orchestrator decides if left out")
         sp.add_argument("-t", "--time", type=minutes, help="time budget, e.g. 90m or 3h; wraps up when it runs out")
         sp.add_argument("-y", "--yes", action="store_true", help="start without asking you to approve the plan")
         sp.add_argument("-v", "--verbose", action="store_true", help="print everything the agents say and do")
         sp.add_argument("--no-open", action="store_true", help="don't open the dashboard in a browser")
 
-    sp = sub.add_parser("run", help="plan and build something")
+    sp = sub.add_parser("run", help="plan and build something; without a goal, opens a window to talk to the orchestrator")
     sp.add_argument("goal", nargs="*", help="what to build")
     sp.add_argument("-f", "--file", help="read the goal from a file, such as the hackathon brief")
     running(sp)
@@ -566,6 +660,12 @@ def main() -> None:
     running(sp)
     sp = sub.add_parser("say", help="message the orchestrator of the active run")
     sp.add_argument("text", nargs="+")
+    sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID")
+    sp.add_argument("op", nargs="?", choices=("add", "set", "remove"))
+    sp.add_argument("who", nargs="*", help="the new agent's role, or an existing one's id")
+    sp.add_argument("-m", "--model", help="which agent does the work: opus, astra, grok, ...")
+    sp.add_argument("-e", "--effort", choices=("low", "medium", "high"))
+    sp.add_argument("-b", "--brief", help="standing instructions for this agent")
     sp = sub.add_parser("panes", help="open a live terminal pane per agent for the active run")
     sp.add_argument("kind", nargs="?", default="auto", choices=("auto", *MULTIPLEXERS))
     sp = sub.add_parser("watch", help="follow one agent's work in this terminal")
@@ -589,9 +689,9 @@ def main() -> None:
     system.setup_console()
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
-    args = p.parse_args()
+    args = p.parse_args(sys.argv[1:] or ["run"])
     commands = {"run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "ui": cmd_ui,
-                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "pre-push": cmd_pre_push,
+                "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
                 "say": lambda a: cmd_send("message", " ".join(a.text)), "stop": lambda a: cmd_send("stop")}
     try:

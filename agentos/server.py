@@ -31,6 +31,8 @@ class Dashboard:
 
     def __init__(self, store: Store, port: int, send=None):
         self.token = secrets.token_urlsafe(16)
+        self.store, self.send = store, send  # both change when one window goes from run to run
+        self.lobby: dict | None = None  # set while waiting for a goal: who can lead, and who is going to
         dash = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -64,17 +66,19 @@ class Dashboard:
                     since = max(0, int(parse_qs(url.query).get("since", ["0"])[0]))
                 except ValueError:
                     since = 0
+                store = dash.store
                 events = store.events[since:since + 2000]
-                body = f'{{"live":{json.dumps(send is not None)},"state":{store.snapshot},"events":{json.dumps(events)}}}'
+                body = f'{{"live":{json.dumps(dash.send is not None)},"lobby":{json.dumps(dash.lobby)},"state":{store.snapshot},"events":{json.dumps(events)}}}'
                 self.reply(200, body.encode())
 
             def do_POST(self):
                 if not self.allowed():
                     return
-                kind = {"/api/message": "message", "/api/approve": "approve", "/api/stop": "stop"}.get(self.path)
-                if not kind:
+                kind = {"/api/message": "message", "/api/approve": "approve", "/api/stop": "stop",
+                        "/api/lead": "lead", "/api/team": "team", "/api/size": "size"}.get(self.path)
+                if not kind or (kind in ("lead", "size") and not dash.lobby):
                     return self.reply(404, b"{}")
-                if send is None:
+                if dash.send is None:
                     return self.reply(409, b'{"error":"this run is not active"}')
                 try:
                     size = min(int(self.headers.get("Content-Length") or 0), 100_000)
@@ -83,7 +87,7 @@ class Dashboard:
                     return self.reply(400, b'{"error":"bad request"}')
                 if kind == "message" and not text:
                     return self.reply(400, b'{"error":"empty message"}')
-                send(kind, text)
+                dash.send(kind, text)
                 self.reply(200, b"{}")
 
         for candidate in [*range(port, port + 20), 0]:
