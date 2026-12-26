@@ -78,6 +78,7 @@ jobs:
       - name: What every real service says to a wrong key
         if: "!cancelled()"
         run: |
+          for path in responses chat/completions models; do echo "$path"; node tests/phone_lender.mjs headers https://api.openai.com/v1/$path sk-wrong; node tests/phone_lender.mjs headers https://api.openai.com/v1/$path; done
           node tests/phone_lender.mjs check | tee said.txt
           python -c "from agentos import keys; [print(n, keys.works(n, 'sk-wrong') or 'took it') for n in keys.SERVICES]" | tee also.txt
           [ "$(grep -c ' auth: ' said.txt)" = 16 ] && [ "$(grep -c 'accept this key' also.txt)" = 8 ]

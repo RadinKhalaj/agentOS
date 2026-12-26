@@ -1,5 +1,5 @@
 // Runs the phone app's worker without a screen: link, provider, API address, key, models. In Node, or with AGENTOS_BROWSER=chromium or webkit
-// in a real browser, from an address of its own like the real one. With only "check", asks every service what it says to a wrong key.
+// in a real browser, from an address of its own like the real one. With only "check", asks every service what it says to a wrong key; with "headers" and an address, what it lets browsers do.
 import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import { readFileSync } from "node:fs"
@@ -32,6 +32,15 @@ async function go(work, args, say) {
 }
 
 const say = text => process.stdout.write(text + "\n")
+if (args[0] === "headers") {  // what a service lets a browser do: address, key
+  const show = async (method, headers, body) => {
+    const r = await fetch(args[1], { method, headers: { Origin: "https://example.com", ...headers }, body })
+    say(`${method} ${r.status} ${JSON.stringify([...r.headers].filter(([k]) => k.startsWith("access-control")))} ${(await r.text()).slice(0, 200).replace(/\s+/g, " ")}`)
+  }
+  await show("OPTIONS", { "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type" })
+  await show("POST", { "Content-Type": "application/json", ...args[2] && { Authorization: "Bearer " + args[2] } }, "{}")
+  process.exit(0)
+}
 if (!browser) {
   await go(await import("../docs/work.js"), args, say)
 } else {
