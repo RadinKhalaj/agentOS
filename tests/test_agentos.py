@@ -1473,7 +1473,7 @@ class ConnectTests(Base):
 
 
 class PhoneTests(Base):
-    """The Android app's own code, working for a real session. Its screens are tried in an emulator, by CI."""
+    """The phone apps' own code, working for a real session. Their screens are tried in an emulator and a simulator, by CI."""
     shared = LendTests.shared
 
     @classmethod
@@ -1483,6 +1483,9 @@ class PhoneTests(Base):
         if on_phone := os.environ.get("AGENTOS_PHONE_DEX"):  # already on an emulator, where Android's own Java runs it
             cls.host = "10.0.2.2"  # this computer, seen from there
             cls.java = [shutil.which("adb"), "shell", f"CLASSPATH={on_phone}", "app_process", "/", "io.github.radinkhalaj.agentos.PhoneLender"]
+            return
+        if app := os.environ.get("AGENTOS_PHONE_APP"):  # the iPhone app's worker, built for a Mac from PhoneLender.swift
+            cls.java = [app]
             return
         jar = os.environ.get("AGENTOS_JSON_JAR", "")  # org.json, which Android has built in
         if not jar or not shutil.which("javac"):

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme version="1.7">
+   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A6E000000000000000000016" BuildableName="AgentOS.app" BlueprintName="AgentOS" ReferencedContainer="container:AgentOS.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction>
+   <TestAction buildConfiguration="Debug"><Testables><TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A6E000000000000000000019" BuildableName="UITests.xctest" BlueprintName="UITests" ReferencedContainer="container:AgentOS.xcodeproj"/></TestableReference></Testables></TestAction>
+   <LaunchAction buildConfiguration="Debug"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A6E000000000000000000016" BuildableName="AgentOS.app" BlueprintName="AgentOS" ReferencedContainer="container:AgentOS.xcodeproj"/></BuildableProductRunnable></LaunchAction>
+   <ArchiveAction buildConfiguration="Release"/>
+</Scheme>

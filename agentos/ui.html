@@ -488,7 +488,7 @@ $("home").onclick = () => { leaving = true; if (home) location.href = home; else
 addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.status !== "idle" && !leaving) e.preventDefault() })
 
 /* ---- working together ---- */
-const inPhone = navigator.userAgent.includes("AgentOSPhone")  // our Android app, which has its own screen for keys
+const inPhone = navigator.userAgent.includes("AgentOSPhone")  // our phone app, which has its own screen for keys
 const guest = () => role ? role !== "host" : location.protocol === "https:" || !["127.0.0.1", "localhost"].includes(location.hostname)
 let sharebusy = false
 function sharing() {
