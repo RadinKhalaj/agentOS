@@ -14,7 +14,11 @@ final class Walk: XCTestCase {
 
     private func write(_ text: String, _ field: XCUIElement) {
         XCTAssert(field.waitForExistence(timeout: 60))
-        field.tap()
+        for _ in 0..<5 {  // a simulator that has just started can miss a tap, and typing without focus fails the test
+            field.tap()
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+            if XCTWaiter().wait(for: [ready], timeout: 6) == .completed { break }
+        }
         field.typeText(text)
     }
 
