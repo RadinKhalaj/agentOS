@@ -173,6 +173,11 @@ def _units() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
 
 
+def log() -> Path:
+    """What the last scheduled ones printed, on macOS. systemd keeps that itself."""
+    return system.cache_dir() / "maintenance.log"
+
+
 def _has_systemd() -> bool:
     return bool(shutil.which("systemctl")) and subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, timeout=20).returncode == 0
 
@@ -200,7 +205,8 @@ def _install(key: str, argv: list[str], every: str, hour: int, minute: int, day:
         path.parent.mkdir(parents=True, exist_ok=True)
         when = {"Hour": hour, "Minute": minute, **({} if every == "day" else {"Weekday": (DAYS.index(day) + 1) % 7})}
         with path.open("wb") as f:
-            plistlib.dump({"Label": path.stem, "ProgramArguments": argv, "StartCalendarInterval": when, "ProcessType": "Background"}, f)
+            plistlib.dump({"Label": path.stem, "ProgramArguments": argv, "StartCalendarInterval": when, "ProcessType": "Background",
+                            "StandardOutPath": str(log()), "StandardErrorPath": str(log())}, f)
         subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{path.stem}"], capture_output=True, timeout=30)
         _run("launchctl", "bootstrap", f"gui/{os.getuid()}", str(path))
     elif _has_systemd():
@@ -237,7 +243,7 @@ def _uninstall(key: str) -> None:
 
 
 def _powershell(script: str, **env: str) -> str:
-    p = subprocess.run(["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; " + script],
+    p = subprocess.run(["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; " + script + "; exit 0"],  # finding nothing isn't a failure
                        env={**os.environ, **env}, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=120)
     if p.returncode:
         raise ScheduleError(f"Windows said no: {p.stderr.strip()[-400:]}")

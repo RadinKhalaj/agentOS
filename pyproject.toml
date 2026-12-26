@@ -14,7 +14,8 @@ dependencies = []
 agentos = "agentos.cli:main"
 
 [tool.setuptools]
-packages = ["agentos"]
+packages = ["agentos", "agentos.teams"]
 
 [tool.setuptools.package-data]
-agentos = ["ui.html", "board.js", "board.css", "home.html", "icon.ico", "icon.icns", "icon.png", "teams/*.toml"]
+agentos = ["ui.html", "board.js", "board.css", "home.html", "icon.ico", "icon.icns", "icon.png"]
+"agentos.teams" = ["*.toml"]

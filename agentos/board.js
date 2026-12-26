@@ -350,7 +350,7 @@ function project_() {
   out.push(card("Maintenance by itself", s ? `every ${s.every === "day" ? "day" : s.day} at ${s.at}` : "off", el("p", "", "It checks the project like above. If something needs fixing, a team does that on a branch of its own, tested and reviewed. You're told, and nothing reaches your branch until you accept it. The team uses your model accounts, up to the limits in your settings, and this computer has to be on."),
     el("div", "pick", field("How often", every), now_ === "week" && field("On", on), now_ !== "never" && field("At", when), save)))
   const box = el("input"); box.type = "checkbox"; box.checked = d.pulls; box.disabled = !d.repo && !d.pulls || !!board.doing; box.dataset.k = "pulls"; box.onchange = () => ask_({ op: "pulls", on: box.checked })
-  out.push(card("Pull requests", "", el("label", "hold", box, "Open a pull request after every finished run"), el("p", "facts", d.repo ? `What the orchestrator approved is pushed to a new branch on ${d.repo} and opened as a pull request, as you and without asking first. While one is open, the next run's work is added to it. You merge it yourself.` : "This project isn't on GitHub yet. Add it as origin first."),
+  out.push(card("Pull requests", "", el("label", "hold", box, "Open a pull request after every finished run"), el("p", "facts", d.repo ? `What the orchestrator approved is pushed to a new branch on ${d.repo} and opened as a pull request, as you and without asking first. While one is open, the next run's work is added to it. You merge it yourself.` : d.no_repo[0].toUpperCase() + d.no_repo.slice(1)),
     d.pull && Object.assign(el("a", "", "The last one"), { href: d.pull.url, target: "_blank", rel: "noopener noreferrer" })))
   return out
 }

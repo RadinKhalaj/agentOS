@@ -32,6 +32,7 @@ from agentos.memory import Memory, Record
 from agentos.orchestrator import Orchestrator, Store, chains, edit_team, new_state, new_task, overlap, runs_dir
 from agentos.server import Dashboard, Server
 
+NODE = shutil.which("node")  # before tests change where programs are looked for
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
@@ -2360,7 +2361,7 @@ class PhoneTests(Base):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        if not shutil.which("node"):
+        if not NODE:
             raise unittest.SkipTest("needs Node.js")
 
     def claude(self, answer):
@@ -2457,7 +2458,7 @@ class PhoneTests(Base):
         return self.serve(Api)
 
     def phone(self, link, api, key="sk-ant-mine", models="claude-opus-5-6", provider="anthropic"):
-        p = subprocess.Popen([shutil.which("node"), str(Path(__file__).with_name("phone_lender.mjs")), link, provider, api, key, models], stdout=subprocess.PIPE,
+        p = subprocess.Popen([NODE, str(Path(__file__).with_name("phone_lender.mjs")), link, provider, api, key, models], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, encoding="utf-8", env={**os.environ, "NODE_TLS_REJECT_UNAUTHORIZED": "0"})
         self.addCleanup(p.stdout.close)
         self.addCleanup(p.wait)
@@ -2624,7 +2625,7 @@ class PhoneTests(Base):
             const p = new Project([{ path: "a", data: btoa("one\\r\\ntwo\\r\\nend\\r\\n") }])
             p.edit("a", "one\\ntwo", "1\\n2\\n3", false); p.edit("a", "end", "$&", false)
             process.stdout.write(JSON.stringify(p.text("a")))"""
-        p = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], cwd=Path(__file__).parent.parent, capture_output=True, encoding="utf-8")
+        p = subprocess.run([NODE, "--input-type=module", "-e", script], cwd=Path(__file__).parent.parent, capture_output=True, encoding="utf-8")
         self.assertEqual(json.loads(p.stdout or p.stderr), "1\r\n2\r\n3\r\n$&\r\n")
 
     def test_what_a_phone_refuses(self):
@@ -3221,6 +3222,15 @@ class ProjectTests(Base):
             self.assertEqual((len(branches()), self.git("rev-parse", s["pull"]["branch"], cwd=bare)), (2, s["approved_sha"]))
             self.assertIn("# add c", open_[7]["body"])
         self.assertEqual(self.git("log", "-1", "--format=%s", "main", cwd=bare), "Initial commit")  # never your own branch
+
+    def test_pull_requests_are_for_github_only(self):
+        with self.assertRaisesRegex(pulls.PullError, "isn't on GitHub yet"):
+            pulls.where(self.root)
+        self.git("remote", "add", "origin", "git@gitlab.com:team/app.git")
+        with self.assertRaisesRegex(pulls.PullError, "gitlab.com"):
+            pulls.where(self.root)
+        self.git("remote", "set-url", "origin", "https://github.acme.com/team/app.git")
+        self.assertEqual(pulls.where(self.root), "github.acme.com/team/app")
 
     def test_a_pull_request_without_a_login_is_a_link(self):
         LendTests.remote(self)

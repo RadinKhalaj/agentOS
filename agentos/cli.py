@@ -943,9 +943,7 @@ def maintenance(root: Path, args) -> int:
 def cmd_pulls(args) -> int:
     root = repo()
     if args.how == "on":
-        repo_ = g.remote_repo(root)
-        if not repo_:
-            raise Fail("this project isn't on GitHub yet. Add it as `origin` first")
+        repo_ = pulls.where(root)
         pulls.change(root, pull_requests=True)
         print(f"From now on, every finished and approved run is pushed to {repo_} as a branch, and a pull request is opened, as you and without asking.")
         if not pulls.token(repo_.split("/")[0]):

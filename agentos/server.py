@@ -398,8 +398,8 @@ class Dashboard:
                 self.checking = "starting"
                 threading.Thread(target=self._look, daemon=True).start()
         elif op == "pulls":
-            if d.get("on") and not g.remote_repo(root):
-                raise pulls.PullError("this project isn't on GitHub yet. Add it as `origin` first")
+            if d.get("on"):
+                pulls.where(root)
             pulls.change(root, pull_requests=bool(d.get("on")))
         elif op == "schedule":
             if d.get("every") in ("day", "week"):
@@ -421,8 +421,12 @@ class Dashboard:
         elif op:
             raise ValueError("unknown request")
         past = health.history(root)
+        try:
+            repo, no_repo = pulls.where(root), ""
+        except pulls.PullError as e:
+            repo, no_repo = "", str(e)
         return {"now": past[-1] if past else None, "state": health.overall(past[-1] if past else None), "goal": health.goal(past[-1]) if past and health.todo(past[-1]) else "",
-                "past": [{"t": h["t"], "state": health.overall(h), **h["numbers"]} for h in past], "checking": self.checking, "repo": g.remote_repo(root),
+                "past": [{"t": h["t"], "state": health.overall(h), **h["numbers"]} for h in past], "checking": self.checking, "repo": repo, "no_repo": no_repo,
                 "pulls": pulls.settings(root).get("pull_requests") is True, "pull": pulls.settings(root).get("pull"), "schedule": pulls.settings(root).get("maintenance"),
                 "waiting": maintain.summary(root)}
 

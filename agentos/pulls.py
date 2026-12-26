@@ -93,6 +93,16 @@ def _ask(host: str, key: str, method: str, path: str, body: dict | None = None):
         raise PullError(f"GitHub can't be reached: {getattr(e, 'reason', None) or e}") from None
 
 
+def where(root: Path) -> str:
+    """The project's repository on GitHub, or on a company's own GitHub, as "host/owner/name"."""
+    repo = g.remote_repo(root)
+    if not repo:
+        raise PullError("this project isn't on GitHub yet. Add it as `origin` first")
+    if re.search(r"(^|\.)(gitlab|bitbucket|codeberg|gitea|sr|dev\.azure|visualstudio)\.", repo.split("/")[0]):
+        raise PullError(f"this only works with GitHub, and this project is on {repo.split('/')[0]}")
+    return repo
+
+
 def _push(root: Path, sha: str, branch: str) -> str:
     """Empty if it worked, else why not."""
     try:
@@ -117,9 +127,7 @@ def words(s: dict) -> tuple[str, str]:
 def open_for(root: Path, s: dict) -> dict:
     """Push a finished run and open its pull request, or add it to the one that is still open.
     Returns {"url", "number", "branch", "added"}. Without a login for GitHub's own API, `url` is the page that opens it with one press."""
-    repo = g.remote_repo(root)
-    if not repo:
-        raise PullError("this project isn't on GitHub yet. Add it as `origin` first")
+    repo = where(root)
     host, path = repo.split("/", 1)
     sha, base = s["approved_sha"], s["base_branch"]
     if not sha or sha not in g.approved(root):
