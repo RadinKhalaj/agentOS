@@ -49,6 +49,7 @@ public final class Work extends Service {
 
         void end() {
             over = true;
+            if (watching == null) return;  // we hadn't joined yet
             watching.interrupt();
             Lender l = lender;
             if (l == null) return;
