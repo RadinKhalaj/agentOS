@@ -145,6 +145,19 @@ final class Store {
         sessions(all);
     }
 
+    /** The session whose page is open. "" once they leave the page themselves. */
+    synchronized void inside(String link) { put("inside", link); }
+
+    /** The session to go back into after Android ended the app, which it does with every app that was using a service it restarts.
+        Not over and over, in case the page is what ends it. */
+    synchronized String back() {
+        long now = System.currentTimeMillis(), last = prefs.getLong("back", 0);
+        String link = get("inside");
+        if (link.isEmpty() || now >= last && now - last < 10_000) return "";
+        prefs.edit().putLong("back", now).apply();
+        return link;
+    }
+
     synchronized void forget(String link) {
         List<JSONObject> all = sessions();
         all.removeIf(s -> is(s, link));

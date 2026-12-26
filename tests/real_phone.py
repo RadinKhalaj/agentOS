@@ -119,6 +119,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         wait("the page is started again", lambda: (p := page()) and not set(p) & set(before))
         see("Use my API keys")
         assert adb("shell", "pidof", APP).split() == app, "the app was ended too"
+        # It also ends the whole app when a service that the app uses is restarted. That leads back into the session.
+        adb("shell", "kill", "-9", *app)
+        wait("the app is started again", lambda: (p := adb("shell", "pidof", APP, check=False).split()) and p != app)
+        see("Use my API keys")
+        noted("Connected to Ana")
         assert [p.name for p in dash.share.guests.values()] == ["Bo"], dash.share.guests
 
     # Keys are entered in the app, not on the host's page. A wrong one is turned down by the real services.

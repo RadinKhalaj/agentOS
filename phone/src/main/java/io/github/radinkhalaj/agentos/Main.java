@@ -14,7 +14,12 @@ import org.json.JSONObject;
 public final class Main extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state == null) shared(getIntent());
+        if (state == null) {
+            shared(getIntent());
+            return;
+        }
+        String link = new Store(this).back();
+        if (!link.isEmpty()) open(link);
     }
 
     @Override protected void onNewIntent(Intent intent) {

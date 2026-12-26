@@ -69,6 +69,12 @@ public final class Session extends Activity {
         web.loadUrl("about:blank");  // otherwise only the part after # changes, and the page stays
         web.loadUrl(host.url());
         Work.start(this, host.url());
+        new Store(this).inside(host.url());
+    }
+
+    @Override protected void onPause() {
+        if (isFinishing()) new Store(this).inside("");  // they went back
+        super.onPause();
     }
 
     @Override protected void onStart() { super.onStart(); visible = true; }
@@ -101,6 +107,7 @@ public final class Session extends Activity {
                 Host now = new Host(url);
                 if (!now.base.equals(host.base) || now.token.equals(host.token)) return;
                 new Store(Session.this).know(host.url(), "own", now.url());
+                new Store(Session.this).inside(now.url());
                 host = now;
                 Work.start(Session.this, now.url());
             } catch (Host.Refused e) {
