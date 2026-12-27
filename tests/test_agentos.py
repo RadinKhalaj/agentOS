@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import faulthandler
 import hashlib
 import http.server
 import io
@@ -1724,6 +1725,33 @@ class FileTests(Base):
         self.assertEqual(put(host, "x.txt")[0], 400)
         self.assertEqual(len(list((self.root / files.PLACE).iterdir())), 2)
 
+    def test_whoever_is_refused_gets_to_hear_why(self):
+        """Hanging up on someone who is still sending can cost them the answer, on Windows at least. So it only comes when everything is in."""
+        self.make()
+        dash = Dashboard(self.store, 0, None, again=self.root / ".agentos" / "live.json")  # nothing can be sent to this one
+        self.addCleanup(dash.close)
+        app = desktop.App()
+        self.addCleanup(app.close)
+
+        def send(at, path, token, size, wait=0.3):
+            with socket.create_connection(("127.0.0.1", int(at.rsplit(":", 1)[1])), timeout=10) as s:
+                s.sendall(f"POST {path} HTTP/1.0\r\nX-Token: {token}\r\nX-File: a.txt\r\nContent-Length: {size}\r\n\r\n".encode())
+                s.settimeout(wait)
+                early = False
+                with contextlib.suppress(TimeoutError):
+                    early = bool(s.recv(1, socket.MSG_PEEK))
+                s.settimeout(10)
+                if not early:
+                    s.sendall(b"x" * size)
+                return early, s.makefile("rb").read().decode()
+        for at, path, token, size, code, why in (
+                (dash.base, "/api/upload", dash.token, 3, 400, "not active"), (dash.base, "/api/upload", dash.token, 30_000_000, 400, "not active"), (dash.base, "/api/message", dash.token, 200_000, 400, "bad request"),
+                (dash.base, "/api/upload", "wrong", 90_000, 403, "bad token"), (app.base, "/api/new", "wrong", 9000, 403, "bad token")):
+            early, answer = send(at, path, token, size)
+            self.assertEqual((early, answer.split()[1]), (False, str(code)), (path, size))
+            self.assertIn(why, answer)
+        self.assertEqual([send(dash.base, "/api/upload", who, size, wait=20)[0] for who, size in (("wrong", 200_000), (dash.token, 200_000_000))], [True, True])  # there are limits
+
     def test_from_the_terminal(self):
         pdf, text = self.root.parent / "brief.pdf", self.root.parent / "more.txt"
         pdf.write_bytes(b"%PDF\xff\xfe")
@@ -2091,8 +2119,12 @@ class ShareTests(Base):
         trust = ssl.create_default_context(cafile=share.certificate()[0]) if base.startswith("https://127.") else None
         if trust:
             trust.check_hostname = False
-        with urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trust)).open(req, timeout=10) as r:
-            return json.loads(r.read())
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trust)).open(req, timeout=10) as r:
+                return json.loads(r.read())
+        except TimeoutError:
+            faulthandler.dump_traceback()  # what is everybody waiting for?
+            raise
 
     def enter(self, link, name):
         """What the page does first: swap the link for a key of one's own."""
@@ -2186,6 +2218,7 @@ class ShareTests(Base):
         self.assertEqual(self.call(dash.url, "/api/state", name="")["share"]["mode"], "off")
         with mock.patch("agentos.share.lan_address", return_value="127.0.0.1"):
             self.assertIn("isn't on a network", self.call(dash.url, "/api/share", "wifi")["error"])
+        share.certificate()  # already, because the first start of openssl can take longer than we wait for an answer
         with mock.patch("agentos.share.lan_address", return_value="localhost"):
             links = self.call(dash.url, "/api/share", "wifi")
         # By number, like real links: Windows spends seconds on "localhost", and people who are quiet that long aren't "here".

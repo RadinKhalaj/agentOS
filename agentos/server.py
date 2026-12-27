@@ -48,6 +48,18 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+class Sent:
+    """What comes with a request, and how much of it is still to come."""
+
+    def __init__(self, stream, size: int):
+        self.stream, self.left = stream, size
+
+    def read(self, most: int) -> bytes:
+        data = self.stream.read(min(most, self.left))
+        self.left -= len(data)
+        return data
+
+
 ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
@@ -147,6 +159,7 @@ class Dashboard:
 
         class Handler(BaseHTTPRequestHandler):
             timeout = 30
+            role = ""  # until we know who it is
 
             def setup(self):
                 if context:  # here and not when accepting, so a slow visitor only holds up their own thread
@@ -158,6 +171,9 @@ class Dashboard:
                 pass
 
             def reply(self, code, body: bytes, ctype="application/json"):
+                if self.command == "POST" and self.sent.left <= (LIMIT if self.role else 100_000):
+                    while self.sent.read(1 << 16):  # all of it, whatever the answer is, or Windows may show them a broken connection in place of it
+                        pass
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
@@ -204,10 +220,9 @@ class Dashboard:
 
             def body(self, limit: int) -> dict | None:
                 try:
-                    size = int(self.headers.get("Content-Length") or 0)
-                    if not 0 <= size <= limit:
+                    if self.sent.left > limit:
                         raise ValueError
-                    data = json.loads(self.rfile.read(size) or b"{}")
+                    data = json.loads(self.sent.read(limit) or b"{}")
                     if isinstance(data, dict):
                         return data
                 except ValueError:
@@ -217,10 +232,6 @@ class Dashboard:
                 return None
 
             def refuse(self, why: str) -> None:
-                """Reads what they sent first, or their side may only see a broken connection."""
-                size = self.headers.get("Content-Length") or "0"
-                if size.isdigit() and int(size) <= 100_000:
-                    self.rfile.read(int(size))
                 self.close_connection = True
                 self.json({"error": why}, 403)
 
@@ -265,6 +276,8 @@ class Dashboard:
                 self.reply(200, dash.view(self.role, since, self.can, self.name))
 
             def do_POST(self):
+                size = self.headers.get("Content-Length") or "0"
+                self.sent = Sent(self.rfile, int(size) if size.isascii() and size.isdigit() else 0)
                 kind = self.path.removeprefix("/api/")
                 if kind == "join" and guests:  # the one thing a link is good for
                     d = self.body(10_000)
@@ -343,15 +356,12 @@ class Dashboard:
 
             def upload(self):
                 """A file, as it is. It belongs to a message that is sent later, which names it."""
-                size = self.headers.get("Content-Length") or ""
                 try:
                     if KINDS["message"] not in self.can:
                         raise files.Refused(f"{dash.host} hasn't given you permission for that")
                     if dash.send is None or not dash.files:
                         raise files.Refused("this run is not active")
-                    if not size.isascii() or not size.isdigit():
-                        raise files.Refused("bad request")
-                    self.json({"name": files.save(dash.files, unquote(self.headers.get("X-File", "")), self.rfile, int(size))})
+                    self.json({"name": files.save(dash.files, unquote(self.headers.get("X-File", "")), self.sent, self.sent.left)})
                 except (files.Refused, OSError) as e:
                     self.close_connection = True
                     self.json({"error": str(e) if isinstance(e, files.Refused) else f"it couldn't be saved: {e.strerror or e}"}, 400)

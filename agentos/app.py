@@ -266,11 +266,12 @@ class App:
                                                 "folder": str(Path.home() / "AgentOS")}).encode())
 
             def do_POST(self):
+                size = self.headers.get("Content-Length") or "0"
+                sent = self.rfile.read(min(int(size), 10_000)) if size.isascii() and size.isdigit() else b""  # before any answer, or Windows may show a broken connection in place of it
                 if not self.known():
                     return
                 try:
-                    d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10_000)) or b"{}")
-                    self.reply(200, json.dumps(app.act(self.path.removeprefix("/api/"), d)).encode())
+                    self.reply(200, json.dumps(app.act(self.path.removeprefix("/api/"), json.loads(sent or b"{}"))).encode())
                 except (AppError, g.GitError, ValueError, AttributeError, OSError) as e:
                     self.reply(400, json.dumps({"error": str(e)}).encode())
         return Handler
