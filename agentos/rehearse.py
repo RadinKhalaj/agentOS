@@ -26,12 +26,14 @@ from .config import Config
 from .health import BAD, GOOD, UNKNOWN, WARN, item
 from .orchestrator import new_run_id
 from .share import Tunnel
-from .viewer import HOME, PHONE, NoPicture, Viewer
+from .viewer import HOME, LATE, PHONE, NoPicture, Viewer
 
 SETUP, WAIT, PLAY = 1200, 120, 180  # seconds for setting it up, until it answers, and for something that just runs
 STRAY = 8  # seconds before we believe an address it prints that isn't the one we were told
 SLOW = 5
 UNNAMED = re.compile(r"(?i)^(vite( app)?( ?\+ ?\w+)*|react app|create next app|webpack app|parcel sandbox|new tab|document|untitled.*|svelte app|nuxt|astro|my app|)$")
+WHY = {"net::ERR_ABORTED": "the browser gets nothing it could show, or a download", "net::ERR_CONNECTION_REFUSED": "nothing answers there any more", "net::ERR_EMPTY_RESPONSE": "the answer is empty",
+       "net::ERR_TOO_MANY_REDIRECTS": "it sends the browser round in circles", "net::ERR_INTERNET_DISCONNECTED": "it goes to a page on the internet", "net::ERR_SSL_PROTOCOL_ERROR": "it goes to https, which nothing there speaks"}
 EXAMPLE = re.compile(r"(?i)(^|/)(\.?env[._-]?(example|sample|template|dist)|(example|sample)\.env)$")
 
 
@@ -171,6 +173,8 @@ def _seen(path: str, r: dict, first: bool) -> tuple[str, str, str, str]:
     """(state, what to say, details, what to ask an agent for) about a page someone looked at."""
     errors = "\n".join(r["errors"][:8])
     fix = f"In the demo, {path} is opened in a browser. "
+    if r["why"]:
+        return BAD, f"can't be opened: {WHY.get(r['why'], r['why'])}", errors, f"{fix}That doesn't work: {WHY.get(r['why'], r['why'])} ({r['why']}). Find the cause and fix it.\n\n{errors}"
     if r["status"] >= 400:
         return BAD, f"answers with HTTP {r['status']}", errors, f"{fix}It answers with HTTP {r['status']}. Find the cause and fix it.\n\n{errors}"
     if r["blank"]:
@@ -201,9 +205,12 @@ async def visit(st: Stage, folder: Path, shots: list) -> None:
 
     async def look(name: str, page: dict, title: str, **kw) -> dict:
         r = await asyncio.to_thread(viewer.look, full(page), **kw)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{name}.png").write_bytes(r.pop("png"))
-        shots.append({"file": f"{name}.png", "shows": title, "phone": name == "phone"})
+        if r["why"] == LATE and (await asyncio.to_thread(get, full(page), 15))[0]:
+            raise NoPicture("the browser doesn't answer")  # because the project does
+        if png := r.pop("png"):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{name}.png").write_bytes(png)
+            shots.append({"file": f"{name}.png", "shows": title, "phone": name == "phone"})
         return r
     try:
         await asyncio.to_thread(viewer.start)
@@ -221,14 +228,14 @@ async def visit(st: Stage, folder: Path, shots: list) -> None:
             return  # it isn't any better on a phone
         st.say("looking at it on a phone")
         r = await look("phone", pages[0], "On a phone", size=PHONE)
-        why = "stays empty" if r["blank"] else "isn't made for phones, so everything is tiny" if not r["fits"] else f"is {r['wide']} pixels wider than the screen" if r["wide"] > 2 else ""
+        why = f"can't be opened: {WHY.get(r['why'], r['why'])}" if r["why"] else "stays empty" if r["blank"] else "isn't made for phones, so everything is tiny" if not r["fits"] else f"is {r['wide']} pixels wider than the screen" if r["wide"] > 2 else ""
         st.step("phone", "On a phone", WARN if why else GOOD, why or "fits", "" if not why else "Judges often open the link on their phone.", why and f"Opened on a phone (390 pixels wide), {pages[0]['path']} {why}. Make it work there.")
         if outside:
             st.say("trying it without internet")
             names = ", ".join(outside[:6])
             r = await look("alone", pages[0], "Without internet", alone=True)
             new = [e for e in r["errors"] if e not in here["errors"]]
-            why = "stays empty" if r["blank"] else f"opens with {len(new)} error{'s' * (len(new) != 1)}" if new else ""
+            why = "can't be opened" if r["why"] else "stays empty" if r["blank"] else f"opens with {len(new)} error{'s' * (len(new) != 1)}" if new else ""
             st.step("alone", "Without internet", WARN, f"the first page {why or 'still opens. Compare the pictures'}. It gets things from {names}", "\n".join(new[:8]),
                     f"The network at the event may fail. {f'Without internet the first page {why}, because' if why else 'The first page still opens then, but'} the pages load things from {names}. Keep what they need in the project itself "
                     "(fonts, styles, scripts, pictures), and give what has to come from outside a way to go on without it, such as answers kept from before.\n\n" + "\n".join(new[:8]))

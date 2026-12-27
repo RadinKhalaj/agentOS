@@ -1,7 +1,7 @@
 /* The dashboard's Hackathon tab. Loaded after board.js, whose helpers it uses. */
 "use strict"
 const PARTS = { event: "Event", ideas: "Ideas", judges: "Judges", rehearsal: "Rehearsal", pitch: "Pitch", hand: "Hand in" }
-const ev = { part: "", form: {}, shots: {}, edit: "", at: 0, from: "" }  // `form` keeps what was typed until it's saved
+const ev = { part: "", form: {}, shots: {}, edit: "", at: 0 }  // `form` keeps what was typed until it's saved
 
 /* ---- asking for things ---- */
 async function event_(d) {
@@ -123,10 +123,10 @@ function theDemo(d) {
     out.push(card("Rehearse the demo", "", about, el("div", "acts", long(d, "Find out how it starts", async () => { forget("start."); ev.edit = ""; await event_({ op: "how" }) }, "btn go")), el("h3", "", "Or say it yourself"),
       el("div", "lines", row_("Set it up", f.setup, "What has to run once. Can be empty."), row_("Start it", f.start), row_("Opens at", f.address, "Leave it empty if it isn't a web page, but a command that shows something."), row_("Pages to look at", f.pages, "One per line, the first one first")),
       el("div", "acts", long(d, "Save and rehearse", async () => { if (await save()) await event_({ op: "rehearse" }) }), s && button("Cancel", () => { ev.edit = ""; forget("start."); board.key = ""; boardDraw() }))))
-  } else if (!s) out.push(card("Rehearse the demo", "", about, el("p", "facts", `${host} has to say first how the project is started, because that runs on their computer.`)))
+  } else if (!s) out.push(card("Rehearse the demo", "", about, el("p", "facts", "The host has to say first how the project is started, because that runs on their computer.")))
   else {
     const go = long(d, s.ok ? r ? "Rehearse again" : "Rehearse" : "Run this", async () => { if (s.ok || await event_({ op: "start", start: s })) await event_({ op: "rehearse" }) }, "btn go"); go.disabled ||= !s.ok && !d.own
-    out.push(card("Rehearse the demo", r ? `last ${day(r.t)}` : "", !r && about, known, s.needs.length > 0 && el("p", "", `It needs: ${s.needs.join("; ")}`), !s.ok && el("p", "hold", d.own ? "A model found these commands in the project. They run on this computer and not in a container, so have a look at them first." : `${host} has to look at these commands first.`),
+    out.push(card("Rehearse the demo", r ? `last ${day(r.t)}` : "", !r && about, known, s.needs.length > 0 && el("p", "", `It needs: ${s.needs.join("; ")}`), !s.ok && el("p", "hold", d.own ? "A model found these commands in the project. They run on this computer and not in a container, so have a look at them first." : "The host has to look at these commands first."),
       el("div", "acts", go, d.own && button("Change the commands", () => { ev.edit = "start"; board.key = ""; boardDraw() }))))
   }
   if (r) {
@@ -134,9 +134,13 @@ function theDemo(d) {
     out.push(el("div", "cols", card(r.ok ? "It went well" : "It went wrong", r.now ? "with what is there now" : "the project has changed since", el("ul", "checks", ...r.steps.map(row)), el("div", "acts", r.goal && may("chat") && button("Have the team put this right", () => forTeam(r.goal), "btn go"))),
       r.shots.length ? card("What a judge sees", "", el("div", "shots", ...r.shots.map(x => picture(r.id, x)))) : null))
   }
-  if (s?.ok || on) out.push(card("Put it online", "", el("p", "", "The project runs on this computer, at an address anyone can open. For judges who want to try it themselves. It's gone when you stop it or close AgentOS."),
-    on ? on.url ? el("div", "online", on.qr && code(on.qr), el("div", "", Object.assign(el("a", "", on.url), { href: on.url, target: "_blank", rel: "noopener noreferrer" }), el("p", "facts", "Judges can point their phone's camera at the code."), el("div", "acts", button("Copy the link", b => copy(on.url, b)), d.own && button("Take it off", () => event_({ op: "offline" }))))) : el("p", "facts", on.says || "Starting") : el("div", "acts", button("Put it online", () => event_({ op: "online" })))))
-  if (!d.own && out.at(-1)?.querySelector("button")) for (const b of out.at(-1).querySelectorAll("button")) if (b.textContent === "Put it online") b.disabled = true
+  if (s?.ok || on) {
+    const off = text => d.own && button(text, () => event_({ op: "offline" }))
+    out.push(card("Put it online", "", el("p", "", `The project runs on ${d.own ? "this" : "the host's"} computer, at an address anyone can open. For judges who want to try it themselves. It's gone when ${d.own ? "you stop it or close" : "the host stops it or closes"} AgentOS.`),
+      !on ? d.own ? el("div", "acts", button("Put it online", () => event_({ op: "online" }))) : el("p", "facts", "Only the host can do this.")
+        : !on.url ? el("div", "acts", el("span", "facts", on.says ? on.says[0].toUpperCase() + on.says.slice(1) : "Starting"), off("Stop"))
+          : el("div", "online", on.qr && code(on.qr), el("div", "", Object.assign(el("a", "", on.url), { href: on.url, target: "_blank", rel: "noopener noreferrer" }), el("p", "facts", "Judges can point their phone's camera at the code."), el("div", "acts", button("Copy the link", b => copy(on.url, b)), off("Take it off"))))))
+  }
   return out
 }
 
@@ -158,7 +162,7 @@ function thePitch(d) {
   out.push(el("div", "cols",
     card("What to say", `${clock_(total)} of ${clock_(Math.round(d.event.demo * 60))}`, el("ol", "script", ...k.script.map(p => { const li = el("li", "", el("time", "", clock_(at)), el("div", "", el("p", "", p.say), el("small", "", "Show: " + p.show))); at += p.seconds; return li })), k.backup && el("p", "facts", "If something fails: " + k.backup),
       el("div", "acts", may("chat") && button("Change it", () => { ev.edit = "kit"; board.key = ""; boardDraw() }), button("Copy the script", b => copy(k.pitch, b)))),
-    card("What to hand in", k.title, k.tagline && el("p", "", el("b", "", k.tagline)), el("div", "story", ...paragraphs(k.story)), k.built_with.length && el("p", "facts", "Built with " + k.built_with.join(", ")),
+    card("What to hand in", k.title, k.tagline && el("p", "", el("b", "", k.tagline)), el("div", "story", ...paragraphs(k.story)), k.built_with.length > 0 && el("p", "facts", "Built with " + k.built_with.join(", ")),
       el("div", "acts", button("Copy the text", b => copy(k.submission, b)), button("Download it", () => save_("submission.md", k.submission))))))
   if (k.asked.length) out.push(card("What they may ask", "think of your answer first, then open theirs", ...k.asked.map(q => el("details", "asked", el("summary", "", q.question), el("p", "", q.answer)))))
   return out

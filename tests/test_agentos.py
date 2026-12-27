@@ -27,7 +27,7 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import adapters, audit, booth, coach, faults, files, hackathon, health, history, lend, machines, maintain, notices, packs, panes, pulls, push, qr, rehearse, sandbox, server, share, simulate, system
+from agentos import adapters, audit, booth, coach, faults, files, hackathon, health, history, lend, machines, maintain, notices, packs, panes, pulls, push, qr, rehearse, sandbox, server, share, simulate, system, viewer
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -3491,6 +3491,14 @@ class HackathonTests(Base):
         self.assertEqual(hackathon.event(self.root)["name"], "One")
         self.assertEqual(hackathon.save(self.root, {"name": "Two", "ends": time.time() + 9900})["since"], first["since"])  # the same event, corrected
         self.assertEqual(hackathon.event(self.root)["name"], "Two")
+        file = self.root / ".agentos" / "hackathon.json"
+        was, other = file.stat(), self.tmp / "other.json"  # someone else writes it, in the same moment
+        other.write_text(file.read_text().replace("Two", "Six"))
+        os.utime(other, ns=(was.st_atime_ns, was.st_mtime_ns))
+        os.replace(other, file)
+        self.assertEqual(hackathon.event(self.root)["name"], "Six")
+        with mock.patch.object(system, "read", side_effect=PermissionError), self.assertRaises(PermissionError):
+            hackathon.update(self.root, handed=["x"])  # rather than forgetting everything else
         hackathon.update(self.root, event={**first, "ends": time.time() - 5})
         time.sleep(0.02)
         self.assertGreater(hackathon.save(self.root, {"name": "Next", "ends": time.time() + 9000})["since"], first["since"])
@@ -3742,6 +3750,38 @@ def free_port():
         return s.getsockname()[1]
 
 
+SERVE = """import http.server, os, socketserver, sys, threading, time
+
+
+class Pages(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/round":
+            self.send_response(302)
+            self.send_header("Location", "/round")
+            self.end_headers()
+        elif self.path == "/never":
+            time.sleep(60)
+        else:
+            super().do_GET()
+
+
+class Server(socketserver.ThreadingTCPServer):
+    daemon_threads, allow_reuse_address = True, os.name != "nt"
+
+
+with Server(("127.0.0.1", int(sys.argv[1])), Pages) as server:
+    if len(sys.argv) > 2:
+        threading.Timer(float(sys.argv[2]), os._exit, (0,)).start()
+    server.serve_forever()
+"""
+
+
+def serving(tmp, port, seconds=""):
+    """A command that serves the folder it's started in. Python's own first looks up the computer's name, which can take half a minute on a Mac."""
+    (tmp / "serve.py").write_text(SERVE)
+    return f'"{Path(sys.executable).as_posix()}" "{(tmp / "serve.py").as_posix()}" {port} {seconds}'.strip()
+
+
 class RehearsalTests(Base):
     """The demo, gone through with real commands, and with a real browser where there is one."""
     PAGE = "<!doctype html><title>Second Fridge</title><meta name=viewport content='width=device-width'><h1>Hello judges</h1><p>text"
@@ -3750,7 +3790,7 @@ class RehearsalTests(Base):
     def setUp(self):
         super().setUp()
         self.port = free_port()
-        self.serve = f'"{sys.executable}" -m http.server {self.port} --bind 127.0.0.1'
+        self.serve = serving(self.tmp, self.port)
         self.address = f"http://127.0.0.1:{self.port}"
         if BROWSER and hasattr(os, "geteuid") and not os.geteuid():
             os.environ["AGENTOS_BROWSER_FLAGS"] = "--no-sandbox"  # Chrome won't run as root without that
@@ -3802,9 +3842,9 @@ class RehearsalTests(Base):
 
     def test_it_says_that_it_is_somewhere_else(self):
         other = free_port()
-        self.commit(index_DOT_html=self.PAGE, s_DOT_py=f"import http.server\nprint('Local: http://localhost:{other}/', flush=True)\nhttp.server.ThreadingHTTPServer(('127.0.0.1', {other}), http.server.SimpleHTTPRequestHandler).serve_forever()")
+        self.commit(index_DOT_html=self.PAGE)
         with mock.patch.object(rehearse, "STRAY", 0):
-            d, steps = self.rehearse(start=f'"{sys.executable}" s.py', address=self.address)
+            d, steps = self.rehearse(start=f"echo 'Local: http://localhost:{other}/'; {serving(self.tmp, other)}", address=self.address)
         self.assertTrue(d["ok"], steps)
         self.assertIn(f"answers at http://localhost:{other}, not at {self.address}", steps["Start it"]["says"])
         self.assertEqual(hackathon.load(self.root)["start"]["address"], f"http://localhost:{other}")
@@ -3852,9 +3892,16 @@ class RehearsalTests(Base):
         self.assertEqual([(s["file"], s["phone"]) for s in d["shots"]], [("1.png", False), ("2.png", False), ("phone.png", True), ("alone.png", False)])
         for s in d["shots"]:
             self.assertTrue((self.root / ".agentos" / "rehearsals" / d["id"] / s["file"]).read_bytes().startswith(b"\x89PNG"))
-        d, steps = self.rehearse(True, address=self.address, pages=["/wide.html"])
+        real = rehearse.get
+        with mock.patch.object(viewer, "LOAD", 3), mock.patch.object(rehearse, "get", lambda url, wait=60: real(url, min(wait, 3))):
+            d, steps = self.rehearse(True, address=self.address, pages=["/wide.html", "/round", "/never"])
         self.assertIn("isn't made for phones", steps["On a phone"]["says"])
         self.assertEqual((steps["Without internet"]["state"], steps["Open /wide.html"]["state"]), ("good", "warn"))  # it has no title
+        self.assertEqual([steps[f"Open {x}"]["says"] for x in ("/round", "/never")], ["can't be opened: it sends the browser round in circles", f"can't be opened: {viewer.LATE}"])
+        self.assertEqual((d["ok"], [s["file"] for s in d["shots"]]), (False, ["1.png", "phone.png"]))
+        with mock.patch.object(viewer.Viewer, "look", side_effect=viewer.NoPicture("the browser stopped")):
+            _, steps = self.rehearse(True, address=self.address)
+        self.assertEqual((steps["Pictures"]["state"], steps["Pictures"]["says"]), ("unknown", "there are no more: the browser stopped"))  # which says nothing about the project
 
     def test_open_to_everyone(self):
         self.commit(index_DOT_html=self.PAGE)
@@ -3877,9 +3924,7 @@ class RehearsalTests(Base):
             self.assertEqual((seen, asked), (["https://some-words.trycloudflare.com", 200], [(self.address, ("--http-host-header", f"127.0.0.1:{self.port}"))]))
             self.assertEqual((rehearse.answers(self.address), len(self.git("worktree", "list").splitlines())), (False, 1))
             for how, why in (({"start": "true"}, "doesn't serve any pages"), ({"start": "echo no; exit 1", "address": self.address}, "ends right away\nno"),
-                             ({"start": f"(sleep 2; kill $$) & {self.serve}", "address": self.address}, "it stopped by itself")):
-                if "kill" in how["start"] and system.WINDOWS:
-                    continue
+                             ({"start": serving(self.tmp, self.port, 4), "address": self.address}, "it stopped by itself")):
                 with self.assertRaisesRegex(coach.Trouble, why):
                     asyncio.run(asyncio.wait_for(rehearse.online(self.root, cfg, hackathon.tidy_start(how), lambda text: None, seen.append), 60))
         self.assertFalse(rehearse.answers(self.address))
@@ -4005,18 +4050,34 @@ class BoothTests(Base):
             time.sleep(0.05)
         self.assertEqual((d["doing"]["what"], d["doing"]["title"]), ("rehearse", "rehearsing"))
         self.do(dash.url, op="stop")
+        self.do(dash.url, op="stop")  # impatient, and it still has to clean up
         d = self.over(dash.url)
         self.assertEqual((d["trouble"], d["demos"], len(self.git("worktree", "list").splitlines())), (None, 0, 1))
         self.do(dash.url, op="rehearse")
         dash.close()  # which takes it along
         self.assertEqual((dash.booth.jobs, len(self.git("worktree", "list").splitlines())), ({}, 1))
 
+    def test_a_result_that_comes_while_the_page_is_put_together(self):
+        g.ensure_commit(self.root)
+        b, real = booth.Booth(self.root, lambda: None), coach.newest
+        b.jobs["work"] = {"what": "ideas", "says": "", "t": 1, "by": ""}
+
+        def newest(root):
+            if b.jobs:
+                hackathon.update(root, ideas={"list": []})
+                b.jobs.clear()
+            return real(root)
+        with mock.patch.object(coach, "newest", newest):
+            d = b.view(True)
+        self.assertTrue(d["doing"] or d["ideas"])  # else the page would believe that nothing came of it
+        self.assertEqual((b.view(True)["doing"], b.view(True)["ideas"]), (None, {"list": []}))
+
     def test_a_project_that_is_online(self):
         self.commit(index_DOT_html=RehearsalTests.PAGE)
         port = free_port()
         dash = self.dashboard([])
         dash.at(self.root)
-        self.do(dash.url, op="start", start={"start": f'"{sys.executable}" -m http.server {port} --bind 127.0.0.1', "address": f"http://127.0.0.1:{port}"})
+        self.do(dash.url, op="start", start={"start": serving(self.tmp, port), "address": f"http://127.0.0.1:{port}"})
         with mock.patch.object(share.Tunnel, "_open_tunnel", lambda line, to, *options: "https://some-words.trycloudflare.com"):
             self.do(dash.url, op="online")
             until = time.time() + 60

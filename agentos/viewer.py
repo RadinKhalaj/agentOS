@@ -21,7 +21,8 @@ from urllib.parse import urlsplit
 
 from . import system
 
-START, ANSWER, LOAD, SETTLE = 30, 30, 45, 6  # seconds: until it runs, for one command, for a page, and for what a page still does after loading
+START, ANSWER, LOAD, SETTLE = 60, 30, 60, 6  # seconds: until it runs, for one command, for a page, and for what a page still does after loading
+LATE = f"nothing comes within {LOAD} seconds"
 QUIET = 0.6  # without any request going on, a page counts as finished
 DESK, PHONE = (1500, 1000), (390, 844)
 HOME = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
@@ -29,6 +30,10 @@ HOME = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 
 class NoPicture(Exception):
     """The message says why."""
+
+
+class Late(NoPicture):
+    """It didn't answer in time."""
 
 
 class _Socket:
@@ -120,6 +125,8 @@ class Viewer:
             self.proc = subprocess.Popen(
                 [self.exe, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={self.home}", f"--window-size={DESK[0]},{DESK[1]}", "--hide-scrollbars", "--mute-audio", "--no-first-run",
                  "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
+                 "--use-mock-keychain", "--password-store=basic",  # else a Mac or Linux may ask the user for a password, and no page opens until then
+                 "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                  *self.flags, *os.environ.get("AGENTOS_BROWSER_FLAGS", "").split(), "about:blank"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **system.Group.SPAWN)
             self.group = system.Group(self.proc.pid)
@@ -128,7 +135,7 @@ class Viewer:
             port = self._port()
             self.line = _Socket(port, self._tab(port))
             for domain in ("Page", "Runtime", "Network"):
-                self.ask(f"{domain}.enable")
+                self.ask(f"{domain}.enable", START)
             self.ask("Network.setCacheDisabled", cacheDisabled=True)
         except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
             self.close()
@@ -160,15 +167,15 @@ class Viewer:
             time.sleep(0.1)
         raise NoPicture("the browser has no page")
 
-    def ask(self, method: str, **params) -> dict:
-        n, until = self._say(method, **params), time.time() + ANSWER
+    def ask(self, method: str, wait: float = ANSWER, **params) -> dict:
+        n, until = self._say(method, **params), time.time() + wait
         while said := self.line.next(until - time.time()):
             if said.get("id") == n:
                 if "error" in said:
                     raise NoPicture(f"the browser says: {said['error'].get('message')}")
                 return said.get("result") or {}
             self._note(said)
-        raise NoPicture("the browser doesn't answer")
+        raise Late(f"the browser doesn't answer ({method})")
 
     def _say(self, method: str, **params) -> int:
         self.n += 1
@@ -209,15 +216,20 @@ class Viewer:
                 self._say("Fetch.failRequest", requestId=p["requestId"], errorReason="InternetDisconnected")
 
     def look(self, url: str, size: tuple[int, int] = DESK, alone: bool = False) -> dict:
-        """Open a page. `alone` is without internet: it only gets what this computer serves."""
+        """Open a page. `alone` is without internet: it only gets what this computer serves. If it can't be opened, `why` says why."""
         self.ask("Page.navigate", url="about:blank")
         phone = size == PHONE
         self.ask("Emulation.setDeviceMetricsOverride", width=size[0], height=size[1], deviceScaleFactor=2 if phone else 1, mobile=phone)
         self.ask("Fetch.enable") if alone else self.ask("Fetch.disable")
         self.seen = {**self._nothing(), "alone": alone}
         began = time.time()
-        if why := self.ask("Page.navigate", url=url).get("errorText"):
-            raise NoPicture(f"the page can't be opened: {why}")
+        try:  # it answers once something of the page has come
+            why = self.ask("Page.navigate", LOAD, url=url).get("errorText")
+        except Late:
+            why = LATE
+        if why:
+            return {"why": why, "png": b"", "title": "", "wide": 0, "fits": False, "blank": True, "seconds": round(time.time() - began, 1), "status": self.seen["status"], "errors": list(dict.fromkeys(self.seen["errors"])),
+                    "hosts": self.seen["hosts"], "loaded": False}
         self._until(lambda: self.seen["loaded"], LOAD)
         took, still = time.time() - began, time.time()
 
@@ -231,7 +243,7 @@ class Viewer:
                 "return {title: document.title, wide: cut ? 0 : all.scrollWidth, fits: !!document.querySelector('meta[name=viewport]')}; })()")
         page = self.ask("Runtime.evaluate", expression=says, returnByValue=True).get("result", {}).get("value") or {}
         png = base64.b64decode(self.ask("Page.captureScreenshot", format="png")["data"])
-        return {"png": png, "title": str(page.get("title") or ""), "wide": max(int(page.get("wide") or 0) - size[0], 0), "fits": bool(page.get("fits")), "blank": blank(png), "seconds": round(took, 1),
+        return {"why": "", "png": png, "title": str(page.get("title") or ""), "wide": max(int(page.get("wide") or 0) - size[0], 0), "fits": bool(page.get("fits")), "blank": blank(png), "seconds": round(took, 1),
                 "status": self.seen["status"], "errors": list(dict.fromkeys(self.seen["errors"])), "hosts": self.seen["hosts"], "loaded": self.seen["loaded"]}
 
     def _until(self, done, wait: float) -> None:

@@ -134,11 +134,17 @@ def _file(root: Path) -> Path:
     return root / ".agentos" / "hackathon.json"
 
 
-def load(root: Path) -> dict:
-    """Everything there is about it. If the file is damaged, that is nothing."""
+def load(root: Path, sure: bool = False) -> dict:
+    """Everything there is about it. If the file is damaged, that is nothing. With `sure`, one that is there but can't be read is an error."""
     try:
         d = json.loads(system.read(_file(root)))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        d = {}
+    except OSError:
+        if sure:
+            raise
+        d = {}
+    except ValueError:
         d = {}
     d = d if isinstance(d, dict) else {}
     try:
@@ -154,7 +160,7 @@ def load(root: Path) -> dict:
 def update(root: Path, **new) -> dict:
     """Change some of it. Whatever has a limit in KEEP is added to what was there."""
     with _lock:
-        d = load(root)
+        d = load(root, True)  # what we can't read we'd lose
         for key, value in new.items():
             d[key] = [*d[key], value][-KEEP[key]:] if key in KEEP else value
         path = _file(root)
@@ -162,6 +168,7 @@ def update(root: Path, **new) -> dict:
         tmp = path.with_suffix(".tmp")
         system.write(tmp, json.dumps(d))
         system.swap_in(tmp, path)
+        _seen.pop(root, None)
         return d
 
 
@@ -178,7 +185,7 @@ def event(root: Path) -> dict:
     """Just the facts. This is asked all the time, so the file is only read when it has changed."""
     try:
         at = _file(root).stat()
-        key = at.st_mtime_ns, at.st_size
+        key = at.st_ino, at.st_mtime_ns, at.st_size  # it's a new file each time, and two of them can be from the same moment
     except OSError:
         return dict(EMPTY)
     if (known := _seen.get(root)) and known[0] == key:

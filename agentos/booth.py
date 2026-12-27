@@ -96,7 +96,7 @@ class Booth:
                 self.url = ""
 
     def stop(self, slot: str) -> None:
-        if job := self.jobs.get(slot):
+        if (job := self.jobs.get(slot)) and not job["over"]:  # a second time would also stop it from removing what it made
             job.update(over=True, says="stopping")
             if job["task"]:
                 loop, task = job["task"]
@@ -178,12 +178,12 @@ class Booth:
 
     def view(self, own: bool, check: bool = False) -> dict:
         """`check` goes through the list for handing it in, which takes a little longer."""
-        d, now = H.load(self.root), time.time()
+        work, on, now = self.jobs.get("work"), self.jobs.get("online"), time.time()  # first: what isn't going on any more has left its result
+        d = H.load(self.root)
         e, sha = d["event"], coach.newest(self.root)[0]
         if self.checked[0] != sha:
             self.checked = sha, built(self.root, sha)
         judged, demo, kit, how = d["judged"][-1] if d["judged"] else None, d["rehearsed"][-1] if d["rehearsed"] else None, d["kit"], d["start"]
-        work, on = self.jobs.get("work"), self.jobs.get("online")
         return {
             "event": e, "told": H.told(e), "phase": H.phase(e, now), "marks": H.marks(e), "usual": [c["name"] for c in H.USUAL], "draft": self.draft, "own": own,
             "ideas": d["ideas"],

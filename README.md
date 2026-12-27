@@ -122,6 +122,9 @@ in the middle of the run.
 - **Any model your tools offer**, not just the ones in the table above. AgentOS asks Codex and Grok which models your
   account has and lists them all wherever you pick a model. They're only used if you pick them or name one ("put
   gpt-6.2-sol in charge"). For anything else, see [Configure](#configure).
+- **Say which agents may be used** with **any agent** under the chat box: only Astra, Opus and Sonnet, for example. Or tell the
+  orchestrator, "only use Astra, Opus and Sonnet" or "no Fable". It holds for the team, whoever steps in, second reviewers and testers.
+  The orchestrator has to be one of them too, unless you put another in charge yourself. The project remembers it.
 - **Pick a team size** next to the chat box, or `-n 3` on the command line.
 - Or just say it: "do this with two agents", "put Grok on the frontend".
 
@@ -129,7 +132,51 @@ in the middle of the run.
 a run under **Dashboard**, **Library**, or with `agentos packs save "My team"`, and start with it anywhere: `agentos run --team my-team`.
 
 From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
-`agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`.
+`agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`. And `agentos only astra opus sonnet`,
+`agentos only not fable`, or `agentos only all` to lift it.
+
+### At a hackathon
+
+Building is only half of it. The rest is in **Dashboard**, **Hackathon**, and all of it is optional.
+
+![The Hackathon tab in a simulation: how much time is left, what three judges say, and what to change first](assets/hackathon.png)
+
+1. **Say what the event asks for.** Paste the address of its page, or its text. AgentOS finds the deadline, what is judged and how much each
+   part counts, the prizes and the rules. You check it, and from then on plans, tests and reviews go by that. Runs end in time to
+   rehearse, and you're told when to stop adding features, when to freeze the code and when to hand it in. If time gets short,
+   the orchestrator drops what matters least.
+2. **Get ideas.** Models from different companies suggest projects, and the best ones for what is judged, and for the time you have, are picked.
+   **Build this** gives one to the team.
+3. **Let judges look.** Three models play an engineer, a designer and a sponsor. They score the project on what your event judges, ask
+   what a jury would ask, and say what to change first. **Have the team do this** does that. Ask them again to see whether it helped.
+4. **Rehearse the demo.** A fresh copy of the project is set up, started and opened in a browser, also at the size of a phone and without
+   internet. You see what a judge will see, and what goes wrong: a package that nobody added to `package.json`, a key that isn't in the
+   repository, an empty page. It needs Chrome or Edge for the pictures.
+5. **Put it online** for judges who want to try it: an address and a QR code that work as long as your computer runs it. It needs
+   `cloudflared`, like sharing [from anywhere](#your-whole-hackathon-team-in-one-session).
+6. **Write the pitch.** You get the text to hand in, what to say and show in the minutes you have, answers to what they may ask, and what
+   to do if the demo fails. Change what you like, then practise with a clock.
+7. **Hand it in.** A list shows whether everything is committed, pushed and public, whether the README says how to start it, and whether
+   you rehearsed since the last change.
+
+The judges are models. They are good at finding what's weak, but a real jury may see it differently. Read the event's rules yourself too: some don't
+allow work from before the start, or want to know which AI tools you used.
+
+Your teammates can use the tab too. Because the project's own commands run on the host's computer, the host has to agree to them once before
+anyone can rehearse, and only the host can put it online. People who only watch see how much time is left, and nothing else of this.
+
+In the terminal, `agentos hackathon` shows where you are and what to do next:
+
+```bash
+agentos hackathon https://the-events-page
+```
+
+```bash
+agentos hackathon --ends 18:00 --judged-on "Originality 40, Technology 30, Impact 30" --demo 3
+```
+
+After that: `agentos hackathon ideas`, `judges`, `rehearse`, `online`, `pitch` and `check`. `ideas --build 1` builds the first idea, `judges --fix`
+does what the judges said, and `over` makes it a project like any other again.
 
 ### See everything
 
@@ -138,6 +185,7 @@ From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, 
 | | |
 |---|---|
 | **Overview** | who is doing what, how much is merged, and how busy it has been |
+| **Hackathon** | the deadline, ideas, judges, rehearsals, the pitch and handing it in. See [At a hackathon](#at-a-hackathon) |
 | **Tasks** | which task needs which, and the longest chain |
 | **Timeline** | when each task was built, checked, waiting for you and merged |
 | **Cost** | tokens and dollars per agent and per task, including the orchestrator's own |
@@ -195,6 +243,8 @@ people write at once, the orchestrator handles the messages one after the other,
 
 Teammates who have AgentOS themselves can also paste the link under **Join a teammate's session** in the desktop app. They
 don't need any agents or logins for that.
+
+**Share** also shows the first link as a QR code, for joining from a phone.
 
 There is a second link for people who should only watch, such as judges. Under **Share** you see everyone who is in, and
 decide for each of them whether they may talk to the orchestrator, approve plans, change the team and use their own accounts.
@@ -393,6 +443,8 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 | `agentos say "..."` | message the orchestrator from another terminal. Attach a file with `-f mockup.png` |
 | `agentos status` | where things stand |
 | `agentos stop`, `agentos resume` | pause and continue; also recovers from a crash or closed laptop |
+| `agentos hackathon` | what the event asks for, and what to do next. Then `ideas`, `judges`, `rehearse`, `online`, `pitch`, `check` |
+| `agentos only` | which agents may be used: `astra opus sonnet`, `not fable`, `all`. For one run: `agentos run --only "astra, opus"` |
 | `agentos check` | have the orchestrator test and review commits you haven't pushed yet |
 | `agentos land` | merge a run that finished with gaps |
 | `agentos ui` | look back at the last run |
@@ -423,7 +475,7 @@ agent without a multiplexer, use `agentos watch NAME`.
 Useful flags for `run`: `--time 3h` scopes the plan to fit and wraps up when time runs out, `--yes` skips plan approval,
 `-v` prints everything the agents do.
 
-**Tips.** Put real detail in the brief: judging criteria, must-have features, stack, design taste. Put API keys in `.env`
+**Tips.** Put real detail in the brief: must-have features, stack, design taste. What the event asks for goes [here](#at-a-hackathon), once. Put API keys in `.env`
 before starting; every agent gets a copy and it is never committed. Commit your own changes first, because agents start
 from your last commit.
 
@@ -495,6 +547,7 @@ instructions = "Keep the team small"  # how it should lead
 
 [run]
 max_agents = 8                        # the most the orchestrator may hire
+only = ["astra", "opus", "sonnet"]    # nobody else gets work
 max_handovers = 4                     # fresh starts for a task that keeps failing
 approve = "all"                       # show me every task before it's merged
 conflicts = "auto"                    # don't ask me about resolved merge conflicts
@@ -534,8 +587,11 @@ any follow-up tasks, which come later.
 ### Costs
 
 Every task costs at least three model calls (build, write tests, review), and agents running in parallel use up plan limits quickly.
-QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), disable `fable`, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
+QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), [rule out](#your-team-your-call) expensive ones, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
+
+[At a hackathon](#at-a-hackathon), getting ideas and asking the judges takes four calls each time, and reading the event's page or writing the pitch takes one.
+A rehearsal uses no model, except the first time, to find out how the project is started.
 
 ## Develop
 
@@ -565,6 +621,11 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `pulls.py` | pull requests |
 | `machines.py` | your other computers, over SSH |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
+| `hackathon.py` | what an event asks for, and its clock |
+| `coach.py` | ideas, judges and the pitch |
+| `rehearse.py`, `viewer.py` | going through the demo, in a real browser |
+| `booth.py`, `event.js` | the Hackathon tab |
+| `qr.py` | QR codes |
 | `mainline.py` | the merge queue, resolved conflicts, going back to an earlier version |
 | `audit.py` | vulnerable dependencies and test coverage |
 | `memory.py` | what is remembered between runs |

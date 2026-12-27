@@ -22,6 +22,12 @@ class LaunchError(OSError):
 # ---- files ---------------------------------------------------------------------------------------
 
 def read(path: Path) -> str:
+    """Patient on Windows, where nobody can open a file in the moment it is replaced."""
+    for _ in range(20 if WINDOWS else 0):
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except PermissionError:
+            time.sleep(0.02)
     return path.read_text(encoding="utf-8", errors="replace")
 
 
