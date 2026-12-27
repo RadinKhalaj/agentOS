@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import hashlib
 import http.server
 import io
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 import urllib.parse
@@ -29,6 +31,7 @@ from agentos import app as desktop
 from agentos import orchestrator as O
 from agentos import adapters, audit, booth, coach, faults, files, hackathon, health, history, lend, machines, maintain, notices, packs, panes, pulls, push, qr, rehearse, sandbox, server, share, simulate, system, viewer
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
+from agentos import cli
 from agentos.cli import minutes
 from agentos.gate import pushed
 from agentos.memory import Memory, Record
@@ -2062,6 +2065,11 @@ class WindowTests(Base):
         call("/api/only", "nonsense")
         subprocess.run([sys.executable, "-m", "agentos", "only", "all"], cwd=self.root, check=True, capture_output=True)  # from another terminal
         wait(lambda d: not d["lobby"]["only"])
+        hackathon.save(self.root, {"name": "HackX", "ends": time.time() + 200 * 60})
+        self.assertFalse(wait(lambda d: "event" in d)["events"])
+        hackathon.save(self.root, {"name": "HackX", "ends": time.time() + 100})
+        self.assertEqual(wait(lambda d: d["events"])["events"][-1]["tell"], ["needs", "Last call"])  # nobody is at work, and it says so anyway
+        hackathon.update(self.root, event=dict(hackathon.EMPTY))
         for name in ("a", "b"):  # one window, one job after another
             call("/api/message", f"build {name}")
             wait(lambda d: d["state"]["status"] == "approval" and d["state"]["goal"] == f"build {name}")
@@ -3552,7 +3560,7 @@ class HackathonTests(Base):
         self.assertFalse(any("Time left: about" in p for p in prompts))  # nineteen hours aren't what one run is for
         orch = self.make()
         orch.s["kind"] = "maintenance"
-        self.assertEqual((orch.brief(), orch.milestones()), ("", []))
+        self.assertEqual((orch.brief(), orch.contest()), ("", hackathon.EMPTY))
 
     def test_someone_said_how_long_it_may_take(self):
         hackathon.save(self.root, {"name": "HackX", "ends": time.time() + 20 * 3600})
@@ -3581,6 +3589,16 @@ class HackathonTests(Base):
         self.assertEqual((said, s["marks"]), ([("Freeze the code", [notices.NEEDS, "Freeze the code"])], ["features", "freeze"]))
         self.assertTrue(any("nothing new any more" in c["prompt"] or "The code is frozen" in c["prompt"] for c in self.calls()))
 
+    def test_it_says_so_between_runs_too(self):
+        said, store, e = [], types.SimpleNamespace(events=[]), {**hackathon.EMPTY, "ends": time.time() + 100 * 60, "since": time.time() - 9 * 3600}
+        with mock.patch.object(hackathon, "event", lambda root: e), contextlib.redirect_stdout(io.StringIO()):
+            for left in (100, 100, 50, 25, 25, 90, 55, 5, -1):  # someone moved the end in between
+                e["ends"] = time.time() + left * 60
+                cli.remind(self.root, store, said)
+        self.assertEqual([x["tell"][1] for x in store.events], ["No new features from here on", "Freeze the code", "Hand it in now", "Freeze the code", "Ten minutes left"])
+        self.assertEqual(([x["n"] for x in store.events], notices.news(store.events)), ([0, 1, 2, 3, 4], ("Ten minutes left", "What isn't handed in now may not count.")))
+        e["ends"] = time.time() - 60
+        self.assertIsNone(hackathon.news(e, []))  # that's no news
 
 def mark(criterion, score):
     return {"criterion": criterion, "score": score, "why": "seen in app.py"}

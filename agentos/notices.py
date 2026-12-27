@@ -33,5 +33,5 @@ def news(events: list[dict]) -> tuple[str, str] | None:
     if not found:
         return None
     e = min(reversed(found), key=lambda e: RANK.index(e["tell"][0]))  # the latest of the most important
-    text = "Look at it and approve it, or ask for changes." if e["kind"] == "plan" else e["text"].removeprefix("orchestrator: ")
+    text = "Look at it and approve it, or ask for changes." if e["kind"] == "plan" else e["text"].removeprefix("orchestrator: ").removeprefix(e["tell"][1] + ". ")
     return e["tell"][1], text

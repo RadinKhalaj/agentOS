@@ -268,7 +268,7 @@ class Orchestrator(Mainline):
         self.s.setdefault("checks", [])
         self.s.setdefault("decisions", [])
         self.s.setdefault("cuts", [])  # when we asked to do less, because time is running out
-        self.s.setdefault("marks", [m["key"] for m in self.milestones() if m["at"] <= time.time()])  # what has been said about the hackathon's end
+        self.s.setdefault("marks", hackathon.passed(self.contest()))  # what has been said about the hackathon's end
         self.s.setdefault("files", files.split(self.s["goal"])[1])  # what people attached
         self.memory, self.record = Memory(root), Record(pretend=bool(self.s.get("simulated")))
         self.one_at_a_time = asyncio.Lock()
@@ -483,12 +483,13 @@ class Orchestrator(Mainline):
     def out_of_time(self) -> bool:
         return bool(self.s["deadline"]) and time.time() >= self.s["deadline"]
 
-    def milestones(self) -> list[dict]:
-        return hackathon.marks(hackathon.event(self.root)) if self.s.get("kind") != "maintenance" else []
+    def contest(self) -> dict:
+        """The hackathon this run is for, as far as the user has said."""
+        return hackathon.EMPTY if self.s.get("kind") == "maintenance" else hackathon.event(self.root)
 
     def brief(self) -> str:
-        """What the models hear about the hackathon, if this is for one."""
-        return "" if self.s.get("kind") == "maintenance" else hackathon.brief(hackathon.event(self.root))
+        """What the models hear about it."""
+        return hackathon.brief(self.contest())
 
     def clock(self) -> float | None:
         """The minutes left, for whoever plans. When only the event's end sets them and that is hours away, the brief says it better."""
@@ -498,15 +499,12 @@ class Orchestrator(Mainline):
     def tick(self) -> None:
         """Say when it's time to stop adding things, to rehearse, and to hand it in. And if the event's end sets this run's, keep to it."""
         if self.s.get("until") == "event" or not self.s["deadline"]:
-            end = hackathon.until(hackathon.event(self.root), self.s["created"])
+            end = hackathon.until(self.contest(), self.s["created"])
             if end != self.s["deadline"]:
                 self.s.update(deadline=end, until="event" if end else "")
                 self.log("step", f"this run has until {hackathon.at(end)}, because of the hackathon" if end else "this run has no time limit any more")
-        passed = [m for m in self.milestones() if m["at"] <= time.time()]
-        new = [m for m in passed if m["key"] not in self.s["marks"]]
-        self.s["marks"] = [m["key"] for m in passed]
-        if new:
-            self.log("step", f"{new[-1]['title']}. {new[-1]['text']}", tell=(notices.NEEDS, new[-1]["title"]))
+        if m := hackathon.news(self.contest(), self.s["marks"]):
+            self.log("step", f"{m['title']}. {m['text']}", tell=(notices.NEEDS, m["title"]))
 
     def pace(self) -> None:
         """When what is left won't be done in time, have the orchestrator cut it down while there is still something to choose.

@@ -43,10 +43,11 @@ function theme(next) {
 /* ---- the bell ---- */
 const LEVEL = { needs: "work", bad: "bad", good: "good", reply: "check", info: "" }, born = Date.now() / 1000
 let rung = 0, bellFor = ""
-const body = e => ["done", "rollback"].includes(e.kind) ? "" : e.kind === "plan" ? "Look at it and approve it, or ask for changes." : e.text.replace(/^(orchestrator|merged|failed): /, "")
+const seenIn = () => "agentos-seen:" + (S.id || S.created)
+const body = e => ["done", "rollback"].includes(e.kind) ? "" : e.kind === "plan" ? "Look at it and approve it, or ask for changes." : e.text.replace(/^(orchestrator|merged|failed): /, "").replace(e.tell[1] + ". ", "")  // the title is above it
 function bell() {
-  const news = events.filter(e => e.tell), where = "agentos-seen:" + S.id
-  $("bell").hidden = !S.id || S.status === "idle"
+  const news = events.filter(e => e.tell), where = seenIn()
+  $("bell").hidden = S.status === "idle" && !news.length
   if (bellFor !== S.id) { bellFor = S.id; rung = 0 }
   if (!$("bellbox").hidden && news.length) kept("local", where, news.at(-1).n)
   const seen = Number(kept("local", where) ?? -1), fresh = news.filter(e => e.n > seen && e.tell[0] !== "info" && !(e.kind === "plan" && S.approved) && !(e.kind === "ask" && !(S.asks || []).some(a => a.id === e.ask)))
@@ -64,7 +65,7 @@ function bell() {
   }) : [el("p", "", "Nothing yet. You'll find it here when something needs you, fails or is finished.")])
 }
 const canRing = () => "Notification" in window && Notification.permission === "granted"
-function ring(on) { board.old = Number(kept("local", "agentos-seen:" + S.id) ?? -1); $("bellbox").hidden = !on; $("bell").setAttribute("aria-expanded", on); $("news").dataset.for = ""; bell(); if (on) $("bellbox").focus() }
+function ring(on) { board.old = Number(kept("local", seenIn()) ?? -1); $("bellbox").hidden = !on; $("bell").setAttribute("aria-expanded", on); $("news").dataset.for = ""; bell(); if (on) $("bellbox").focus() }
 
 /* ---- opening and drawing ---- */
 function boardOpen(tab) { if (tab) board.tab = tab; board.open = true; board.key = ""; boardDraw(); $("boardtabs").querySelector("[aria-selected=true]")?.focus() }

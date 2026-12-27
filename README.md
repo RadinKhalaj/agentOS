@@ -581,7 +581,8 @@ auto mode and sandbox (on Linux the sandbox needs `bubblewrap`; without it Grok 
 commands and the orchestrator's tests itself. If Docker or Podman is running, it does so in a container that sees only the project's
 checkout: no other files, logins or git history. If not, they run directly on your computer, and AgentOS says so at the start. Set
 `containers = "always"` under `[sandbox]` to never allow that. The first run builds the image, which takes a few minutes. The agents'
-own CLIs don't run in the container. You see the setup and check commands before approving, but not the tests or
+own CLIs don't run in the container, and neither does a [rehearsal](#at-a-hackathon), which is meant to be like the demo. You agree to its commands first, and
+with `containers = "always"` there are no rehearsals. You see the setup and check commands before approving, but not the tests or
 any follow-up tasks, which come later.
 
 ### Costs

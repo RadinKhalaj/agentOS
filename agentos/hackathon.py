@@ -210,6 +210,19 @@ def marks(e: dict) -> list[dict]:
     return [{"key": key, "at": e["ends"] - max(minutes * scale, 2) * 60, "title": title if key != "last" or scale == 1 else "Last call", "text": text} for minutes, key, title, text in STEPS]
 
 
+def passed(e: dict) -> list[str]:
+    """Which of these it is too late for already."""
+    return [m["key"] for m in marks(e) if m["at"] <= time.time()]
+
+
+def news(e: dict, said: list) -> dict | None:
+    """What it has become time for since the last look. `said` holds what was announced before, and is brought up to date."""
+    done = passed(e)
+    new = [m for m in marks(e) if m["key"] in done and m["key"] not in said]
+    said[:] = done
+    return new[-1] if new and e["ends"] > time.time() else None
+
+
 def phase(e: dict, now: float | None = None) -> str:
     """"" while there is time, then "features" (no more of them), "freeze", and "over"."""
     now = now or time.time()

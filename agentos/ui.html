@@ -454,6 +454,7 @@ function plan() {
   return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)),
     el("div", "ask", go, "or tell me what to change. Click an agent to edit it.", holdAll()))
 }
+function contest() { const b = el("button", "btn contest", "At a hackathon? Set it up first"); b.onclick = () => boardOpen("hackathon"); return el("div", "", b) }
 function says(t, text) {
   text = line(text); if (!t) return text[0].toUpperCase() + text.slice(1)
   return t.title + (/^(started|merged): /.test(text) ? " " + text.split(":")[0] : ": " + text)
@@ -461,7 +462,7 @@ function says(t, text) {
 function feed() {
   const box = $("feed"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, add = []
   if (!greeted && S.goal) add.push(spoke(S.by || "", goal().text, goal().files))
-  if (!greeted && lobby && !S.goal) add.push(said("orchestrator", `Hi. I'll lead the work in ${lobby.repo}. Describe what you want: what it does, who it's for, how long we have. I'll come back with a team and a plan before anything starts.`))
+  if (!greeted && lobby && !S.goal) add.push(said("orchestrator", `Hi. I'll lead the work in ${lobby.repo}. Describe what you want: what it does, who it's for, how long we have. I'll come back with a team and a plan before anything starts.`, contest()))
   for (const e of events.slice(fed)) {
     if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(you ? spoke(e.by || "", e.text.slice(5).replace(/^@([\w-]+):? /, (all, id) => name(id) !== id ? `To ${name(id)}: ` : all), e.files) : said("orchestrator", e.text.slice(14))); waiting = you }
     else if (e.kind === "msg") { if (e.to.includes("you")) { const d = said("orchestrator", e.text); set(d.querySelector("b"), name(e.sender)); add.push(d); waiting = false } }
@@ -477,6 +478,7 @@ function feed() {
   }
   fed = events.length; greeted = true
   box.append(...add); while (box.childElementCount > 800) box.firstChild.remove()
+  for (const b of box.querySelectorAll(".contest")) b.hidden = !!due || $("ends").disabled
   const asks = [...box.querySelectorAll(".ask")]; asks.forEach((a, i) => a.hidden = !(live && may("approve") && S.status === "approval" && i === asks.length - 1))
   if (S.status === "approval") { const list = [...box.querySelectorAll(".team")].at(-1), new_ = people(); if (list && list.textContent !== new_.map(x => x.textContent).join("")) list.replaceChildren(...new_) }
   if (add.length && stick) box.scrollTop = box.scrollHeight

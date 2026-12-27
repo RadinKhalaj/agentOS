@@ -24,7 +24,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, app, booth, coach, config, files, hackathon, health, keys, maintain, packs, pulls, qr, rehearse, simulate
+from . import __version__, app, booth, coach, config, files, hackathon, health, keys, maintain, notices, packs, pulls, qr, rehearse, simulate
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
@@ -192,7 +192,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
     dash.at(root)
     dash.changed = lambda: loop.call_soon_threadsafe(inbox.put_nowait, ("reload", "", ""))
     connect_machines(dash, cfg, args)
-    code = None
+    code = said = None
     try:
         if before:
             print(f"The last run here was cut off. Picking it up where it was: {dash.url}")
@@ -223,6 +223,8 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 if (config.settings(root).get("only_at") or 0) > cfg.only_at:
                     config.remembered(cfg, root)
                     limited(cfg, lobby)
+                remind(root, dash.store, said)
+            said = hackathon.passed(hackathon.event(root)) if said is None else said
             while True:
                 kind, text, by = await coming(inbox, heard)
                 if kind == "message":
@@ -276,6 +278,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             state = fresh(root, text, args, lobby["team"], lobby["size"])
             state["by"] = by  # whose idea it was, if a teammate wrote it
             code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
+            said = state.get("marks")
             cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if v or k != "agent"})  # it stays as they left it
             if args.quit:
                 return code
@@ -283,6 +286,14 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
         return code or 0
     finally:
         dash.close()
+
+
+def remind(root: Path, store, said: list) -> None:
+    """Between two runs it's the window that says when to freeze the code and when to hand it in."""
+    if m := hackathon.news(hackathon.event(root), said):
+        text = f"{m['title']}. {m['text']}"
+        store.events.append({"n": len(store.events), "t": round(time.time(), 1), "kind": "step", "task": "", "agent": "", "text": text, "lead": False, "tell": (notices.NEEDS, m["title"])})
+        print(paint(text, "yellow"))
 
 
 async def coming(inbox: asyncio.Queue, meanwhile, every: float = 1.5):

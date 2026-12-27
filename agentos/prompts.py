@@ -442,7 +442,7 @@ def starting(claims) -> str:
 
 # What is needed
 - Read its README, scripts and code. Give commands that work in the root of a fresh clone, in a POSIX shell, without questions, a login or anything opened by hand first.
-- `start` stays in the foreground: no &, and nothing that ends while it goes on in the background. If it takes several programs, start them together in one command.
+- `start` stays in the foreground for as long as the project runs. If that takes several programs, start them in one command, the last one in the foreground: `one & two`.
 - Take the port it really uses. If the README is wrong, go by the code.
 - You can't run anything here. AgentOS does right after this, once the user has seen the commands."""
 
