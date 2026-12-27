@@ -526,13 +526,13 @@ function versions() {
       s.append(svg("path", { class: r.open ? "busy" : "", d: more ? `M${x(lane)} ${y(i)}V${y(end)}` : off ? `M${x(lane)} ${y(i)}V${y(end) - k}Q${x(lane)} ${y(end)} ${x(0)} ${y(end)}` : `M${x(0)} ${y(i)}Q${x(lane)} ${y(i)} ${x(lane)} ${y(i) + k}V${Math.max(y(i) + k, y(end) - k)}Q${x(lane)} ${y(end)} ${x(0)} ${y(end)}` }))
       if (!off) lane = 0
     }
-    dots.push(svg("circle", { cx: x(lane), cy: y(i), r: 5.5, class: r.base ? "base" : r.open ? "busy" : r.undone ? "gone" : r.good ? "good" : "warn" }))
+    dots.push(svg("circle", { cx: x(lane), cy: y(i), r: 5.5, class: r.base ? "base" : r.open ? "busy" : r.undone ? "gone" : r.good ? "good" : r.good === null ? "" : "warn" }))
   })
   s.append(...dots); const w = x(most) + 14; s.setAttribute("width", w); s.setAttribute("height", rows.length * ROW)
   const last = all.findLast(c => !c.undone)
   $("tree").replaceChildren(s, ...rows.map(r => {
     const needs = task(r.task)?.depends_on.map(d => task(d)?.title || d).join(", ")
-    const note = r.base ? S.landed || "where this run started" : r.open ? doing(r.open) : r.undone ? "undone" : r.whole ? "everything passed" : r.good ? "its checks passed" : "the project's check doesn't pass here"
+    const note = r.base ? S.landed || "where this run started" : r.open ? doing(r.open) : r.undone ? "undone" : r.whole ? "everything passed" : r.good ? "its checks passed" : r.good === null ? "not checked by itself" : "the project's check doesn't pass here"
     const d = el("div", "ver" + (r.undone ? " gone" : ""), el("div", "", el("b", "", r.title), el("i", "", r.sha && el("code", "", r.sha.slice(0, 7) + " "), note + (needs ? `, builds on ${needs}` : ""))))
     d.style.paddingLeft = w + "px"
     if (able && r.sha && !r.base && !r.undone && r !== last) { const b = el("button", "btn", "Go back to this"); b.onclick = () => { if (b.dataset.sure) { post("rollback", r.sha); $("versions").close() } else { b.dataset.sure = 1; set(b, "Undo what came after?"); setTimeout(() => { delete b.dataset.sure; set(b, "Go back to this") }, 5000) } }; d.append(b) }

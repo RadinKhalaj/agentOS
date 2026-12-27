@@ -10,6 +10,9 @@ how many agents the job needs and what each one is: its role, model, effort and 
 each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
 what passes. Then it lands in your branch as commits **by you**.
 
+**[The guide (PDF, 31 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
+the ten habits that save the most time.
+
 ![A simulated run: the orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
 
 ```
@@ -616,6 +619,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `keys.py` | API keys, kept and given only to the CLI they are for |
 | `faults.py` | what went wrong with an agent, in one vocabulary |
 | `share.py` | teammates joining the session from their own computers |
+| `guide/` | the guide, as a PDF and the page it's printed from |
 | `packs.py`, `teams/` | saved teams, agents and settings, and the list in `community/` |
 | `simulate.py` | the pretend agents |
 | `health.py`, `maintain.py` | how a project is doing, and having that fixed by itself |

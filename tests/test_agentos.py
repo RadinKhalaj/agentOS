@@ -3385,6 +3385,14 @@ class ProjectTests(Base):
         self.assertIn("# How it works", self.prompts("Write down how it is built")[-1]["prompt"])
         self.assertEqual((self.root / "ARCHITECTURE.md").read_text(), "# How it works\n")
 
+    def test_a_version_nothing_ran_on_is_not_called_broken(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], docs=[{"text": "# How it works"}], tests=[NO_TESTS, NO_TESTS, tests("t.sh", "true")])
+        s = self.go(self.make(docs="auto"))
+        self.assertEqual([(c["title"][:3], c["good"]) for c in s["commits"][2:]], [("How", None), ("Tes", True)], s["error"])
+        shown = subprocess.run([sys.executable, "-m", "agentos", "graph"], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL).stdout
+        self.assertRegex(shown, r"How the project is built +\w{7} +not checked by itself")
+        self.assertNotIn("doesn't pass here", shown)
+
     def test_no_document_in_a_project_that_keeps_none(self):
         self.commit(main_DOT_py="print(1)")
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])

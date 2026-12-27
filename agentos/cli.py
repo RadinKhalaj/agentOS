@@ -756,7 +756,7 @@ def cmd_graph(args) -> int:
     commits = s.get("commits", [])
     for c in reversed(commits):
         state, color = (("undone", "dim") if c["undone"] else ("all checks passed", "green") if c["whole"] else ("its checks passed", "green") if c["good"]
-                        else ("the project's check doesn't pass here", "yellow"))
+                        else ("not checked by itself", "dim") if c["good"] is None else ("the project's check doesn't pass here", "yellow"))
         after = f"  builds on {plain(', '.join(needs[c['task']]))}" if needs.get(c["task"]) else ""
         print(f"{paint('○' if c['undone'] else '●', color)}  {plain(c['title'])}  {paint(c['sha'][:7], 'cyan')}  {paint(state, color)}{paint(after, 'dim')}")
     print(f"●  {s['base_branch']}  {paint((s.get('base_sha') or '')[:7], 'cyan')}  {paint('where this run started', 'dim')}")

@@ -157,7 +157,8 @@ class Mainline:
             tested = t["exact"] or not (t["tests"] and t["tests"]["paths"])
             self.version(sha, onto, t["title"], t["id"], good=tested and works is not False, start=t.get("from", ""))
 
-    def version(self, sha: str, onto: str, title: str, task: str, good: bool, start: str = "") -> None:
+    def version(self, sha: str, onto: str, title: str, task: str, good: bool | None, start: str = "") -> None:
+        """`good` is None if nothing was run on this one by itself."""
         self.s["commits"].append({"sha": sha, "parent": onto, "from": start or onto, "title": title, "task": task, "t": round(time.time(), 1),
                                   "good": good, "whole": False, "undone": False})
 

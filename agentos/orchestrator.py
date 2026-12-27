@@ -1735,7 +1735,7 @@ class Orchestrator(Mainline):
             who = s.get("authors", {}).get(s.get("by"))
             g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", f"{'Update' if name else 'Add'} {path.name}")
             sha = g.out(self.integ_wt, "rev-parse", "HEAD")
-            self.version(sha, onto, "How the project is built", "", good=False)
+            self.version(sha, onto, "How the project is built", "", good=None)
             self.log("step", f"{'updated' if name else 'wrote'} {path.name}")
         self.store.save()
 
@@ -1752,7 +1752,7 @@ class Orchestrator(Mainline):
             who = self.s.get("authors", {}).get(self.s.get("by"))
             g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", "Correct integration tests" if t.get("sha") else "Add integration tests")
             t["sha"] = g.out(self.integ_wt, "rev-parse", "HEAD")
-            self.version(t["sha"], onto, "Tests of how the pieces work together", "integration", good=False)
+            self.version(t["sha"], onto, "Tests of how the pieces work together", "integration", good=None)
         g.scrub(wt)
         g.git(wt, "checkout", "--detach", self.s["integ"])
 
