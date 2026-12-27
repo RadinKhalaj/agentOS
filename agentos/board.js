@@ -1,7 +1,8 @@
 /* The dashboard, the bell and the colours. Loaded before the script in ui.html, whose helpers ($, el, svg, S, events, ...) it uses once it runs. */
 "use strict"
-const TABS = { now: "Overview", tasks: "Tasks", time: "Timeline", cost: "Cost", models: "Models", terms: "Terminals", past: "Activity", project: "Project", library: "Library" }
+const TABS = { now: "Overview", hackathon: "Hackathon", tasks: "Tasks", time: "Timeline", cost: "Cost", models: "Models", terms: "Terminals", past: "Activity", project: "Project", library: "Library" }
 const HOSTS = ["project", "library"]  // about this computer, so only for its owner
+const ASKED = [...HOSTS, "hackathon"]  // what they show comes from a request of their own
 const board = { open: false, tab: "now", key: "", tick: 0, node: "", zoom: 1, unit: "tokens", scope: "run", past: null, asked: 0, big: "", find: "", group: "", run: null, hits: null, more: false, at: null, seen: -1, wait: 0, got: {}, doing: "", wrong: "", others: null, note: "", every: "" }
 const PHASE = { running: "build", verifying: "check", testing: "check", reviewing: "check", deciding: "you", merging: "merge" }
 const PHASES = { build: "building", check: "tested and reviewed", you: "waiting for you", merge: "merging" }
@@ -73,7 +74,7 @@ function boardStart() {
   $("bell").onclick = () => ring($("bellbox").hidden); addEventListener("pointerdown", e => { if (!$("bellbox").hidden && !e.target.closest("#bellbox, #bell")) ring(false) })
   $("ring").onchange = async e => { if (e.target.checked && !canRing()) await Notification.requestPermission(); kept("local", "agentos-ring", e.target.checked && canRing() ? "1" : "0"); if (e.target.checked && !canRing()) tell("Your browser blocks notifications from this page. You can allow them in its settings for this address."); bell() }
   $("dash").onclick = () => board.open ? boardShut() : boardOpen(); $("boardclose").onclick = () => { boardShut(); $("dash").focus() }
-  $("boardtabs").replaceChildren(...Object.entries(TABS).map(([k, text]) => { const b = el("button", "", text); b.setAttribute("role", "tab"); b.id = "tab-" + k; b.setAttribute("aria-controls", "boardmain"); b.onclick = () => { board.tab = k; board.key = ""; $("boardmain").scrollTop = 0; boardDraw() }; return b }))
+  $("boardtabs").replaceChildren(...Object.entries(TABS).map(([k, text]) => { const b = el("button", "", text); b.setAttribute("role", "tab"); b.id = "tab-" + k; b.setAttribute("aria-controls", "boardmain"); b.onclick = () => { board.tab = k; board.key = board.wrong = ""; $("boardmain").scrollTop = 0; boardDraw() }; return b }))
   $("boardtabs").onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const all = Object.keys(TABS).filter(k => !$("tab-" + k).hidden), next = all[(all.indexOf(board.tab) + step + all.length) % all.length]; board.tab = next; board.key = ""; boardDraw(); $("tab-" + next).focus() }
   const show = (e, x, y) => { const t = $("tip"), of = e.target.closest?.("[data-tip]"); t.hidden = !of; if (!of) return; set(t, of.dataset.tip); const r = of.getBoundingClientRect(); x ??= r.left + r.width / 2; y ??= r.top; t.style.left = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, x + 12)) + "px"; t.style.top = (y - t.offsetHeight - 12 > 8 ? y - t.offsetHeight - 12 : y + 18) + "px" }
   $("boardmain").addEventListener("pointermove", e => show(e, e.clientX, e.clientY)); $("boardmain").addEventListener("focusin", e => show(e)); for (const k of ["pointerleave", "focusout"]) $("boardmain").addEventListener(k, () => $("tip").hidden = true)
@@ -82,8 +83,8 @@ function boardStart() {
 function boardDraw() {
   if (!S) return
   document.querySelectorAll(".holdall").forEach(c => c.checked = !!S.hold); bell()
-  $("dash").hidden = S.status === "idle" && role !== "host"; $("dash").setAttribute("aria-expanded", board.open); $("board").hidden = !board.open
-  for (const k of HOSTS) $("tab-" + k).hidden = role !== "host" || !live && !lobby
+  $("dash").hidden = S.status === "idle" && role === "watch"; $("dash").setAttribute("aria-expanded", board.open); $("board").hidden = !board.open
+  for (const k of ASKED) $("tab-" + k).hidden = role === "watch" || role !== "host" && HOSTS.includes(k) || !live && !lobby
   if (!board.open) return
   if ($("tab-" + board.tab).hidden) board.tab = "now"
   for (const b of $("boardtabs").children) { const on = b.id === "tab-" + board.tab; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1 }
@@ -91,14 +92,19 @@ function boardDraw() {
   if (board.tab === "terms") return terminals()
   if (board.tab === "past") return activity()
   if (HOSTS.includes(board.tab) && (board.fresh !== board.tab + S.id + S.ended || board.got.project?.checking && Date.now() - board.wait > 1500)) { board.fresh = board.tab + S.id + S.ended; ask_() }
+  if (board.tab === "hackathon") {  // others can change something too, so it's asked again now and then
+    if (board.fresh !== board.tab + S.id + S.ended || Date.now() - board.wait > (eventBusy() ? 1500 : 6000)) { board.fresh = board.tab + S.id + S.ended; event_() }
+    for (const t of $("boardmain").querySelectorAll("[data-since]")) set(t, clock_(Math.round(clock() - t.dataset.since)))
+  }
   if (board.tab === "models" && (!board.past || board.asked !== S.id + S.ended)) { board.asked = S.id + S.ended; api("/api/past").then(d => { board.past = d; board.key = ""; boardDraw() }).catch(() => { board.asked = 0 }) }
-  const main = $("boardmain"), facts = JSON.stringify([board.tab, S.id, S.status, S.tasks, S.team, S.usage, S.critical, S.asks, S.hold, S.landed, live, connected, main.clientWidth, S.integration?.tests, ...HOSTS.includes(board.tab) ? [board.got[board.tab], board.doing, board.wrong, board.others, board.note, board.every, lobby?.team] : []])
-  const tick = S.ended || ["models", "cost", "tasks", ...HOSTS].includes(board.tab) ? 0 : Math.floor(Date.now() / 3000)
+  const main = $("boardmain"), facts = JSON.stringify([board.tab, S.id, S.status, S.tasks, S.team, S.usage, S.critical, S.asks, S.hold, S.landed, live, connected, main.clientWidth, S.integration?.tests, ...ASKED.includes(board.tab) ? [board.got[board.tab], board.doing, board.wrong, board.others, board.note, board.every, lobby?.team] : []])
+  const tick = board.tab === "hackathon" ? Math.floor(Date.now() / 60000) : S.ended || ["models", "cost", "tasks", ...HOSTS].includes(board.tab) ? 0 : Math.floor(Date.now() / 3000)
   if (facts === board.key && (tick === board.tick || !$("tip").hidden || main.contains(document.activeElement))) return  // don't pull anything away from under someone
+  if (board.key && board.tab === "hackathon" && main.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea")) return  // least of all while they are typing
   board.key = facts; board.tick = tick
   const focus = main.contains(document.activeElement) && document.activeElement.closest("[data-k]")?.dataset.k, top = main.scrollTop, sides = [...main.querySelectorAll("#graph, .lanes, .wide-table")].map(x => [x.scrollLeft, x.scrollWidth - x.clientWidth - x.scrollLeft < 4])
   $("tip").hidden = true
-  main.replaceChildren(...{ now: overview, tasks: graph, time: timeline, cost: costs, models: compare, project: project_, library: library_ }[board.tab]().filter(Boolean))
+  main.replaceChildren(...{ now: overview, hackathon: hackathon_, tasks: graph, time: timeline, cost: costs, models: compare, project: project_, library: library_ }[board.tab]().filter(Boolean))
   main.scrollTop = top; main.querySelectorAll("#graph, .lanes, .wide-table").forEach((x, i) => { if (sides[i]) x.scrollLeft = x.matches(".lanes") && sides[i][1] ? x.scrollWidth : sides[i][0] })
   if (focus) main.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true })
 }
@@ -357,7 +363,7 @@ function project_() {
 /** One number over time. Not a chart until there are two points. */
 function trend(title, points, unit) {
   if (points.length < 2) return null
-  points = points.slice(-30); const W = 400, H = 110, left = 40, right = 46, top = 12, vs = points.map(p => p[1]), hi = unit ? 100 : Math.max(4, ...vs), s = svg("svg", { viewBox: `0 0 ${W} ${H + 18}`, class: "plot" }), y = v => H - v / hi * (H - top), x = i => left + 6 + i * (W - left - right - 12) / (points.length - 1)
+  points = points.slice(-30); const W = 400, H = 110, left = 40, right = 46, top = 12, vs = points.map(p => p[1]), hi = unit ? 100 : Math.max(4, ...vs), s = svg("svg", { viewBox: `0 0 ${W} ${H + 18}`, class: "plot mini" }), y = v => H - v / hi * (H - top), x = i => left + 6 + i * (W - left - right - 12) / (points.length - 1)
   for (const v of [0, hi]) { s.append(svg("line", { class: "grid", x1: left, x2: W - right, y1: y(v), y2: y(v) })); const t = svg("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v + unit; s.append(t) }
   s.append(svg("path", { class: "trend", d: "M" + points.map((p, i) => `${x(i).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("L") }))
   const step = points.length > 1 ? x(1) - x(0) : 20
@@ -367,7 +373,7 @@ function trend(title, points, unit) {
   return card(title, "", s, el("details", "", el("summary", "", "As a table"), table([["When", ""], [title, ""]], points.toReversed().map(p => [day(p[0]), p[1] + unit]))))
 }
 
-const save_ = (name, text) => { const a = el("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/toml" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
+const save_ = (name, text) => { const a = el("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
 /** Show what a pack brings before it's added, above all what it would run. */
 async function offer(d) {
   const p = await ask_({ op: "look", ...d }, "Reading it"); if (!p) return

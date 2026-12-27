@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import http.server
 import io
 import json
@@ -7,6 +8,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -17,6 +19,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -24,7 +27,7 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import adapters, audit, faults, files, health, history, lend, machines, maintain, notices, packs, panes, pulls, push, sandbox, server, share, simulate, system
+from agentos import adapters, audit, booth, coach, faults, files, hackathon, health, history, lend, machines, maintain, notices, packs, panes, pulls, push, qr, rehearse, sandbox, server, share, simulate, system
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -32,7 +35,7 @@ from agentos.memory import Memory, Record
 from agentos.orchestrator import Orchestrator, Store, chains, edit_team, new_state, new_task, overlap, runs_dir
 from agentos.server import Dashboard, Server
 
-NODE = shutil.which("node")  # before tests change where programs are looked for
+NODE, BROWSER = shutil.which("node"), desktop.browser()  # before tests change where programs are looked for
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
@@ -1618,10 +1621,13 @@ class FileTests(Base):
 
     def test_the_dashboard_finds_its_parts(self):
         here = Path(files.__file__).parent
-        page, code = ((here / f).read_text(encoding="utf-8") for f in ("ui.html", "board.js"))
-        ids = set(re.findall(r'\bid="([\w-]+)"', page)) | set(re.findall(r'\.id = "([\w-]+)"', code)) | {"hits"}
-        self.assertEqual(set(re.findall(r'\$\("([\w-]+)"\)', code)) - ids, set())
-        self.assertLess(page.index('src="board.js"'), page.index("boardStart()"))
+        page, board, event = ((here / f).read_text(encoding="utf-8") for f in ("ui.html", "board.js", "event.js"))
+        ids = set(re.findall(r'\bid="([\w-]+)"', page)) | set(re.findall(r'\.id = "([\w-]+)"', board)) | {"hits"} | {f"tab-{k}" for k in re.findall(r"(\w+): ", re.search(r"const TABS = \{(.*?)\}", board)[1])}
+        self.assertEqual(set(re.findall(r'\$\("([\w-]+)"\)', page + board + event)) - ids, set())
+        self.assertLess(page.index('src="board.js"'), page.index('src="event.js"'))
+        self.assertLess(page.index('src="event.js"'), page.index("boardStart()"))
+        ours = [n for text in (page, board, event) for n in {m[1] or m[2] for m in re.finditer(r"^(?:async )?function\*? (\w+)|^(?:const|let) (\w+)", text, re.M)}]
+        self.assertEqual({n for n in ours if ours.count(n) > 1}, set())  # the three are one program, and a name that's there twice stops all of it
 
     def test_in_a_message(self):
         for text in ("Use this", "two\n\nparts"):
@@ -3443,6 +3449,653 @@ class ProjectTests(Base):
         self.assertEqual((p["name"], p["live"], p["needs"], p["health"]), ("repo", False, False, "unknown"))
         self.assertTrue(desktop.forget(str(self.root)))
         self.assertEqual((desktop.projects(), (self.root / "a.txt").exists()), ([], True))
+
+
+class HackathonTests(Base):
+    """What an event asks for, and that everything is planned around it."""
+
+    def test_as_people_write_it(self):
+        tidy = lambda **d: hackathon.tidy(d)
+        self.assertEqual([(c["name"], c["weight"], c["about"]) for c in tidy(criteria="1. Originality (40%): how new it is\n- Technology 30 points\n\nImpact")["criteria"]],
+                         [("Originality", 40, "how new it is"), ("Technology", 30, ""), ("Impact", 35, "")])  # where nobody said, it counts like the others
+        self.assertEqual([(c["name"], c["weight"]) for c in tidy(criteria="Impact, Design, Impact")["criteria"]], [("Impact", 1), ("Design", 1)])
+        self.assertEqual([c["name"] for c in tidy(criteria=[{"name": "Wow", "weight": "x"}, "Tech", None, {"weight": 3}])["criteria"]], ["Wow", "Tech"])
+        d = tidy(prizes="Best use of GPT-4: 500 euros\nGrand prize", submit="A video\n\nA repository", demo="0", url="javascript:alert(1)", name="  Hack\nNight ", rules=None)
+        self.assertEqual((d["prizes"][0], len(d["prizes"]), d["submit"], d["demo"], d["url"], d["name"], d["rules"]), ({"name": "Best use of GPT-4", "about": "500 euros"}, 2, ["A video", "A repository"], 3, "", "Hack Night", ""))
+        self.assertEqual(hackathon.tidy({}), hackathon.EMPTY)
+        for wrong in ({"ends": time.time() + 500 * 86400}, {"ends": "soon"}, {"ends": "25:00"}, {"ends": "2026-13-01 10:00"}):
+            with self.assertRaises(ValueError):
+                hackathon.tidy(wrong)
+        now = datetime(2026, 11, 10, 12, 0).timestamp()
+        for text, hours in (("18:00", 6), ("11:30", 23.5), ("24h", 24), ("in 90 minutes", 1.5), ("2026-11-11 12:00", 24), ("2 days", 48), (" 2026-11-10T13:00 ", 1)):
+            self.assertAlmostEqual(hackathon.moment(text, now), now + hours * 3600, delta=1, msg=text)
+        self.assertEqual(hackathon.moment("2026-11-08T12:00-05:00"), datetime(2026, 11, 8, 17, tzinfo=timezone.utc).timestamp())
+
+    def test_how_a_project_is_started(self):
+        start = lambda **d: hackathon.tidy_start({"start": "npm run dev", **d})
+        for given, kept in (("localhost:3000", "http://localhost:3000"), ("http://127.0.0.1:8000/x/", "http://127.0.0.1:8000"), ("http://0.0.0.0:5000", "http://localhost:5000"), ("https://localhost", "https://localhost:443"),
+                            ("http://[::1]:3000", "http://[::1]:3000"), ("", "")):
+            self.assertEqual(start(address=given)["address"], kept)
+        for wrong in ("http://example.com", "http://192.168.1.5:3000", "ftp://localhost", "localhost:abc", "http://localhost:99999"):
+            with self.assertRaisesRegex(ValueError, "on this computer"):
+                start(address=wrong)
+        with self.assertRaisesRegex(ValueError, "no command"):
+            hackathon.tidy_start({"start": " \n "})
+        d = start(setup="npm install\nnpm run seed\n", pages="/\n/map: the map with a route\nabout  who we are\nhttp://localhost:3000/z?q=http://a: b")
+        self.assertEqual((d["setup"], [(p["path"], p["shows"]) for p in d["pages"]]), ("npm install && npm run seed", [("/", ""), ("/map", "the map with a route"), ("/about", "who we are"), ("/z?q=http://a", "b")]))
+        self.assertEqual(start(pages=[{"path": "a b"}, "x", {}] * 3)["pages"], [{"path": p, "shows": ""} for p in ("/a%20b", "/x", "/", "/a%20b", "/x")])
+
+    def test_what_is_kept(self):
+        self.assertEqual((hackathon.event(self.root), hackathon.budget(self.root)), (hackathon.EMPTY, None))
+        first = hackathon.save(self.root, {"name": "One", "ends": time.time() + 9000})
+        self.assertEqual(hackathon.event(self.root)["name"], "One")
+        self.assertEqual(hackathon.save(self.root, {"name": "Two", "ends": time.time() + 9900})["since"], first["since"])  # the same event, corrected
+        self.assertEqual(hackathon.event(self.root)["name"], "Two")
+        hackathon.update(self.root, event={**first, "ends": time.time() - 5})
+        time.sleep(0.02)
+        self.assertGreater(hackathon.save(self.root, {"name": "Next", "ends": time.time() + 9000})["since"], first["since"])
+        for n in range(12):
+            hackathon.update(self.root, rehearsed={"id": str(n)})
+        self.assertEqual([r["id"] for r in hackathon.load(self.root)["rehearsed"]], [str(n) for n in range(2, 12)])
+        (self.root / ".agentos" / "hackathon.json").write_text('{"event": {"ends": [3]}, "judged": "x", "kit": 4, "rehearsed": [1, {"id": "a"}]}')
+        d = hackathon.load(self.root)
+        self.assertEqual((d["event"], d["judged"], d["kit"], d["rehearsed"]), (hackathon.EMPTY, [], None, [{"id": "a"}]))
+        (self.root / ".agentos" / "hackathon.json").write_text("not json")
+        self.assertEqual(hackathon.event(self.root), hackathon.EMPTY)
+
+    def test_the_clock(self):
+        now = time.time()
+        e = {**hackathon.EMPTY, "ends": now + 10 * 3600, "since": now - 3600}
+        before = lambda e: [(m["key"], round((e["ends"] - m["at"]) / 60, 1)) for m in hackathon.marks(e)]
+        self.assertEqual(before(e), [("features", 120), ("freeze", 60), ("submit", 30), ("last", 10)])
+        self.assertEqual(before({**e, "since": e["ends"] - 2 * 3600}), [("features", 30), ("freeze", 15), ("submit", 7.5), ("last", 2.5)])  # all of it is closer together
+        self.assertEqual([hackathon.phase(e, e["ends"] - m * 60) for m in (180, 90, 45, 5, -1)], ["", "features", "freeze", "freeze", "over"])
+        self.assertEqual([hackathon.until(e, e["ends"] - m * 60) and round((e["ends"] - hackathon.until(e, e["ends"] - m * 60)) / 60) for m in (600, 63, 50, 34, 12)], [60, 30, 30, 10, None])
+        self.assertEqual([hackathon.span(s) for s in (59, 3600, 5400, 90000)], ["1 min", "1 h", "1 h 30 min", "1 d 1 h"])
+        told = {**e, "name": "X", "criteria": [{"name": "Wow", "weight": 60, "about": ""}, {"name": "Tech", "weight": 20, "about": "how hard"}]}
+        self.assertIn("- Wow (75%)\n- Tech (25%): how hard", hackathon.brief(told))
+        self.assertIn("nothing new any more", hackathon.brief(told, e["ends"] - 90 * 60))
+        self.assertIn("The code is frozen", hackathon.brief(told, e["ends"] - 45 * 60))
+        self.assertEqual(hackathon.brief(told, e["ends"] + 1), "")  # from then on it's a project like any other
+        self.assertEqual(hackathon.brief(e | {"ends": 0}), "")
+
+    def test_what_judges_make_of_it(self):
+        rows = [{"name": "Wow", "weight": 3, "about": ""}, {"name": "Tech", "weight": 1, "about": ""}]
+        judges = [{"marks": [{"criterion": "Wow", "score": 8}, {"criterion": "Tech", "score": 4}]}, {"marks": [{"criterion": "Wow", "score": 6}]}]
+        self.assertEqual(hackathon.verdict(rows, judges), (62.5, [{"name": "Wow", "weight": 3, "score": 7, "low": 6, "high": 8}, {"name": "Tech", "weight": 1, "score": 4, "low": 4, "high": 4}]))
+        fix = lambda what, criterion, minutes: {"what": what, "criterion": criterion, "why": "", "minutes": minutes}
+        self.assertEqual([f["what"] for f in hackathon.order(rows, hackathon.verdict(rows, judges)[1], [fix("a", "Tech", 5), fix("b", "Wow", 30), fix("c", "Wow", 10), fix("d", "", 1)])], ["c", "b", "a", "d"])
+        self.assertEqual((hackathon.verdict(rows, []), hackathon.verdict([], judges)), ((0.0, []), (0.0, [])))
+
+    def test_how_long_the_rest_takes(self):
+        t = lambda tid, minutes, deps=(), took=None: {"id": tid, "minutes": minutes, "depends_on": [*deps], "status": "pending" if took is None else "done", "spans": [] if took is None else [{"start": 0, "end": took * 60}]}  # noqa: E731
+        self.assertEqual(O.needed([t("a", 10), t("b", 10, "a"), t("c", 10, "b")], 3), 30)
+        self.assertEqual([O.needed([t("a", 10), t("b", 10), t("c", 10)], hands) for hands in (1, 3)], [30, 10])
+        self.assertEqual(O.needed([t("a", 10), t("d", 10, took=20)], 1), 20)  # so far everything took twice as long as expected
+        self.assertEqual(O.needed([t("d", 10, took=20)], 1), 0)
+
+    def test_everything_is_planned_around_it(self):
+        hackathon.save(self.root, {"name": "HackX", "ends": time.time() + 20 * 3600, "criteria": "Wow 60\nTech 40", "rules": "Nothing built before"})
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["error"], s["until"], round((s["deadline"] - s["created"]) / 3600)), ("done", "", "event", 19))
+        prompts = [c["prompt"] for c in self.calls()]
+        self.assertEqual(sum("# The hackathon: HackX" in p and "- Wow (60%)" in p and "Nothing built before" in p for p in prompts), 2)  # the plan and the final check
+        self.assertFalse(any("Time left: about" in p for p in prompts))  # nineteen hours aren't what one run is for
+        orch = self.make()
+        orch.s["kind"] = "maintenance"
+        self.assertEqual((orch.brief(), orch.milestones()), ("", []))
+
+    def test_someone_said_how_long_it_may_take(self):
+        hackathon.save(self.root, {"name": "HackX", "ends": time.time() + 20 * 3600})
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        s = self.go(self.make(minutes=30))
+        self.assertEqual((s.get("until", ""), round((s["deadline"] - s["created"]) / 60)), ("", 30))
+        self.assertTrue(any("Time left: about 30 minutes" in c["prompt"] or "Time left: about 29 minutes" in c["prompt"] for c in self.calls()))
+
+    def test_less_is_done_when_time_gets_short(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt; sleep 3"), task("c", "SH: echo 1 > c.txt", deps=["b"]))],
+                     steer=[{**STEER, "reply": "Dropping c.", "cancel": ["c"]}])
+        with mock.patch.object(O, "needed", lambda tasks, hands: 40.0):
+            s = self.go(self.make(minutes=10))
+        self.assertEqual({k: t["status"] for k, t in self.by_id(s).items()}, {"a": "done", "b": "done", "c": "cancelled"})
+        self.assertEqual((s["status"], len(s["cuts"])), ("done", 1))
+        self.assertIn("about 40 more minutes", next(c["prompt"] for c in self.calls() if "This is from AgentOS" in c["prompt"]))
+        self.assertFalse(any(c["text"].startswith("you: (This is") for c in s["chat"]))  # nobody said that
+
+    def test_it_says_when_to_stop_adding_things(self):
+        orch = self.make()
+        d = hackathon.save(self.root, {"ends": time.time() + 50 * 60})
+        hackathon.update(self.root, event={**d, "since": time.time() - 9 * 3600})
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        s = self.go(orch)
+        said = [(e["text"].split(".")[0], [*e["tell"]]) for e in self.store.events if e["kind"] == "step" and "Freeze" in e["text"]]
+        self.assertEqual((said, s["marks"]), ([("Freeze the code", [notices.NEEDS, "Freeze the code"])], ["features", "freeze"]))
+        self.assertTrue(any("nothing new any more" in c["prompt"] or "The code is frozen" in c["prompt"] for c in self.calls()))
+
+
+def mark(criterion, score):
+    return {"criterion": criterion, "score": score, "why": "seen in app.py"}
+
+
+class CoachTests(Base):
+    """What models do for a hackathon besides building."""
+    IDEA = {"title": "Night Shift", "pitch": "Swaps shifts.", "who": "Nurses", "wow": "Three people press yes.", "fits": "New", "prize": "", "risk": "Rules differ", "hours": 6, "brief": "Build a shift swapper."}
+
+    def commit(self, **files_):
+        g.add_excludes(self.root)
+        for name, text in files_.items():
+            (self.root / name.replace("_DOT_", ".")).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+
+    def coach(self, make, **limits):
+        """Run one of coach's jobs. Nothing of it may stay in the project."""
+        g.ensure_commit(self.root)
+        g.add_excludes(self.root)
+        cfg = config.load(self.root)
+        cfg.run.update(limits)
+        before = self.git("worktree", "list")
+        try:
+            return asyncio.run(asyncio.wait_for(make(self.root, cfg, lambda text: None), 60))
+        finally:
+            self.assertEqual((self.git("status", "--porcelain"), self.git("worktree", "list"), [*(self.root / ".agentos" / "checks").glob("*")]), ("", before, []))
+
+    def test_reading_what_an_event_says(self):
+        facts = {"name": "HackNight", "ends": "24h", "demo": 2, "judged_on": [{"name": "Wow", "weight": 60, "about": ""}, {"name": "Tech", "weight": 40, "about": "how hard"}], "prizes": [{"name": "Maps", "about": "use maps"}],
+                 "rules": "Teams of four", "ai": "Say so", "submit": ["A video"]}
+        self.replies(facts=[facts, {**facts, "ends": "Sunday noon"}, {**facts, "prizes": 3, "submit": None, "judged_on": "Wow 60"}])
+        read = lambda text: self.coach(lambda *a: coach.read(a[0], a[1], text, a[2]))
+        d = read("HackNight. Submissions close tomorrow.")
+        self.assertEqual((d["name"], round((d["ends"] - time.time()) / 3600), d["demo"], d["criteria"][1]["about"], d["submit"]), ("HackNight", 24, 2, "how hard", ["A video"]))
+        self.assertIn("Submissions close tomorrow.", self.calls()[-1]["prompt"])
+        self.assertEqual(hackathon.event(self.root), hackathon.EMPTY)  # someone has to look at it first
+        self.assertEqual(read("x")["ends"], 0)  # a time nobody can understand is left out, the rest isn't
+        self.assertEqual([c["name"] for c in read("x")["criteria"]], ["Wow"])
+
+    def test_reading_the_page_of_an_event(self):
+        pages = {"/": ("text/html; charset=utf-8", "<html><head><title>t</title><style>p{}</style></head><body><script>var x</script><h1>Prizes</h1><p>5000 &euro; for the <b>best</b> one</p>" + "<p>and so on</p>" * 30),
+                 "/app": ("text/html", "<div id=root></div><script src=x></script>"), "/rules.pdf": ("application/pdf", "%PDF" * 100), "/rules.txt": ("text/plain", "As it is. " * 40)}
+
+        class Site(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                kind, text = pages.get(self.path, ("text/html", ""))
+                self.send_response(200 if self.path in pages else 403)
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                self.wfile.write(text.encode())
+
+            def log_message(self, *a):
+                pass
+        site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{site.server_address[1]}"
+        self.assertTrue(coach.fetch(base + "/").startswith("Prizes\n5000 € for the best one\nand so on\n"))
+        self.assertTrue(coach.fetch(base + "/rules.txt").startswith("As it is. As it is."))
+        for path, why in (("/app", "only shows its text in a browser"), ("/rules.pdf", "is a file"), ("/nope", "HTTP 403")):
+            with self.assertRaisesRegex(coach.Trouble, why):
+                coach.fetch(base + path)
+        with self.assertRaisesRegex(coach.Trouble, "can't reach"):
+            coach.fetch(f"http://127.0.0.1:{free_port()}/")
+
+    def test_ideas(self):
+        hackathon.save(self.root, {"name": "HackX", "criteria": "Wow 60\nTech 40", "team": "One of us is a nurse"})
+        pick = lambda n, score: {"number": n, "score": score, "why": "new", "better": "Add sound."}
+        self.replies(ideas=[{"ideas": [self.IDEA, {**self.IDEA, "title": "B", "hours": "x"}]}], choice=[{"picked": [pick(2, 40), pick(9, 99), pick(1, 170), pick(2, 1)]}])
+        d = self.coach(lambda *a: coach.ideas(a[0], a[1], "something with maps", a[2]))
+        self.assertEqual([(i["title"], i["score"], i["hours"], i["better"]) for i in d["list"]], [("Night Shift", 100, 6, "Add sound."), ("B", 40, 0, "Add sound.")])
+        asked = [c for c in self.calls() if "Come up with three ideas" in c["prompt"]]
+        self.assertEqual((len({c["cli"] for c in asked}), len({c["prompt"] for c in asked})), (3, 3))  # three vendors, from three sides
+        for c in asked:
+            self.assertTrue(all(x in c["prompt"] for x in ("something with maps", "- Wow (60%)", "One of us is a nurse", "Nothing is built yet")), c["prompt"])
+        self.assertEqual(hackathon.load(self.root)["ideas"]["wish"], "something with maps")
+        self.replies(choice=[{"picked": "?"}])
+        d = self.coach(lambda *a: coach.ideas(a[0], a[1], "", a[2]))
+        self.assertEqual((len(d["list"]), d["list"][0]["score"]), (6, None))  # nobody could choose, but they are still worth seeing
+        for cli in ("claude", "codex", "gemini", "grok"):
+            (self.fake / f"{cli}.fail").write_text("no credit left")
+        with self.assertRaisesRegex(coach.Trouble, "no credit left"):
+            self.coach(lambda *a: coach.ideas(a[0], a[1], "", a[2]))
+
+    def jury(self, **more):
+        fix = lambda what, criterion: {"what": what, "criterion": criterion, "why": "it gains", "minutes": 20}
+        one = lambda wow, tech: {"marks": [mark("Wow", wow), mark("Tech", tech), mark("Made up", 9)], "best": "It works", "worst": "Too plain", "questions": ["Who needs it?"], "fixes": [fix("Fill the list", "Wow"), fix("", "Wow")]}
+        self.replies(**{"jury": [one(8, 4), one(6, 4), one(4, 14)], "todo": [{"todo": [fix("Fill the list first", "Wow"), fix("Name it", "?")], "says": "Nearly there."}], **more})
+
+    def test_the_jury(self):
+        hackathon.save(self.root, {"name": "HackX", "criteria": "Wow 60\nTech 40"})
+        with self.assertRaisesRegex(coach.Trouble, "nothing to judge yet"):
+            self.coach(coach.judge)
+        self.commit(app_DOT_py="print(1)", README_DOT_md="# X")
+        self.jury()
+        d = self.coach(coach.judge)
+        self.assertEqual(({m["name"]: (m["score"], m["low"], m["high"]) for m in d["marks"]}, d["total"]), ({"Wow": (6, 4, 8), "Tech": (6, 4, 10)}, 60))
+        self.assertEqual((d["questions"], [(t["what"], t["criterion"]) for t in d["todo"]], d["says"], d["usual"], d["seen"]), (["Who needs it?"], [("Fill the list first", "Wow"), ("Name it", "")], "Nearly there.", False, False))
+        self.assertEqual((sorted(j["as"] for j in d["judges"]), len({j["agent"] for j in d["judges"]})), (["a designer", "a sponsor", "an engineer"], 3))
+        self.assertIn("1. Fill the list first (it gains)", hackathon.goal(d["todo"]))
+        self.assertEqual((d["sha"], hackathon.load(self.root)["judged"][-1]["total"]), (self.git("rev-parse", "HEAD"), 60))
+        shots = self.root / ".agentos" / "rehearsals" / "r1"
+        shots.mkdir(parents=True)
+        (shots / "1.png").write_bytes(b"png")
+        hackathon.update(self.root, rehearsed={"id": "r1", "sha": d["sha"], "shots": [{"file": "1.png", "shows": "the start"}, {"file": "gone.png", "shows": "x"}]})
+        self.jury(todo=[{"todo": 3, "says": ""}])
+        d = self.coach(coach.judge)
+        self.assertTrue(d["seen"])
+        self.assertEqual([t["what"] for t in d["todo"]], ["Fill the list"] * 3)  # nobody put them in order, so that is computed
+        self.assertTrue(any("_screenshots/1.png: the start" in c["prompt"] and "gone.png" not in c["prompt"] for c in self.calls()))
+
+    def test_judges_see_what_is_merged_already(self):
+        hackathon.save(self.root, {"criteria": "Wow, Tech"})
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], final=[{**DONE, "done": False, "summary": "gaps"}])
+        s = self.go(self.make())
+        self.assertFalse(s["landed"])
+        self.jury()
+        d = self.coach(coach.judge)
+        self.assertEqual(self.git("show", f"{d['sha']}:a.txt"), "1")
+        self.assertTrue(any("with what its team of agents has merged so far" in c["prompt"] and "build a thing" in c["prompt"] for c in self.calls()))
+
+    def test_only_the_agents_you_allow(self):
+        self.commit(app_DOT_py="print(1)")
+        self.jury()
+        hackathon.save(self.root, {"criteria": "Wow, Tech"})
+        d = self.coach(coach.judge, only=["sonnet"])
+        self.assertEqual({j["agent"] for j in d["judges"]}, {"sonnet"})
+
+    def test_how_it_starts_is_for_the_user_to_agree_to(self):
+        self.commit(app_DOT_py="print(1)")
+        self.replies(start=[{"start": "python app.py", "setup": "", "address": "http://localhost:5000/", "pages": [{"path": "map", "shows": "the map"}], "needs": ["MAPS_KEY"]}, {"start": "x", "setup": "", "address": "https://example.com", "pages": [], "needs": []}])
+        self.assertEqual(self.coach(coach.starting), {"start": "python app.py", "setup": "", "address": "http://localhost:5000", "pages": [{"path": "/map", "shows": "the map"}], "needs": ["MAPS_KEY"], "ok": False})
+        with self.assertRaisesRegex(coach.Trouble, "can't be used .the address has to be on this computer"):
+            self.coach(coach.starting)
+        self.assertEqual(hackathon.load(self.root)["start"]["start"], "python app.py")
+
+    def test_the_submission(self):
+        self.commit(app_DOT_py="print(1)")
+        hackathon.save(self.root, {"demo": 1.5, "ai": "Say which tools you used", "criteria": "Wow"})
+        kit = {"title": "Night Shift", "tagline": "Sleep well", "story": "## What\n\nIt swaps.", "built_with": ["Python"], "script": [{"seconds": 30, "say": "Meet Ada.", "show": "The start"}, {"seconds": 60, "say": "Done.", "show": "The end"}],
+               "backup": "Play the video", "asked": [{"question": "New?", "answer": "Yes"}], "missing": ["Names"]}
+        self.replies(kit=[kit, {**kit, "script": []}])
+        self.coach(coach.kit)
+        self.assertTrue(any("exactly 90 seconds in all" in c["prompt"] and "Say which tools you used" in c["prompt"] for c in self.calls()))
+        self.assertEqual((self.root / ".agentos" / "submission.md").read_text(encoding="utf-8"), "# Night Shift\n\n**Sleep well**\n\n## What\n\nIt swaps.\n\n## Built with\n\nPython\n")
+        pitch = (self.root / ".agentos" / "pitch.md").read_text(encoding="utf-8")
+        self.assertIn("1:30 in all\n\n**0:00** Meet Ada.\n\n*Show: The start*\n\n**0:30** Done.", pitch)
+        self.assertIn("## Only you can fill this in\n\n- Names", pitch)
+        with self.assertRaisesRegex(coach.Trouble, "no title or no pitch"):
+            self.coach(coach.kit)
+        old = hackathon.load(self.root)["kit"]
+        self.assertEqual(old["title"], "Night Shift")
+        new = hackathon.tidy_kit(old, {"title": "Day Shift", "script": [{"seconds": "x", "say": "Hi"}, 3], "sha": "evil"})
+        self.assertEqual((new["title"], new["story"], new["script"], new["sha"]), ("Day Shift", old["story"], [{"seconds": 30, "say": "Hi", "show": ""}], old["sha"]))
+        for wrong in ({"title": ""}, {"script": []}, "x"):
+            with self.assertRaises(ValueError):
+                hackathon.tidy_kit(old, wrong)
+        with self.assertRaises(ValueError):
+            hackathon.tidy_kit(None, {})
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class RehearsalTests(Base):
+    """The demo, gone through with real commands, and with a real browser where there is one."""
+    PAGE = "<!doctype html><title>Second Fridge</title><meta name=viewport content='width=device-width'><h1>Hello judges</h1><p>text"
+    commit = CoachTests.commit
+
+    def setUp(self):
+        super().setUp()
+        self.port = free_port()
+        self.serve = f'"{sys.executable}" -m http.server {self.port} --bind 127.0.0.1'
+        self.address = f"http://127.0.0.1:{self.port}"
+        if BROWSER and hasattr(os, "geteuid") and not os.geteuid():
+            os.environ["AGENTOS_BROWSER_FLAGS"] = "--no-sandbox"  # Chrome won't run as root without that
+
+    def rehearse(self, look=False, **how):
+        """(how it went, the steps by title). Everything it started has to be gone afterwards."""
+        g.ensure_commit(self.root)
+        g.add_excludes(self.root)
+        with mock.patch.object(desktop, "browser", return_value=BROWSER if look else ""):
+            d = asyncio.run(asyncio.wait_for(rehearse.rehearse(self.root, config.load(self.root), hackathon.tidy_start({"start": self.serve, **how}), lambda text: None), 120))
+        self.assertEqual((len(self.git("worktree", "list").splitlines()), self.git("status", "--porcelain"), rehearse.answers(self.address)), (1, "", False))
+        self.assertEqual(hackathon.load(self.root)["rehearsed"][-1]["id"], d["id"])
+        return d, {s["title"]: s for s in d["steps"]}
+
+    def test_without_a_browser(self):
+        self.commit(index_DOT_html=self.PAGE)
+        (self.root / "index.html").write_text("not committed")  # so nobody else gets that
+        self.git("checkout", "-q", "index.html")
+        d, steps = self.rehearse(address=self.address, setup="echo ready > made.txt", pages=["/", "/made.txt", "/missing"])
+        self.assertEqual({t: s["state"] for t, s in steps.items()}, {"Set it up": "good", "Start it": "good", "Open /": "good", "Open /made.txt": "good", "Open /missing": "bad", "Pictures": "unknown"})
+        self.assertFalse(d["ok"])
+        self.assertIn("answers with HTTP 404", steps["Open /missing"]["says"])
+        self.assertIn("/missing is opened, and it answers with HTTP 404. Fix it.", rehearse.todo(d))
+        self.assertFalse((self.root / "made.txt").exists())
+
+    def test_what_goes_wrong_before_it_can_be_opened(self):
+        self.commit(a_DOT_txt="1")
+        d, steps = self.rehearse(setup="echo no such package >&2; exit 3", address=self.address)
+        self.assertEqual(([*steps], steps["Set it up"]["state"], d["ready"]), (["Set it up"], "bad", None))
+        self.assertIn("no such package", rehearse.todo(d))
+        _, steps = self.rehearse(start=f'"{sys.executable}" -c "print(\'no DATABASE_URL\'); raise SystemExit(2)"', address=self.address)
+        self.assertRegex(steps["Start it"]["says"], "ends right away$")
+        self.assertIn("no DATABASE_URL", steps["Start it"]["detail"])
+        with mock.patch.object(rehearse, "WAIT", 1):
+            _, steps = self.rehearse(start="echo up; sleep 60", address=self.address)
+        self.assertIn(f"runs, but nothing answers at {self.address}", steps["Start it"]["says"])
+        with socket.create_server(("127.0.0.1", 0)) as taken:
+            _, steps = self.rehearse(address=f"http://127.0.0.1:{taken.getsockname()[1]}")
+        self.assertIn("something else is already running", steps["Start it"]["says"])
+
+    def test_something_that_isnt_a_server(self):
+        self.commit(main_DOT_py="print('hello from the demo')")
+        d, steps = self.rehearse(start=f'"{sys.executable}" main.py')
+        self.assertEqual((d["ok"], [*steps], rehearse.todo(d)), (True, ["Start it"], ""))
+        self.assertIn("hello from the demo", steps["Start it"]["detail"])
+        with mock.patch.object(rehearse, "PLAY", 1):
+            _, steps = self.rehearse(start="sleep 30")
+        self.assertIn("still running", steps["Start it"]["says"])
+
+    def test_it_says_that_it_is_somewhere_else(self):
+        other = free_port()
+        self.commit(index_DOT_html=self.PAGE, s_DOT_py=f"import http.server\nprint('Local: http://localhost:{other}/', flush=True)\nhttp.server.ThreadingHTTPServer(('127.0.0.1', {other}), http.server.SimpleHTTPRequestHandler).serve_forever()")
+        with mock.patch.object(rehearse, "STRAY", 0):
+            d, steps = self.rehearse(start=f'"{sys.executable}" s.py', address=self.address)
+        self.assertTrue(d["ok"], steps)
+        self.assertIn(f"answers at http://localhost:{other}, not at {self.address}", steps["Start it"]["says"])
+        self.assertEqual(hackathon.load(self.root)["start"]["address"], f"http://localhost:{other}")
+
+    def test_keys_that_are_not_in_the_repository(self):
+        self.commit(a_DOT_txt="1", _DOT_gitignore=".env\n")
+        (self.root / ".env").write_text("API_KEY=sk-verysecret12345\n")
+        d, steps = self.rehearse(start="cat .env; exit 1")
+        self.assertEqual(steps["Keys and settings"]["state"], "warn")
+        self.assertIn("API_KEY=[hidden]", steps["Start it"]["detail"])
+        self.assertNotIn("verysecret", json.dumps(hackathon.load(self.root)) + rehearse.todo(d))
+        self.commit(_DOT_env_DOT_example="API_KEY=\n")
+        self.assertEqual(self.rehearse(start="true")[1]["Keys and settings"]["state"], "good")
+
+    def test_only_in_containers(self):
+        self.commit(a_DOT_txt="1")
+        (self.root / ".agentos").mkdir()
+        (self.root / ".agentos" / "config.toml").write_text('[sandbox]\ncontainers = "always"\n')
+        with self.assertRaisesRegex(coach.Trouble, "only run in containers"):
+            self.rehearse(start="true")
+
+    def test_someone_stops_it(self):
+        self.commit(index_DOT_html=self.PAGE)
+        g.add_excludes(self.root)
+
+        async def main():
+            job = asyncio.create_task(rehearse.rehearse(self.root, config.load(self.root), hackathon.tidy_start({"start": "sleep 60", "setup": "touch here; sleep 60"}), lambda text: None))
+            while not (system.cache_dir().exists() and [*system.cache_dir().rglob("here")]):
+                await asyncio.sleep(0.05)
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            return job.cancelled()
+        self.assertTrue(asyncio.run(asyncio.wait_for(main(), 60)))
+        self.assertEqual((len(self.git("worktree", "list").splitlines()), hackathon.load(self.root)["rehearsed"], [*system.cache_dir().rglob("here")]), (1, [], []))
+
+    @unittest.skipUnless(BROWSER, "needs Chrome or Edge")
+    def test_what_a_judge_sees(self):
+        broken = "<title>Vite + React</title><div id=root></div><script>document.getElementById('nope').append('x')</script>"
+        self.commit(index_DOT_html=self.PAGE + "<link rel=stylesheet href='https://fonts.example.invalid/x.css'>", empty_DOT_html=broken, wide_DOT_html="<h1 style='width:900px;background:#cde'>wide")
+        d, steps = self.rehearse(True, address=self.address, pages=["/", "/empty.html"])
+        self.assertEqual({t: s["state"] for t, s in steps.items()}, {"Start it": "good", "Open /": "warn", "Open /empty.html": "bad", "On a phone": "good", "Without internet": "warn"}, steps)
+        self.assertIn("fonts.example.invalid can't be reached", steps["Open /"]["detail"])
+        self.assertIn("Cannot read properties of null", steps["Open /empty.html"]["detail"])
+        self.assertIn("It gets things from fonts.example.invalid", steps["Without internet"]["says"])
+        self.assertEqual([(s["file"], s["phone"]) for s in d["shots"]], [("1.png", False), ("2.png", False), ("phone.png", True), ("alone.png", False)])
+        for s in d["shots"]:
+            self.assertTrue((self.root / ".agentos" / "rehearsals" / d["id"] / s["file"]).read_bytes().startswith(b"\x89PNG"))
+        d, steps = self.rehearse(True, address=self.address, pages=["/wide.html"])
+        self.assertIn("isn't made for phones", steps["On a phone"]["says"])
+        self.assertEqual((steps["Without internet"]["state"], steps["Open /wide.html"]["state"]), ("good", "warn"))  # it has no title
+
+    def test_open_to_everyone(self):
+        self.commit(index_DOT_html=self.PAGE)
+        g.add_excludes(self.root)
+        cfg, seen, asked = config.load(self.root), [], []
+
+        def tunnel(line, to, *options):
+            asked.append((to, options))
+            return "https://some-words.trycloudflare.com"
+
+        async def main():
+            job = asyncio.create_task(rehearse.online(self.root, cfg, hackathon.tidy_start({"start": self.serve, "address": self.address}), lambda text: None, seen.append))
+            while not seen and not job.done():
+                await asyncio.sleep(0.05)
+            seen.append(rehearse.get(self.address)[0])
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        with mock.patch.object(share.Tunnel, "_open_tunnel", tunnel):
+            asyncio.run(asyncio.wait_for(main(), 60))
+            self.assertEqual((seen, asked), (["https://some-words.trycloudflare.com", 200], [(self.address, ("--http-host-header", f"127.0.0.1:{self.port}"))]))
+            self.assertEqual((rehearse.answers(self.address), len(self.git("worktree", "list").splitlines())), (False, 1))
+            for how, why in (({"start": "true"}, "doesn't serve any pages"), ({"start": "echo no; exit 1", "address": self.address}, "ends right away\nno"),
+                             ({"start": f"(sleep 2; kill $$) & {self.serve}", "address": self.address}, "it stopped by itself")):
+                if "kill" in how["start"] and system.WINDOWS:
+                    continue
+                with self.assertRaisesRegex(coach.Trouble, why):
+                    asyncio.run(asyncio.wait_for(rehearse.online(self.root, cfg, hackathon.tidy_start(how), lambda text: None, seen.append), 60))
+        self.assertFalse(rehearse.answers(self.address))
+
+    def test_before_it_is_handed_in(self):
+        self.commit(app_DOT_py="1")
+        look = lambda **kw: {i["id"]: (i["state"], i["says"]) for i in rehearse.checklist(self.root, **kw)}
+        d = look()
+        self.assertEqual({k: v[0] for k, v in d.items()}, {"commit": "good", "push": "warn", "readme": "warn", "license": "unknown", "rehearsal": "warn", "kit": "warn"})
+        (self.root / "app.py").write_text("2")
+        (self.root / "b.py").write_text("3")
+        self.assertEqual(look()["commit"], ("warn", "2 files are not"))
+        self.assertEqual(rehearse.checklist(self.root)[0]["detail"], " M app.py\n?? b.py")
+        self.commit(README_DOT_md="# X\n\nRun `npm install`, then  `npm run dev`.", LICENSE="MIT")
+        self.git("remote", "add", "origin", (self.tmp / "hub").as_uri())
+        self.assertEqual(look()["push"][1], "main was never pushed. Run git push -u origin main")
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        hackathon.update(self.root, start={"start": "npm run dev"}, rehearsed={"sha": self.git("rev-parse", "HEAD"), "ok": True}, kit={"title": "x"})
+        self.assertEqual({v[0] for v in look().values()}, {"good"}, look())
+        self.commit(more_DOT_txt="")
+        self.assertEqual((look()["push"][1], look()["rehearsal"]), ("1 commit is only on this computer. Run git push", ("warn", "not since the last change")))
+        hackathon.update(self.root, start={"start": "make demo"})
+        self.assertEqual(look()["readme"], ("warn", "it doesn't mention `make demo`"))
+        self.git("remote", "set-url", "origin", "https://github.com/team/app.git")
+        self.assertEqual([look(look=lambda repo: seen)["public"][0] for seen in (True, False, None)], ["good", "warn", "unknown"])
+        self.assertIn("github.com/team/app is private", look(look=lambda repo: False)["public"][1])
+
+
+class BoothTests(Base):
+    """The Hackathon tab, from the side of those who have it open."""
+    call, refused, dashboard, enter, commit = ShareTests.call, ShareTests.refused, ShareTests.dashboard, ShareTests.enter, CoachTests.commit
+
+    def team(self):
+        dash = self.dashboard([])
+        dash.at(self.root)
+        dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"
+        dash.share.start("internet")
+        return dash, self.enter(dash.share.state["team"], "Bo"), self.enter(dash.share.state["watch"], "Vi")
+
+    def do(self, link, **d):
+        return self.call(link, "/api/hackathon", body=d)
+
+    def over(self, link):
+        """The tab once nothing is going on any more."""
+        until = time.time() + 60
+        while (d := self.call(link, "/api/hackathon"))["doing"] and time.time() < until:
+            time.sleep(0.05)
+        self.assertIsNone(d["doing"])
+        return d
+
+    def test_who_may_do_what(self):
+        self.commit(app_DOT_py="1")
+        dash = self.dashboard([])
+        self.refused(403, dash.url, "/api/hackathon")  # a run of another project, only being shown
+        dash, bo, watcher = self.team()
+        for path in ("/api/hackathon", "/api/shot?id=a&file=1.png"):
+            self.refused(403, watcher, path)  # who watches can be on the jury
+        self.refused(403, watcher, "/api/hackathon", body={"op": "drop"})
+        d = self.do(bo, op="save", event={"name": "HackX", "ends": time.time() + 9 * 3600, "criteria": "Wow"})
+        self.assertEqual((d["told"], d["own"], d["next"]["part"], [m["key"] for m in d["marks"]]), (True, False, "judges", ["features", "freeze", "submit", "last"]))
+        for link in (dash.url, bo, watcher):  # how much time is left is no secret
+            e = self.call(link, "/api/state")["event"]
+            self.assertEqual((e["name"], {*e}, {*e["marks"][0]}), ("HackX", {"name", "ends", "marks"}, {"at", "title"}))
+        for d in ({"op": "start", "start": {"start": "rm -rf ~"}}, {"op": "how"}, {"op": "online"}, {"op": "offline"}, {"op": "forget"}, {"op": "rehearse"}, {"op": "nope"}, {"op": "read", "text": " "},
+                  {"op": "save", "event": {"ends": "never"}}, {"op": "keep", "kit": {"title": "x"}}):
+            self.refused(400, bo, "/api/hackathon", body=d)
+        self.assertIsNone(hackathon.load(self.root)["start"])
+        self.assertTrue(self.do(dash.url, op="start", start={"start": "true"})["start"]["ok"])
+        self.do(bo, op="rehearse")  # the host has seen the command, so now they may
+        self.assertTrue(self.over(bo)["demo"]["ok"])
+        person = next(iter(dash.share.guests.values()))
+        person.can = [c for c in person.can if c != "chat"]
+        self.call(bo, "/api/hackathon")
+        self.refused(403, bo, "/api/hackathon", body={"op": "judge"})
+        person.role = "machine"
+        self.refused(403, bo, "/api/hackathon")
+        self.assertFalse(self.do(dash.url, op="forget")["told"])
+        self.assertNotIn("event", self.call(dash.url, "/api/state"))
+
+    def test_from_an_idea_to_the_pitch(self):
+        CoachTests.jury(self, facts=[{"name": "HackX", "ends": "20h", "demo": 2, "judged_on": [{"name": "Wow", "weight": 0, "about": ""}, {"name": "Tech", "weight": 0, "about": ""}], "prizes": [], "rules": "", "ai": "", "submit": ["A video"]}],
+                        ideas=[{"ideas": [CoachTests.IDEA]}], choice=[{"picked": [{"number": 1, "score": 80, "why": "new", "better": ""}]}],
+                        kit=[{"title": "T", "tagline": "", "story": "", "built_with": [], "script": [{"seconds": 5, "say": "Hi", "show": ""}], "backup": "", "asked": [], "missing": []}])
+        dash = self.dashboard([])
+        dash.at(self.root)
+        me = dash.url
+        self.assertEqual(self.call(me, "/api/hackathon")["next"]["part"], "event")
+        self.do(me, op="read", text="HackX, 20 hours")
+        d = self.over(me)
+        self.assertEqual((d["draft"]["name"], d["told"], d["trouble"]), ("HackX", False, None))
+        self.assertIsNone(self.do(me, op="drop")["draft"])
+        d = self.do(me, op="save", event=d["draft"])
+        self.assertEqual((d["draft"], d["told"], d["next"]["part"]), (None, True, "ideas"))
+        self.do(me, op="ideas", text="maps")
+        self.assertEqual(self.over(me)["ideas"]["list"][0]["title"], "Night Shift")
+        self.do(me, op="judge")
+        self.assertIn("nothing to judge yet", self.over(me)["trouble"]["says"])
+        self.commit(app_DOT_py="1")
+        self.assertIsNone(self.do(me, op="judge")["trouble"])
+        d = self.over(me)
+        self.assertEqual((d["judged"]["now"], d["scores"][-1][1], d["next"]["part"]), (True, d["judged"]["total"], "judges"))
+        self.assertIn("Fill the list first", d["judged"]["goal"])
+        self.do(me, op="kit")
+        d = self.over(me)
+        self.assertEqual((d["kit"]["submission"], d["kit"]["now"]), ("# T\n", True))
+        self.assertIn("**0:00** Hello", self.do(me, op="keep", kit={"script": [{"seconds": 5, "say": "Hello"}]})["kit"]["pitch"])
+        d = self.do(me, op="tick", text="A video", on=True, list=True)
+        self.assertEqual((d["handed"], [i["id"] for i in d["list"]][:2]), (["A video"], ["commit", "push"]))
+        self.assertEqual(self.do(me, op="tick", text="A video", on=False)["handed"], [])
+        self.commit(app_DOT_py="2")
+        d = self.call(me, "/api/hackathon")
+        self.assertEqual((d["judged"]["now"], d["kit"]["now"]), (False, False))
+
+    def test_one_thing_at_a_time_and_stopping_it(self):
+        self.commit(app_DOT_py="1")
+        dash = self.dashboard([])
+        dash.at(self.root)
+        self.do(dash.url, op="start", start={"start": "sleep 60"})
+        self.do(dash.url, op="rehearse")
+        self.refused(400, dash.url, "/api/hackathon", body={"op": "judge"})
+        until = time.time() + 30
+        while "starting it" not in (d := self.call(dash.url, "/api/hackathon"))["doing"]["says"] and time.time() < until:
+            time.sleep(0.05)
+        self.assertEqual((d["doing"]["what"], d["doing"]["title"]), ("rehearse", "rehearsing"))
+        self.do(dash.url, op="stop")
+        d = self.over(dash.url)
+        self.assertEqual((d["trouble"], d["demos"], len(self.git("worktree", "list").splitlines())), (None, 0, 1))
+        self.do(dash.url, op="rehearse")
+        dash.close()  # which takes it along
+        self.assertEqual((dash.booth.jobs, len(self.git("worktree", "list").splitlines())), ({}, 1))
+
+    def test_a_project_that_is_online(self):
+        self.commit(index_DOT_html=RehearsalTests.PAGE)
+        port = free_port()
+        dash = self.dashboard([])
+        dash.at(self.root)
+        self.do(dash.url, op="start", start={"start": f'"{sys.executable}" -m http.server {port} --bind 127.0.0.1', "address": f"http://127.0.0.1:{port}"})
+        with mock.patch.object(share.Tunnel, "_open_tunnel", lambda line, to, *options: "https://some-words.trycloudflare.com"):
+            self.do(dash.url, op="online")
+            until = time.time() + 60
+            while not (d := self.call(dash.url, "/api/hackathon"))["online"]["url"] and time.time() < until:
+                time.sleep(0.05)
+            self.assertEqual((d["online"]["url"], d["online"]["qr"]), ("https://some-words.trycloudflare.com", qr.path("https://some-words.trycloudflare.com")))
+            self.assertIsNone(d["doing"])  # other things can go on meanwhile
+            self.do(dash.url, op="offline")
+            while self.call(dash.url, "/api/hackathon")["online"] and time.time() < until:
+                time.sleep(0.05)
+        self.assertFalse(rehearse.answers(f"http://127.0.0.1:{port}"))
+
+    def test_pictures(self):
+        self.commit(app_DOT_py="1")
+        dash = self.dashboard([])
+        dash.at(self.root)
+        (self.root / ".agentos" / "rehearsals" / "r-1").mkdir(parents=True)
+        (self.root / ".agentos" / "rehearsals" / "r-1" / "phone.png").write_bytes(b"a picture")
+        (self.root / ".agentos" / "secret.png").write_bytes(b"not for you")
+        self.assertEqual(dash.booth.shot("r-1", "phone.png"), b"a picture")
+        for run, file in (("r-1", "../../secret.png"), ("..", "secret.png"), ("r-1/..", "secret.png"), ("", "secret.png"), ("r-1", "nope.png"), ("r-1", "phone.txt")):
+            self.assertIsNone(dash.booth.shot(run, file))
+        self.refused(404, dash.url, "/api/shot?id=..&file=secret.png")
+
+    def test_what_to_do_next(self):
+        now, e = time.time(), {**hackathon.EMPTY, "ends": time.time() + 20 * 3600, "since": time.time() - 9 * 3600}
+        there = lambda **d: booth.advise({"event": e, "ideas": None, "judged": [], "rehearsed": [], "kit": None, **d}, "new", d.get("built", True), d.get("now", now))["part"]  # noqa: E731
+        judged, bad, good, old = [{"sha": "new", "todo": [1]}], [{"sha": "new", "ok": False}], [{"sha": "new", "ok": True}], [{"sha": "old", "ok": True, "todo": [1]}]
+        self.assertEqual(there(event=hackathon.EMPTY), "event")
+        self.assertEqual(there(now=e["ends"] + 1), "")
+        self.assertEqual(there(built=False), "ideas")
+        self.assertEqual(there(), "judges")
+        self.assertEqual(there(judged=judged), "judges")
+        self.assertEqual(there(judged=old), "rehearsal")
+        self.assertEqual(there(now=e["ends"] - 50 * 60), "rehearsal")  # too late for the judges
+        self.assertEqual(there(judged=old, rehearsed=bad), "rehearsal")
+        self.assertEqual(there(judged=old, rehearsed=good), "pitch")
+        self.assertEqual(there(judged=old, rehearsed=good, kit={}), "pitch")
+        self.assertEqual(there(judged=old, rehearsed=good, kit={"title": "x"}), "judges")
+        self.assertEqual(there(judged=old, rehearsed=old, kit={"title": "x"}, now=e["ends"] - 50 * 60), "rehearsal")
+        self.assertEqual(there(judged=old, rehearsed=good, kit={"title": "x"}, now=e["ends"] - 50 * 60), "hand")
+
+    def test_qr_codes(self):
+        """Two independent readers could read these, which is how we know what they have to look like."""
+        for text, size, looks in (("agentos", 21, "7701cb7504935459"), ("https://some-words-here.trycloudflare.com", 29, "eefd93168d25e0ac"),
+                                  ("https://some-words-here.trycloudflare.com/#" + "Ab3-_" * 9, 41, "1bc972c66c3593b5"), ("x" * 213, 57, "f673820bb5ccd3f0")):
+            m = qr.matrix(text)
+            self.assertEqual((len(m), hashlib.sha256("".join("".join(map(str, row)) for row in m).encode()).hexdigest()[:16]), (size, looks))
+            d = qr.path(text)
+            self.assertEqual((d["size"], d["path"].count("M")), (size + 8, sum(map(sum, m))))
+            lines = qr.printed(text).splitlines()
+            self.assertEqual((len(lines), {len(x) for x in lines}), ((size + 5) // 2, {size + 4}))
+        self.assertIsNone(qr.path("x" * 214))
+
+    def test_from_the_terminal(self):
+        self.commit(app_DOT_py="1")
+        cli = lambda *a: CommandLineTests.run_cli(self, "hackathon", *a)
+        code, out = cli("--name", "HackX", "--ends", "20h", "--judged-on", "Wow 60, Tech 40", "--demo", "2")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(all(x in out for x in ("HackX", "in 20 h", "Wow 60, Tech 40", "2 minutes", "Freeze the code", "Let the judges have a look at it")), out)
+        self.assertEqual(hackathon.event(self.root)["demo"], 2)
+        self.assertEqual(cli("--ends", "whenever")[0], 1)
+        code, out = cli("jugdes")
+        self.assertEqual((code, "neither one of" in out), (1, True), out)
+        CoachTests.jury(self)
+        code, out = cli("judges")
+        self.assertEqual((code, "60 of 100" in out, "1. Fill the list first" in out), (0, True, True), out)
+        code, out = cli("rehearse", "--start", "echo fine")
+        self.assertEqual((code, "runs through" in out), (0, True), out)
+        code, out = cli("rehearse", "--start", "exit 4")
+        self.assertEqual((code, "fails" in out), (1, True), out)
+        self.assertIn("The demo was rehearsed", cli("check")[1])
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        code, out = cli("judges", "--fix", "--yes", "--no-open")
+        self.assertEqual((code, (self.root / "a.txt").exists()), (0, True), out)
+        self.assertTrue(any("1. Fill the list first (it gains)" in c["prompt"] and "# The hackathon: HackX" in c["prompt"] for c in self.calls()))
+        self.assertEqual((cli("over")[0], hackathon.event(self.root)), (0, hackathon.EMPTY))
+
+    start = CommandLineTests.start
 
 
 def new_task_like():

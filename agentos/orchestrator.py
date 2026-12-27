@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import gitops as g
 from . import prompts as P
-from . import faults, files, notices, pulls, system
+from . import faults, files, hackathon, notices, pulls, system
 from .adapters import Result, Turn, run_agent
 from .audit import manifest
 from .config import LEADERS, Agent, Config, ConfigError, change, settings
@@ -220,6 +220,15 @@ def chains(tasks: list[dict]) -> tuple[dict[str, float], list[str]]:
     return rest, chain
 
 
+def needed(tasks: list[dict], hands: int) -> float:
+    """Minutes until all of it is done, if it goes on like it did so far: the longest chain, or the whole work shared by those who do it."""
+    took = lambda t: sum((x["end"] or time.time()) - x["start"] for x in t["spans"]) / 60
+    done = [t for t in tasks if t["status"] == "done" and t.get("minutes") and t["spans"]]
+    pace = min(max(sum(map(took, done)) / sum(t["minutes"] for t in done), 0.5), 4) if done else 1
+    own = [max((t.get("minutes") or GUESS) - took(t), 1) for t in tasks if t["status"] in OPEN]
+    return pace * max(max(chains(tasks)[0].values(), default=0), sum(own) / max(hands, 1))
+
+
 def overlap(a: dict, b: dict) -> bool:
     """Could they touch the same files? Yes, unless both say which are theirs."""
     if not a["files"] or not b["files"]:
@@ -258,6 +267,8 @@ class Orchestrator(Mainline):
         self.box = Sandbox(cfg.sandbox, self.s["id"], lambda kind, text: self.log(kind, text))
         self.s.setdefault("checks", [])
         self.s.setdefault("decisions", [])
+        self.s.setdefault("cuts", [])  # when we asked to do less, because time is running out
+        self.s.setdefault("marks", [m["key"] for m in self.milestones() if m["at"] <= time.time()])  # what has been said about the hackathon's end
         self.s.setdefault("files", files.split(self.s["goal"])[1])  # what people attached
         self.memory, self.record = Memory(root), Record(pretend=bool(self.s.get("simulated")))
         self.one_at_a_time = asyncio.Lock()
@@ -471,6 +482,47 @@ class Orchestrator(Mainline):
 
     def out_of_time(self) -> bool:
         return bool(self.s["deadline"]) and time.time() >= self.s["deadline"]
+
+    def milestones(self) -> list[dict]:
+        return hackathon.marks(hackathon.event(self.root)) if self.s.get("kind") != "maintenance" else []
+
+    def brief(self) -> str:
+        """What the models hear about the hackathon, if this is for one."""
+        return "" if self.s.get("kind") == "maintenance" else hackathon.brief(hackathon.event(self.root))
+
+    def clock(self) -> float | None:
+        """The minutes left, for whoever plans. When only the event's end sets them and that is hours away, the brief says it better."""
+        left = self.minutes_left()
+        return None if left and left > 180 and self.s.get("until") == "event" and self.brief() else left
+
+    def tick(self) -> None:
+        """Say when it's time to stop adding things, to rehearse, and to hand it in. And if the event's end sets this run's, keep to it."""
+        if self.s.get("until") == "event" or not self.s["deadline"]:
+            end = hackathon.until(hackathon.event(self.root), self.s["created"])
+            if end != self.s["deadline"]:
+                self.s.update(deadline=end, until="event" if end else "")
+                self.log("step", f"this run has until {hackathon.at(end)}, because of the hackathon" if end else "this run has no time limit any more")
+        passed = [m for m in self.milestones() if m["at"] <= time.time()]
+        new = [m for m in passed if m["key"] not in self.s["marks"]]
+        self.s["marks"] = [m["key"] for m in passed]
+        if new:
+            self.log("step", f"{new[-1]['title']}. {new[-1]['text']}", tell=(notices.NEEDS, new[-1]["title"]))
+
+    def pace(self) -> None:
+        """When what is left won't be done in time, have the orchestrator cut it down while there is still something to choose.
+        Otherwise the clock decides, and stops whatever happens to be unfinished."""
+        s, left = self.s, self.minutes_left()
+        if left is None or left < 3 or self.side or self.paused or len(s["cuts"]) > 1 or s["cuts"] and time.time() - s["cuts"][-1] < 600:
+            return
+        if not any(t["status"] == "done" and t["spans"] for t in s["tasks"]) or not any(t["status"] == "pending" and not t["started"] for t in s["tasks"]):
+            return  # no idea yet how fast it goes, or nothing left to drop
+        need = needed(s["tasks"], min(len(self.crew()), max(self.cfg.run["max_agents"], s["size"])))
+        if need > left + max(3, 0.15 * left):
+            s["cuts"].append(time.time())
+            self.log("step", f"what is left takes about {need:.0f} more minutes, and there are {left:.0f}. The orchestrator decides what to drop", tell=(notices.INFO, "Time is getting short"))
+            job = asyncio.create_task(self.steer(P.late(need, left), quiet=True))
+            self.side.add(job)
+            job.add_done_callback(self.side.discard)
 
     def over_budget(self) -> bool:
         cap = self.cfg.run["max_cost_usd"]
@@ -876,8 +928,8 @@ class Orchestrator(Mainline):
         chosen = [m for m in self.s["team"] if m.get("gone") or m.get("by") == "user"]
         size = max(self.s["size"], sum(not m.get("gone") for m in chosen)) if self.s["size"] else 0
         for attempt in range(2):
-            data = await self.think(P.plan(self.s["goal"], self.models(), self.cfg.run["max_agents"], self.minutes_left(),
-                                           self.cfg.project, feedback, previous, chosen, size, self.memory, self.cfg.run["spend"], self.ruled_out()),
+            data = await self.think(P.plan(self.s["goal"], self.models(), self.cfg.run["max_agents"], self.clock(),
+                                           self.cfg.project, feedback, previous, chosen, size, self.memory, self.cfg.run["spend"], self.ruled_out(), self.brief()),
                                     P.hiring(P.PLAN, self.staff(), [*self.agents, *self.cfg.extra]), self.integ_wt)
             self.said_only(data.get("allow"), feedback or self.s["goal"], by)
             await self.comply()
@@ -1494,7 +1546,7 @@ class Orchestrator(Mainline):
         try:
             d = await self.think(P.steer(self.s["goal"], self.rules(), self.s["team"], self.s["tasks"],
                                          self.models(), self.signed(text, by),
-                                         self.minutes_left(), self.s["size"], self.ruled_out()), P.hiring(P.STEER, self.staff(), [*self.agents, *self.cfg.extra]), self.integ_wt)
+                                         self.clock(), self.s["size"], self.ruled_out(), self.brief()), P.hiring(P.STEER, self.staff(), [*self.agents, *self.cfg.extra]), self.integ_wt)
             if not quiet:
                 self.said_only(d.get("allow"), text, by)
                 await self.comply()
@@ -1568,6 +1620,7 @@ class Orchestrator(Mainline):
         while True:
             self.meet_helpers()
             self.drain_inbox()
+            self.tick()
             for tid in [tid for tid, job in self.jobs.items() if job.done()]:
                 del self.jobs[tid]
             if self.out_of_time():
@@ -1585,6 +1638,7 @@ class Orchestrator(Mainline):
                         await self.cancel(t, "cost cap reached")
             else:
                 self.launch()
+                self.pace()
             if not self.jobs and not self.side and self.inbox.empty() and not any(
                     t["status"] in OPEN for t in self.s["tasks"]):
                 return
@@ -1806,8 +1860,8 @@ class Orchestrator(Mainline):
                 self.log("step", "orchestrator is reviewing the combined result")
                 d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
                                              self.models(),
-                                             verified, self.minutes_left(), left, self.s["size"],
-                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons),
+                                             verified, self.clock(), left, self.s["size"],
+                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief()),
                                      P.hiring(P.FINAL, self.staff()), self.integ_wt)
             except RunFailed as e:
                 self.log("warn", f"not approved, because the final check could not run: {e}")

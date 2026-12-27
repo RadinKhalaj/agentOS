@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import getpass
 import builtins
 import json
@@ -23,7 +24,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, app, config, files, health, keys, maintain, packs, pulls, simulate
+from . import __version__, app, booth, coach, config, files, hackathon, health, keys, maintain, packs, pulls, qr, rehearse, simulate
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
@@ -187,7 +188,8 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             "tasks": [], "plan": None, "orchestrator": first(cfg), "integration": None, "cost": 0, "tokens": 0,
             "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
     dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"], host=host_name(root), again=root / ".agentos" / "live.json")
-    dash.project, dash.root = project(root), root
+    dash.project = project(root)
+    dash.at(root)
     dash.changed = lambda: loop.call_soon_threadsafe(inbox.put_nowait, ("reload", "", ""))
     connect_machines(dash, cfg, args)
     code = None
@@ -201,6 +203,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 return code
         while True:
             on_stop(loop, lambda _: me.cancel())
+            dash.config = lambda: copy.deepcopy(cfg)
             lobby = dash.lobby = {**choices(cfg), "repo": root.name, "team": [], "size": args.agents, "templates": templates(), "simulated": args.simulated}
             if args.team:
                 start_with(args.team, cfg, lobby)
@@ -270,9 +273,8 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                         print(paint(f"The team wasn't changed: {err}", "yellow"))
             dash.send = None  # until the run is ready to listen
             ensure_idle(root)
-            state = new_state(root, text, args.time, lobby["team"], lobby["size"])
+            state = fresh(root, text, args, lobby["team"], lobby["size"])
             state["by"] = by  # whose idea it was, if a teammate wrote it
-            state["simulated"] = args.simulated
             code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
             cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if v or k != "agent"})  # it stays as they left it
             if args.quit:
@@ -383,10 +385,21 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
     if own_window:
         dash = Dashboard(store, cfg.run["port"], send, host=host_name(root), again=live)
         orch.helpers = dash.helpers
-        dash.project, dash.root = project(root), root
+        dash.project = project(root)
+        dash.at(root)
         connect_machines(dash, cfg, args)
     else:
         dash.store, dash.send, dash.lobby = store, send, None
+
+    def settings() -> config.Config:
+        """As they are at this moment of the run, for what else models are asked meanwhile."""
+        now = copy.deepcopy(cfg)
+        now.limit(s["only"])
+        if lead := s["lead"]["agent"]:
+            now.use(lead)
+            now.orchestrator["agent"] = lead
+        return now
+    dash.config = settings
     dash.publish(live)
     if own_window:
         print(f"Dashboard: {paint(dash.url, 'bold')}")
@@ -570,9 +583,19 @@ def cmd_run(args) -> int:
     lobby = {"team": []}
     if args.team:
         start_with(args.team, cfg, lobby)
-    state = new_state(root, goal, args.time, lobby["team"], args.agents)
-    state["simulated"] = args.simulated
+    state = fresh(root, goal, args, lobby["team"], args.agents)
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
+
+
+def fresh(root: Path, goal: str, args, team, size: int) -> dict:
+    """The state of a run that starts now. If the project is for a hackathon and nobody set a time, it has until the code is frozen."""
+    left = None if args.time else hackathon.budget(root)
+    state = new_state(root, goal, args.time or left, team, size)
+    state["simulated"] = args.simulated
+    if left:
+        state["until"] = "event"
+        print(f"This run has until {hackathon.at(state['deadline'])}, because of the hackathon. For less, use --time.")
+    return state
 
 
 def attached(root: Path, text: str, names, *alone) -> str:
@@ -618,6 +641,9 @@ def cmd_resume(args) -> int:
         raise Fail("that run has already landed. Start a new one with `agentos run`.")
     if args.time:
         s["deadline"] = time.time() + args.time * 60
+        s["until"] = ""
+    elif s.get("until") == "event" and (left := hackathon.budget(root)):
+        s["deadline"] = time.time() + left * 60
     elif s["deadline"] and s["deadline"] < time.time():
         raise Fail("that run's time is up. Give it more with `agentos resume --time 1h`.")
     if args.orchestrator and "lead" in s:
@@ -819,6 +845,201 @@ def cmd_only(args) -> int:
     if only and lead not in ("auto", *only):
         print(f"{lead} is in charge because you chose it, but gets no other work.")
     print("\nChange it: agentos only astra opus sonnet, agentos only not fable, or agentos only all")
+    return 0
+
+
+# ---- hackathons ----------------------------------------------------------------------------------
+
+def dim(text: str) -> None:
+    print(paint(plain(text), "dim"), flush=True)
+
+
+def about_event(e: dict) -> None:
+    weigh = len({c["weight"] for c in e["criteria"]}) > 1
+    day = lambda t: time.strftime("%a %d %b %H:%M", time.localtime(t))
+    print(paint(plain(e["name"] or "The hackathon"), "bold"))
+    for title, text in (("Hand in by", e["ends"] and f"{day(e['ends'])}, {'in ' + hackathon.span(e['ends'] - time.time()) if e['ends'] > time.time() else 'which is over'}"),
+                        ("Judged on", ", ".join(c["name"] + (f" {c['weight']:g}" if weigh else "") for c in e["criteria"]) or "nobody said, so the usual things count"), ("Prizes", ", ".join(p["name"] for p in e["prizes"])),
+                        ("Demo", f"{e['demo']:g} minutes"), ("To hand in", ", ".join(e["submit"])), ("Rules", " ".join(e["rules"].split())[:300]), ("AI tools", e["ai"]), ("Your team", " ".join(e["team"].split())[:200])):
+        if text:
+            print(f"  {title.ljust(11)} {plain(text)}")
+    for m in hackathon.marks(e):
+        if m["at"] > time.time():
+            print(paint(f"  {day(m['at'])}  {m['title']}", "dim"))
+
+
+def about_steps(items: list[dict]) -> None:
+    for i in items:
+        word, color = {"good": ("ok", "green"), "warn": ("look", "yellow"), "bad": ("BAD", "red")}.get(i["state"], ("?", "dim"))
+        print(f"{paint(word.ljust(5), color)} {i['title'].ljust(34)} {plain(i['says'])}")
+        if i["detail"] and i["state"] == "bad":
+            dim("\n".join(f"        {x}" for x in i["detail"].strip().splitlines()[-12:]))
+
+
+def have_done(root: Path, args, goal: str) -> int:
+    """Have the team do this: the one that is at work, or a new one."""
+    if live_info(root):
+        return cmd_send("message", goal)
+    args.goal, args.file = [goal], []
+    return cmd_run(args)
+
+
+def cmd_hackathon(args) -> int:
+    """Everything that helps at a hackathon besides building. The same as the tab in the dashboard."""
+    root = repo()
+    g.ensure_commit(root)
+    g.add_excludes(root)
+    words, (first, *more) = ("ideas", "judges", "rehearse", "online", "pitch", "check", "over"), args.words or [""]
+    do, rest = (first, " ".join(more)) if first in words else ("", " ".join(args.words))
+    if rest and not do and not args.file and "://" not in rest and len(rest) < 40:
+        raise Fail(f"{rest!r} is neither one of {', '.join(words)}, nor enough to say what the event asks for. For that, paste its address or its text")
+    facts = {k: v for k, v in (("ends", args.ends), ("name", args.name), ("criteria", args.judged_on), ("demo", args.demo)) if v}
+    known = hackathon.load(root)
+    try:
+        if facts:
+            known["event"] = hackathon.save(root, {**known["event"], **facts})
+        if do == "over":
+            hackathon.update(root, event=dict(hackathon.EMPTY), handed=[])
+            print("From here on this is a project like any other.")
+            return 0
+        if do == "check":
+            about_steps(rehearse.checklist(root))
+            return 0
+        if do == "pitch" and known["kit"] and not args.again:
+            pass
+        elif do or rest or args.file:
+            args.only = args.only or ""
+            cfg = load_config(root, args)
+            if not do:
+                return read_event(root, cfg, args, rest)
+            if do == "ideas" and not (args.build and known["ideas"]):
+                known["ideas"] = asyncio.run(coach.ideas(root, cfg, rest, dim))
+            elif do == "judges" and not (args.fix and known["judged"]):
+                known["judged"].append(asyncio.run(coach.judge(root, cfg, dim)))
+            elif do in ("rehearse", "online") and not (args.fix and known["rehearsed"]):
+                how = agreed(root, cfg, args, known["start"])
+                if not how:
+                    return 1
+                if do == "online":
+                    return asyncio.run(rehearse.online(root, cfg, how, dim, now_online)) or 0
+                known["rehearsed"].append(asyncio.run(rehearse.rehearse(root, cfg, how, dim)))
+            elif do == "pitch":
+                known["kit"] = asyncio.run(coach.kit(root, cfg, dim))
+    except (coach.Trouble, ValueError) as e:
+        raise Fail(str(e)) from None
+    if not do:
+        if hackathon.told(known["event"]):
+            about_event(known["event"])
+        sha = coach.newest(root)[0]
+        print(f"\n{booth.advise(known, sha, booth.built(root, sha))['says']}\nThe commands: agentos hackathon URL, ideas, judges, rehearse, online, pitch, check")
+        return 0
+    return {"ideas": show_ideas, "judges": show_judges, "rehearse": show_rehearsal, "pitch": show_pitch}[do](root, args, known)
+
+
+def read_event(root: Path, cfg: config.Config, args, text: str) -> int:
+    """From the address of its page, from files, or from what it says about itself."""
+    others = []
+    for name in args.file or []:
+        try:
+            text += "\n\n" + Path(name).read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            others.append(name)
+        except OSError as e:
+            raise Fail(f"can't read {name}: {e.strerror}") from None
+    found = asyncio.run(coach.read(root, cfg, text, dim, files.split(attached(root, "-", others))[1]))
+    print()
+    about_event(found)
+    if not args.yes and not sure("\nIs that right? Then everything is planned around it."):
+        print("Nothing was kept. You can also fill it in yourself: in the dashboard, under Hackathon.")
+        return 1
+    hackathon.save(root, found)
+    print("Kept." + ("" if found["ends"] else " It doesn't say when it ends, so say that yourself: agentos hackathon --ends 18:00") + "\nNext: agentos hackathon ideas, or tell the orchestrator what to build.")
+    return 0
+
+
+def agreed(root: Path, cfg: config.Config, args, how: dict | None) -> dict | None:
+    """How the project is started, once the user has seen it."""
+    if args.start:
+        how = {**hackathon.tidy_start({"start": args.start, "setup": args.setup, "address": args.address, "pages": args.page or ["/"]}), "ok": True}
+        hackathon.update(root, start=how)
+        return how
+    if not how or args.again:
+        how = asyncio.run(coach.starting(root, cfg, dim))
+    print()
+    for title, text in (("Set it up", how["setup"]), ("Start it", how["start"]), ("Opens at", how["address"] and " ".join([how["address"], *(p["path"] for p in how["pages"])])), ("It needs", "; ".join(how["needs"]))):
+        if text:
+            print(f"  {title.ljust(10)} {plain(text)}")
+    if not how.get("ok") and not args.yes and not sure("Run this on this computer, in a fresh copy of the project?"):
+        print("Nothing was started. To use other commands: agentos hackathon rehearse --start COMMAND --address http://localhost:3000")
+        return None
+    how["ok"] = True
+    hackathon.update(root, start=how)
+    return how
+
+
+def now_online(url: str) -> None:
+    print(f"\nAnyone can open it here, for as long as this keeps running: {paint(url, 'bold')}\n")
+    try:
+        code = qr.printed(url)
+        code.encode(sys.stdout.encoding or "ascii")
+        print(code)
+    except ValueError:  # this terminal can't draw it
+        pass
+    print("Ctrl-C takes it off again.", flush=True)
+
+
+def show_ideas(root: Path, args, known: dict) -> int:
+    found = known["ideas"]["list"]
+    if args.build:
+        if not 0 < args.build <= len(found):
+            raise Fail(f"there are ideas 1 to {len(found)}")
+        i = found[args.build - 1]
+        return have_done(root, args, "\n\n".join(filter(None, [i["brief"], i["better"]])))
+    for n, i in enumerate(found, 1):
+        print(f"\n{n}. {paint(plain(i['title']), 'bold')}{'' if i['score'] is None else paint('  ' + str(i['score']) + ' of 100', 'dim')}\n   {plain(i['pitch'])}")
+        for title, text in (("For", i["who"]), ("In the demo", i["wow"]), ("Risk", i["risk"]), ("Prize", i["prize"]), ("Why", i["why"]), ("Better", i["better"]), ("Hours", f"{i['hours']:g}" if i["hours"] else "")):
+            if text:
+                print(f"   {title.ljust(12)} {paint(plain(text), 'dim')}")
+    print("\nHave one built: agentos hackathon ideas --build 1")
+    return 0
+
+
+def show_judges(root: Path, args, known: dict) -> int:
+    j = known["judged"][-1]
+    if args.fix:
+        if not j["todo"]:
+            raise Fail("the judges had nothing to change")
+        return have_done(root, args, hackathon.goal(j["todo"]))
+    print(f"\n{paint(format(j['total'], 'g') + ' of 100', 'bold')}" + (f", after {known['judged'][-2]['total']:g} before" if len(known["judged"]) > 1 else ""))
+    for r in j["marks"]:
+        print(f"  {r['name'].ljust(24)} {r['score']:4g}  {paint('from ' + format(r['low'], 'g') + ' to ' + format(r['high'], 'g'), 'dim')}")
+    for x in j["judges"]:
+        print(f"\n{x['as'].capitalize()} ({x['agent']}), {x['total']:g}\n  + {plain(x['best'])}\n  - {plain(x['worst'])}")
+    if j["says"]:
+        print(f"\n{plain(j['says'])}")
+    for n, t in enumerate(j["todo"], 1):
+        print(f"  {n}. {plain(t['what'])} {paint(str(t['minutes']) + ' min', 'dim')}")
+    print("\nThese are models, so take the scores as a rough guide." + (" Have the team do what they said: agentos hackathon judges --fix" if j["todo"] else ""))
+    return 0
+
+
+def show_rehearsal(root: Path, args, known: dict) -> int:
+    r = known["rehearsed"][-1]
+    if args.fix:
+        if not (goal := rehearse.todo(r)):
+            raise Fail("nothing went wrong in the last rehearsal")
+        return have_done(root, args, goal)
+    print()
+    about_steps(r["steps"])
+    if r["shots"]:
+        print(f"\nPictures: {root / '.agentos' / 'rehearsals' / r['id']}")
+    if rehearse.todo(r):
+        print("Have the team put this right: agentos hackathon rehearse --fix")
+    return 0 if r["ok"] else 1
+
+
+def show_pitch(root: Path, args, known: dict) -> int:
+    print(f"\n{plain(hackathon.pitch(known['kit']))}\nThe text to hand in: {root / '.agentos' / 'submission.md'}\nThe pitch: {root / '.agentos' / 'pitch.md'}\nPractise it with a clock in the dashboard, under Hackathon. Have it written again: agentos hackathon pitch --again")
     return 0
 
 
@@ -1526,6 +1747,23 @@ def main() -> None:
     sp = sub.add_parser("simulate", help="try everything out with pretend agents: no account, no cost, a project of its own")
     sp.add_argument("goal", nargs="*", help="what to pretend to build; without it, opens the window")
     running(sp)
+    sp = sub.add_parser("hackathon", help="win it: read what the event asks for, get ideas, let judges look, rehearse the demo, write the pitch",
+                        description="Say what the event is about, and everything is planned around that: agentos hackathon https://its-page. Then one of these words: ideas (or: ideas about TOPIC), judges, "
+                                    "rehearse, online (the project at an address anyone can open), pitch, check (before you hand it in), over (it's a project like any other again).")
+    sp.add_argument("words", nargs="*", metavar="WORD", help="the event's address or what it says, or one of the words above. Without any: how it stands")
+    sp.add_argument("-f", "--file", action="append", help="read what the event asks for from a file. Can be repeated")
+    sp.add_argument("--ends", metavar="WHEN", help="when it has to be handed in, e.g. 18:00, \"2026-11-08 12:00\" or 24h")
+    sp.add_argument("--name", help="what the event is called")
+    sp.add_argument("--judged-on", metavar="WHAT", help="e.g. \"Originality 40, Technology 30, Impact 30\"")
+    sp.add_argument("--demo", type=float, metavar="MINUTES", help="how long the demo is")
+    sp.add_argument("--build", type=int, default=0, metavar="N", help="for ideas: have this one built")
+    sp.add_argument("--fix", action="store_true", help="for judges and rehearse: have the team do what came of the last one")
+    sp.add_argument("--again", action="store_true", help="for rehearse: find out again how it starts. For pitch: write it again")
+    sp.add_argument("--start", default="", metavar="COMMAND", help="for rehearse: how the project is started, if you know better")
+    sp.add_argument("--setup", default="", metavar="COMMAND", help="with --start: what has to run once before")
+    sp.add_argument("--address", default="", metavar="URL", help="with --start: where it can be opened, e.g. http://localhost:3000")
+    sp.add_argument("--page", action="append", metavar="PATH", help="with --start: a page you show, e.g. /map. Can be repeated")
+    running(sp)
     sp = sub.add_parser("only", help="which agents may be used in this project, e.g. only astra opus sonnet, only not fable, only all")
     sp.add_argument("which", nargs="*", metavar="AGENT", help="names, a vendor, or all; without any, shows how it is")
     sp = sub.add_parser("packs", help="saved teams, agents and settings: list, show, add, remove, or save the last run's team")
@@ -1625,7 +1863,7 @@ def main() -> None:
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
-    commands = {"simulate": cmd_simulate, "only": cmd_only, "packs": cmd_packs, "community": cmd_community, "export": cmd_export, "import": lambda a: add_pack(a.name, a.yes), "health": cmd_health,
+    commands = {"hackathon": cmd_hackathon, "simulate": cmd_simulate, "only": cmd_only, "packs": cmd_packs, "community": cmd_community, "export": cmd_export, "import": lambda a: add_pack(a.name, a.yes), "health": cmd_health,
                 "maintain": cmd_maintain, "pull-requests": cmd_pulls, "projects": cmd_projects, "run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,

@@ -16,8 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import config, files, health, history, maintain, packs, pulls, system
+from . import config, files, hackathon, health, history, maintain, packs, pulls, qr, system
 from . import gitops as g
+from .booth import Booth
 from .memory import Record
 from .orchestrator import Store
 from .lend import LIMIT, Helpers
@@ -26,7 +27,7 @@ from .push import Push
 from .share import People, Share
 
 UI = Path(__file__).with_name("ui.html")
-BOARD = {f"/board.{x}": (Path(__file__).with_name(f"board.{x}"), kind) for x, kind in (("js", "text/javascript"), ("css", "text/css"))}
+BOARD = {f"/{x}": (Path(__file__).with_name(x), kind) for x, kind in (("board.js", "text/javascript"), ("event.js", "text/javascript"), ("board.css", "text/css"))}
 # The phone app: a page of its own (docs/, on GitHub Pages), so that no host ever serves the page where a teammate enters an API key.
 # It shows our page inside it, and works for us from there. No other site may do either.
 APP = os.environ.get("AGENTOS_APP", "https://radinkhalaj.github.io/agentOS/")
@@ -77,8 +78,11 @@ class Dashboard:
         self.push = Push(lambda: (str(getattr(self.store, "path", "")), self.store.events), lambda: list(self.share.guests.values()), APP if APP.startswith("https:") else "https://example.com")
         self.machines: Machines | None = None
         self.root: Path | None = None  # the project, if it's here
+        self.booth: Booth | None = None  # what helps at a hackathon, in the same project
+        self.config = lambda: config.load(self.root)  # how things are set right now, for that
         self.changed = lambda: None  # called when what can be used here has changed
         self.checking = ""  # what a look at the project is doing right now
+        self.coded = "", None  # the last link we made a QR code for
         self.httpd = self.serve("127.0.0.1", port)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.url = f"{self.base}/#{self.token}"
@@ -91,6 +95,10 @@ class Dashboard:
             return info["token"], int(info["base"].rsplit(":", 1)[1])
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
             return None
+
+    def at(self, root: Path) -> None:
+        """This project is the one on the screen."""
+        self.root, self.booth = root, Booth(root, lambda: self.config(), self.helpers)
 
     def reach(self, targets, say=print) -> None:
         """Have the host's other computers take work, over SSH."""
@@ -105,8 +113,11 @@ class Dashboard:
 
     def view(self, role: str, since: int, can=(), me: str = "") -> bytes:
         store = self.store
+        event = hackathon.event(self.root) if self.root else hackathon.EMPTY
         extra = {"live": self.send is not None and role != WATCH, "role": role, "lends": me in self.helpers.summary(), "can": list(can), "me": me, "host": self.host, "lobby": self.lobby,
                  "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000]}
+        if event["ends"]:  # anyone may see how much time is left. Not how it's going: who watches can be on the jury
+            extra["event"] = {"name": event["name"], "ends": event["ends"], "marks": [{k: m[k] for k in ("at", "title")} for m in hackathon.marks(event)]}
         if role != HOST:
             extra["app"] = APP
         if role == HOST:
@@ -118,8 +129,14 @@ class Dashboard:
     def sharing(self) -> dict:
         """For the host only."""
         here, lent = {p["name"] for p in self.people.here()}, self.helpers.summary()
-        return {**self.share.state, "guests": [{"id": p.id, "name": p.name, "can": p.can, "machine": p.role == "machine", "here": p.name in here, "lends": lent.get(p.name, [])}
+        return {**self.share.state, "qr": self.code(self.share.state.get("team", "")), "guests": [{"id": p.id, "name": p.name, "can": p.can, "machine": p.role == "machine", "here": p.name in here, "lends": lent.get(p.name, [])}
                                                for p in list(self.share.guests.values())]}
+
+    def code(self, link: str) -> dict | None:
+        """The link as a QR code, for a phone's camera."""
+        if link != self.coded[0]:
+            self.coded = link, qr.path(link) if link else None
+        return self.coded[1]
 
     def serve(self, address: str, port: int, guests: bool = False, tls=None) -> Server:
         dash = self
@@ -217,7 +234,7 @@ class Dashboard:
                 if url.path in BOARD:
                     path, kind = BOARD[url.path]
                     return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
-                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project"):
+                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project", "/api/hackathon", "/api/shot"):
                     return self.reply(404, b"{}")
                 if not self.who():
                     return
@@ -229,6 +246,14 @@ class Dashboard:
                     return self.answer(dash.library if url.path == "/api/library" else dash.about)
                 if url.path in ("/api/past", "/api/search"):
                     return self.past(url)
+                if url.path in ("/api/hackathon", "/api/shot"):
+                    if self.role not in (HOST, TEAM) or not dash.booth:
+                        return self.json({"error": "only the team can see that"}, 403)
+                    q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                    if url.path == "/api/hackathon":
+                        return self.answer(lambda: dash.booth.view(self.role == HOST, "list" in q))
+                    shot = dash.booth.shot(q.get("id", ""), q.get("file", ""))
+                    return self.reply(200, shot, "image/png") if shot else self.reply(404, b"{}")
                 if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`
                     dash.people.saw(self.name or dash.host, self.role)
                     if self.person and self.headers["X-Name"] != "-":  # "-": the page is open, but not on the screen
@@ -266,6 +291,10 @@ class Dashboard:
                     if self.role != HOST or not dash.root:
                         return self.json({"error": "only the host can do that"}, 403)
                     return self.answer(lambda: (dash.library if kind == "library" else dash.about)(d))
+                if kind == "hackathon":
+                    if self.role not in (HOST, TEAM) or not dash.booth or KINDS["message"] not in self.can:
+                        return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
+                    return self.answer(lambda: dash.booth.do(d, self.role == HOST, self.name))
                 text = str(d.get("text", "")).strip()
                 if kind in ("share", "people") and dash.sharable:
                     if self.role != HOST:
@@ -448,6 +477,8 @@ class Dashboard:
 
     def close(self) -> None:
         self.push.close()
+        if self.booth:
+            self.booth.close()
         if self.machines:
             self.machines.close()
             self.door.shutdown()

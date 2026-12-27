@@ -13,6 +13,7 @@ import random
 import re
 import secrets
 import shutil
+import socket
 import sys
 import time
 from pathlib import Path
@@ -113,7 +114,70 @@ def only(text: str, schema: dict) -> list[str]:
     return [n for n in schema["properties"]["allow"]["items"].get("enum", []) if n in said]
 
 
+# ---- for a hackathon -----------------------------------------------------------------------------
+
+def _idea(title: str, pitch: str, who: str, wow: str, risk: str, hours: float) -> dict:
+    return {"title": title, "pitch": pitch, "who": who, "wow": wow, "fits": "Made up, like everything in a simulation. A real agent says how it does on each thing that is judged.", "prize": "", "risk": risk,
+            "hours": hours, "brief": f"Build {title}. {pitch} It is for {who[0].lower() + who[1:]} The moment to show: {wow[0].lower() + wow[1:]}"}
+
+
+IDEAS = {
+    "Start from people": [
+        _idea("Second Fridge", "Neighbours see what others are about to throw away, and pick it up in time.", "People who cook for one. Today it ends up in the bin.", "A photo of a full fridge turns into three dinners within walking distance.", "Nobody is there on the first day. Start with one building and sample data.", 5),
+        _idea("Plain Letter", "Take a picture of an official letter and hear what it wants from you, in your own language.", "Families who are new in a country. Today a child translates.", "A dense tax letter becomes three spoken sentences and one date in the calendar.", "The reading has to be right. Show the original next to every sentence.", 6),
+        _idea("Quiet Route", "The way through town with the least noise.", "Anyone with a baby asleep in the pram. Today they guess.", "Two routes, side by side, played as sound.", "Noise data is thin in small towns. Pick one city that publishes it.", 7)],
+    "Start from the demo": [
+        _idea("Room Tempo", "The room's phones turn into one instrument.", "Teachers and hosts who want a tired room awake.", "Every judge's phone plays one note of the same song.", "Phones drift apart. Send the clock, not the notes.", 5),
+        _idea("Rewind My Day", "Your photos of one day, told as a one-minute story.", "People with four thousand pictures and no album.", "A judge's own last weekend, told back in a minute.", "It needs their photos. Keep a sample day ready.", 6),
+        _idea("Loud Label", "Point at any product and hear what is in it, and what that means for you.", "People with allergies, in a shop abroad.", "A foreign packet says: not for you, it has peanuts.", "Light and glare. Bring the packets along.", 5)],
+    "Start from what is judged": [
+        _idea("Proof Reader", "Shows where each sentence of a report comes from, and which have no source.", "Students and juries who are handed long texts.", "Click a sentence and its source lights up, or nothing does.", "Long documents are slow. Prepare two of them.", 7),
+        _idea("Bridge Watch", "Cheap sensors that tell a town which bridge to look at first.", "Towns with two hundred bridges and one engineer.", "Push on a model bridge and the map turns orange.", "Hardware on stage. Have a recording of the signal.", 9),
+        _idea("Night Shift", "Swaps shifts fairly, without a chat group.", "Nurses. Today it is forty messages for one evening.", "Three people press yes, and the plan is legal again.", "Rules differ per hospital. Take one set and say so.", 6)],
+}
+
+
+def hackathon(kind: str, prompt: str, schema: dict) -> dict:
+    """What the jury and everyone else around an event would say."""
+    if kind == "facts":
+        said = between(prompt, "# The event\n", "\0")
+        found = re.findall(r"([A-Z][\w &/-]{2,40}?)[ \t:(]+(\d{1,3})\s*%", said)
+        return {"judged_on": [{"name": n.strip(), "weight": int(w), "about": ""} for n, w in found] or [{"name": n, "weight": 0, "about": a} for n, a in (("Originality", "how new it is"), ("Technology", "how well it is made"), ("Impact", "whom it helps"))],
+                "name": next((x.strip("#* ")[:60] for x in said.splitlines() if x.strip("#* ")), "A pretend hackathon"), "ends": "", "demo": 3, "prizes": [], "rules": "", "ai": "",
+                "submit": ["A public repository", "A video of two minutes"]}
+    if kind == "ideas":
+        return {"ideas": next((i for start, i in IDEAS.items() if start in prompt), IDEAS["Start from people"])}
+    if kind == "choice":
+        n = len(re.findall(r"^\d+\. ", between(prompt, "# Proposals\n"), re.M))
+        best = random.sample(range(1, n + 1), min(n, 5))
+        return {"picked": [{"number": i, "score": 84 - 7 * k, "why": "This is a simulation, so the order is by chance. A real orchestrator compares them with what judges have seen before.", "better": ""} for k, i in enumerate(best)]}
+    names = schema["properties"].get("fixes", schema["properties"].get("todo", {})).get("items", {}).get("properties", {}).get("criterion", {}).get("enum") or ["Idea"]
+    if kind == "jury":
+        strict = 1.5 if "an engineer" in prompt else 0
+        return {"marks": [{"criterion": n, "score": round(random.uniform(5, 8) - strict, 1), "why": "Made up: a real judge says here what they saw."} for n in names], "best": "It says at once what it is for.",
+                "worst": "Nothing on the first screen is worth remembering yet.", "questions": ["What did you build during the event, and what was there before?", "Who would use this next week?"],
+                "fixes": [{"what": "Fill the list with a few examples on the first visit, so that the page isn't empty.", "criterion": names[0], "why": "the first half minute decides", "minutes": 10}]}
+    if kind == "todo":
+        return {"todo": [{"what": "Fill the list with the examples from data.json on the first visit.", "criterion": names[0], "why": "nobody remembers an empty page", "minutes": 10},
+                         {"what": "Say in one line above the form what the page is for.", "criterion": names[-1], "why": "a judge has thirty seconds", "minutes": 5}],
+                "says": "It works, and it is too modest about it. Make the first screen show what it can do. (This is a simulation: the scores are made up.)"}
+    if kind == "start":
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        return {"start": f'"{Path(sys.executable).as_posix()}" -m http.server {port} --bind 127.0.0.1', "setup": "", "address": f"http://127.0.0.1:{port}", "pages": [{"path": "/", "shows": "the page with its form and list"}], "needs": []}
+    seconds = int(m[1]) if (m := re.search(r"exactly (\d+) seconds", prompt)) else 180
+    parts = [("Meet Ada. She keeps her lists on paper, and loses the paper.", "The first screen, already filled with examples.", 1), ("This is all it takes: type a name, press Add, done.", "Add two entries, slowly.", 2),
+             ("It is one page, without anything to install, and it works without a network.", "Switch off the Wi-Fi and add another one.", 2), ("Ada hasn't lost a list since.", "Leave the full list on the screen.", 1)]
+    return {"tagline": "A list you can't lose", "title": "Simulated project", "story": "## What it does\n\nIt keeps a list. This text was made up by a simulation, so don't hand it in.\n\n## How it's built\n\nPlain HTML, CSS and JavaScript.\n\n## What's next\n\nA real project.",
+            "built_with": ["HTML", "CSS", "JavaScript"], "script": [{"seconds": round(seconds * share / 6), "say": say, "show": show} for say, show, share in parts], "backup": "Open index.html from the disk: it needs neither a server nor a network.",
+            "asked": [{"question": "What is new about it?", "answer": "Nothing, it's a simulation. A real kit answers this from the code."}, {"question": "What did you build during the event?", "answer": "All of it. The history of the repository shows when."}],
+            "missing": ["The names of the people on the team", "A video of two minutes"]}
+
+
 def answer(kind: str, prompt: str, schema: dict) -> dict:
+    if kind in ("facts", "ideas", "choice", "jury", "todo", "start", "kit"):
+        return hackathon(kind, prompt, schema)
     if kind == "plan":
         allow = only(between(prompt, "# What has to change\n") or between(prompt, "# Goal\n"), schema)
         return {"allow": allow, **plan(prompt, allow or schema["properties"]["team"]["items"]["properties"]["model"].get("enum") or ["atlas"])}
@@ -157,8 +221,9 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
 
 
 KINDS = (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
-         ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"))
-THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5}
+         ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
+         ("start", "start"), ("kit", "tagline"))
+THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "ideas": 3, "jury": 3, "kit": 3}
 
 
 def main() -> None:

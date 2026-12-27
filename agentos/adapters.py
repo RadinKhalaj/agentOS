@@ -456,8 +456,9 @@ def missing_keys(data, schema: dict) -> list[str]:
     return [k for k in schema["required"] if k not in data]
 
 
-async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
-    """Run a process in its own group. Returns (exit code or None on timeout, stderr tail).
+async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
+    """Run a process in its own group. Returns (exit code or None on timeout, stderr tail). Without `stdin` its input
+    stays open with nothing in it: many dev servers end when that closes.
 
     The whole group is killed at the end, so dev servers an agent left behind can't hold ports or
     keep our pipes open.
@@ -490,6 +491,8 @@ async def _spawn(argv, cwd, stdin: str, on_line, timeout: float, env: dict | Non
         del err[:-60]
 
     async def feed():
+        if stdin is None:
+            return
         try:
             proc.stdin.write(stdin.encode())
             await proc.stdin.drain()

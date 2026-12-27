@@ -181,7 +181,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <header>
   <svg class="mark" viewBox="1 17 62 40" role="img" aria-label="AgentOS"><g stroke-width="2.6" stroke-linejoin="round"><path d="M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z" style="fill:var(--good);stroke:var(--good)"/><path d="M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z" style="fill:var(--check);stroke:var(--check)"/><path d="M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z" style="fill:var(--good);stroke:var(--good)"/><path d="M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z" style="fill:var(--good);stroke:var(--good)"/></g><circle cx="32" cy="49.5" r="6" style="fill:var(--work)"/></svg>
   <h1 id="goal">AgentOS</h1>
-  <span class="stat" id="pretend" title="The agents only pretend. Nothing here costs anything." hidden>Simulation</span><span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span>
+  <span class="stat" id="pretend" title="The agents only pretend. Nothing here costs anything." hidden>Simulation</span><span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span><button class="stat" id="ends" hidden></button>
   <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
   <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="mineown" hidden>Use my accounts</button><button class="btn" id="share" hidden>Share</button><button class="btn" id="dash" aria-expanded="false" hidden>Dashboard</button><button class="icon" id="bell" aria-label="Notifications" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg><span id="unread" hidden></span></button><button class="icon" id="theme"></button><button class="btn" id="stop" hidden>Stop</button>
 </header>
@@ -211,6 +211,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div id="closed"><p>Your teammates open a link in any browser and see this session live. Everything keeps running on this computer.</p><div class="acts"><button class="btn go" data-share="wifi">On the same Wi-Fi</button><button class="btn go" data-share="internet">From anywhere</button></div></div>
   <div id="opened" hidden><p>Anyone with the first link can direct agents that run commands on this computer. Send it only to your team.</p>
     <label>Take part<div class="row"><input id="teamlink" readonly><button class="btn go" data-copy="teamlink">Copy</button></div></label><label>Only watch<div class="row"><input id="watchlink" readonly><button class="btn" data-copy="watchlink">Copy</button></div></label>
+    <details id="scan"><summary>Take part from a phone</summary><p>Point its camera at this. It has the first link in it, so show it only to your team.</p><div id="qr"></div></details>
     <details id="machines"><summary>Use another computer of yours</summary><p>It takes work like this one does, with the agents that are signed in there. With AgentOS installed on it, run this there and keep it open:</p><div class="row"><input id="machinecmd" readonly aria-label="Command"><button class="btn" data-copy="machinecmd">Copy</button></div></details>
     <div id="guests"></div><p id="print" class="dim"></p></div>
   <p id="sharebad" role="alert" hidden></p><div class="acts"><button class="btn" id="unshare" data-share="off">Stop sharing</button><button class="btn last" id="sharedone">Close</button></div></dialog>
@@ -229,6 +230,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div id="uselist"></div><p id="usenote" role="alert"></p><div class="acts"><button class="btn go" id="usesave">Save</button><button class="btn" type="button" id="useall">Tick all</button><button class="btn last" id="usecancel">Cancel</button></div></form></dialog>
 <dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
 <script src="board.js"></script>
+<script src="event.js"></script>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
 const kept = (where, name, value) => { try { const s = window[where + "Storage"]; return value == null ? s.getItem(name) : s.setItem(name, value) } catch { return null } }  // inside the phone app, a browser may not allow it
@@ -237,7 +239,7 @@ const TONE = { running: "work", verifying: "check", testing: "check", reviewing:
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", deciding: "needs you", merging: "merging" }
 const doing = t => t.status === "merging" && S.queue?.indexOf(t.id) > 0 ? "in line to merge" : DOING[t.status]
 const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", leaving = false, skew = 0, me = kept("local", "agentos-name") || ""
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", leaving = false, skew = 0, due = null, me = kept("local", "agentos-name") || ""
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -549,6 +551,7 @@ function draw() {
   stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${amount(S.tokens)} tokens`)
+  countdown(due); $("ends").disabled = role === "watch" || $("tab-hackathon").hidden
   $("home").hidden = !home && !(role && role !== "host" && inApp && !inPhone); set($("home"), home ? "Projects" : "Leave")
   $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API keys" : "Connect my agents"); $("phoneapp").href = `${app}#${encodeURIComponent(`${location.origin}/#${token}`)}`; $("phonewifi").hidden = $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
   $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
@@ -580,7 +583,7 @@ async function poll() {
   try {
     const d = await api("/api/state?since=" + events.length)
     if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
-    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; events.push(...d.events); connected = true; draw()
+    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
     if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = $("clip").disabled = true; return }
@@ -605,6 +608,7 @@ function sharing() {
   const on = share.mode !== "off"; $("closed").hidden = on; $("opened").hidden = $("unshare").hidden = !on
   $("sharebad").hidden = !share.error; set($("sharebad"), share.error)
   set($("print"), share.fingerprint ? `Browsers warn once about the certificate, because this computer made it itself. To check it, compare its SHA-256: ${share.fingerprint.match(/.{4}/g).join(" ")}` : "")
+  $("scan").hidden = !share.qr; if (share.qr && $("qr").dataset.for !== share.team) { $("qr").dataset.for = share.team; $("qr").replaceChildren(code(share.qr)) }
   const list = JSON.stringify(share.guests); if ($("guests").dataset.for !== list) { $("guests").dataset.for = list
     $("guests").replaceChildren(...share.guests.map(p => { const row = el("fieldset", "guest"), out = el("button", "btn", "Remove")
       out.onclick = async () => { if (confirm(`Remove ${p.name}? Their access ends now, and the links above change so they can't come back in with the old one.`)) share = await api("/api/people", { id: p.id, op: "remove" }); sharing() }
@@ -619,6 +623,7 @@ const copy = async (text, b) => { const was = b.textContent; try { await navigat
   b.textContent = "Copied"; setTimeout(() => b.textContent = was, 1500) }
 $("ownlink").onclick = e => copy(`${location.origin}/#${token}`, e.target)
 $("mineown").onclick = () => { if (inPhone) parent.postMessage("keys", new URL(app).origin); else $("own").showModal() }; $("owndone").onclick = () => $("own").close()
+$("ends").onclick = () => boardOpen("hackathon")
 $("share").onclick = () => $("sharing").showModal(); $("sharedone").onclick = () => $("sharing").close()
 for (const b of document.querySelectorAll("[data-share]")) b.onclick = async () => {
   const label = b.textContent; sharebusy = true; b.textContent = b.dataset.share === "off" ? "Stopping" : "Opening"; for (const x of document.querySelectorAll("[data-share]")) x.disabled = true

@@ -75,7 +75,69 @@ class Person:
 OFF = {"mode": "off", "team": "", "watch": "", "machine": "", "error": "", "fingerprint": ""}
 
 
-class Share:
+class Tunnel:
+    """An address on the internet that leads to something on this computer, through Cloudflare. It needs no account."""
+
+    tunnel = group = None
+    over = False  # nobody wants it any more, so it isn't tried again either
+
+    def _open_tunnel(self, to: int | str, *options: str) -> str:
+        """`to` is a port here, or a whole address."""
+        exe = shutil.which("cloudflared")
+        if not exe:
+            raise OSError("sharing over the internet needs cloudflared. Install it with: "
+                          + ("winget install --id Cloudflare.cloudflared" if system.WINDOWS else "brew install cloudflared")
+                          + ", then restart AgentOS from a new terminal")
+        address, why, no_udp = self._try_tunnel(exe, to, *options)
+        if no_udp and not self.over:  # cloudflared would go over to TCP by itself, but only after minutes
+            self._end_tunnel()
+            address, why, _ = self._try_tunnel(exe, to, *options, "--protocol", "http2")
+        if not address:
+            raise OSError("cloudflared couldn't open a tunnel. " + ("This network blocks both ways it can connect (port 7844, UDP and TCP), so use another one, "
+                          "like a phone hotspot, or share on the same Wi-Fi. " if no_udp else "This network may block it: try a phone hotspot. ") + why[-300:])
+        return address
+
+    def _try_tunnel(self, exe: str, to: int | str, *options: str) -> tuple[str, str, bool]:
+        """(address, what went wrong, whether that was the network not letting UDP through)"""
+        p = self.tunnel = subprocess.Popen(
+            [exe, "tunnel", "--no-autoupdate", *options, "--url", to if isinstance(to, str) else f"http://127.0.0.1:{to}"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", **system.Group.SPAWN)
+        self.group = system.Group(p.pid)
+        if self.over:  # since just now
+            self._end_tunnel()
+        found, said, up, blocked, ready = [], [], [], [], threading.Event()
+
+        def read():  # to the end, or the pipe fills up and it stalls
+            for line in p.stderr:
+                said.append(line.strip())
+                del said[:-20]
+                if not found and (m := re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)) and "//api." not in m[0]:
+                    found.append(m[0])
+                if "Registered tunnel connection" in line:  # before that, the address leads nowhere
+                    up.append(True)
+                    ready.set()
+                elif "Failed to dial a quic connection" in line and not up:
+                    blocked.append(True)
+                    ready.set()
+            ready.set()
+        threading.Thread(target=read, daemon=True).start()
+        ready.wait(TUNNEL_WAIT)
+        if found and up:
+            return found[0], "", False
+        return "", next((x for x in reversed(said) if " ERR " in x or "failed" in x), ""), bool(blocked)
+
+    def _end_tunnel(self) -> None:
+        if self.group:
+            self.group.ask()
+            try:
+                self.tunnel.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+            self.group.end()
+        self.tunnel = self.group = None
+
+
+class Share(Tunnel):
     def __init__(self, serve, gone=lambda person: None, out=lambda person: None):
         self.serve = serve  # (host, certificate) -> a running HTTP server that lets guests in
         self.gone = gone  # called with the name of someone who may no longer lend agents
@@ -85,7 +147,7 @@ class Share:
         self.invites: dict[str, str] = {}  # token -> role
         self.guests: dict[str, Person] = {}
         self.base = self.pin = ""
-        self.server = self.tunnel = self.group = None
+        self.server = None
 
     # ---- who may do what ----
 
@@ -177,58 +239,6 @@ class Share:
             self.state = {**OFF, "mode": mode, "fingerprint": fingerprint}
             self._invite()
             return self.state
-
-    def _open_tunnel(self, port: int) -> str:
-        exe = shutil.which("cloudflared")
-        if not exe:
-            raise OSError("sharing over the internet needs cloudflared. Install it with: "
-                          + ("winget install --id Cloudflare.cloudflared" if system.WINDOWS else "brew install cloudflared")
-                          + ", then restart AgentOS from a new terminal")
-        address, why, no_udp = self._try_tunnel(exe, port)
-        if no_udp:  # cloudflared would go over to TCP by itself, but only after minutes
-            self._end_tunnel()
-            address, why, _ = self._try_tunnel(exe, port, "--protocol", "http2")
-        if not address:
-            raise OSError("cloudflared couldn't open a tunnel. " + ("This network blocks both ways it can connect (port 7844, UDP and TCP), so use another one, "
-                          "like a phone hotspot, or share on the same Wi-Fi. " if no_udp else "This network may block it: try a phone hotspot. ") + why[-300:])
-        return address
-
-    def _try_tunnel(self, exe: str, port: int, *options: str) -> tuple[str, str, bool]:
-        """(address, what went wrong, whether that was the network not letting UDP through)"""
-        p = self.tunnel = subprocess.Popen(
-            [exe, "tunnel", "--no-autoupdate", *options, "--url", f"http://127.0.0.1:{port}"], stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", **system.Group.SPAWN)
-        self.group = system.Group(p.pid)
-        found, said, up, blocked, ready = [], [], [], [], threading.Event()
-
-        def read():  # to the end, or the pipe fills up and it stalls
-            for line in p.stderr:
-                said.append(line.strip())
-                del said[:-20]
-                if not found and (m := re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)) and "//api." not in m[0]:
-                    found.append(m[0])
-                if "Registered tunnel connection" in line:  # before that, the address leads nowhere
-                    up.append(True)
-                    ready.set()
-                elif "Failed to dial a quic connection" in line and not up:
-                    blocked.append(True)
-                    ready.set()
-            ready.set()
-        threading.Thread(target=read, daemon=True).start()
-        ready.wait(TUNNEL_WAIT)
-        if found and up:
-            return found[0], "", False
-        return "", next((x for x in reversed(said) if " ERR " in x or "failed" in x), ""), bool(blocked)
-
-    def _end_tunnel(self) -> None:
-        if self.group:
-            self.group.ask()
-            try:
-                self.tunnel.wait(5)
-            except subprocess.TimeoutExpired:
-                pass
-            self.group.end()
-        self.tunnel = self.group = None
 
     def _stop(self) -> None:
         for p in self.guests.values():
