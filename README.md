@@ -10,7 +10,7 @@ how many agents the job needs and what each one is: its role, model, effort and 
 each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
 what passes. Then it lands in your branch as commits **by you**.
 
-![The orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
+![A simulated run: the orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
 
 ```
              goal ──► orchestrator ──► team + plan ──► you approve
@@ -98,10 +98,14 @@ For real work, start it in your project:
 agentos
 ```
 
-This opens a window in your browser. Tell the orchestrator what you want, and it comes back with a team and a plan. Press
-**Start the team** and watch: each agent's dial shows what it's doing right now, dots carry work to the orchestrator and
-back, and the line at the bottom fills in as tasks are merged. Click anyone to see their brief, tests and log. You
-chat with the orchestrator, and it directs everyone else. When a job is done, describe the next one in the same window.
+This opens a window in your browser. Tell the orchestrator what you want. It looks through your repository first, without
+changing anything, and comes back with a team and a plan. It sees your last commit, so commit new changes before you start,
+and name the files that matter most ("read `docs/spec.md` first").
+
+Nothing is built until you press **Start the team**. Then each agent's dial shows what it's doing right now, a dotted line
+joins whoever is working to the orchestrator, and the line at the bottom fills in as tasks are merged. The picture stands
+still: only its words, numbers, marks and colours change. Click anyone to see their brief, tests and log. You chat with the
+orchestrator, and it directs everyone else. When a job is done, describe the next one in the same window.
 
 ### Your team, your call
 
@@ -109,8 +113,9 @@ The orchestrator designs the team, and you can change it whenever you like: befo
 in the middle of the run.
 
 - **Add an agent** with a role, a model and a brief. The orchestrator finds work for them.
-- **Click an agent** to change its model, effort, role or brief, or to remove it. Its unfinished work moves to the others,
-  who carry on from its files. The last agent can't be removed.
+- **Click an agent** to change its model, effort, role or brief.
+- **Remove an agent** by clicking it and pressing **Remove from the team**. Its unfinished work moves to the others, who
+  carry on from its files. Once a run has started, the last agent can't be removed.
 - **Click the orchestrator** to put another model in charge, change how hard it thinks, or tell it how to lead ("keep the
   team small", "be strict about accessibility"). This works at any moment, even while it's thinking: the new one takes over
   with the plan, tests and history intact. It always has to test and review everything, whatever you tell it.
