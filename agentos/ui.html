@@ -43,8 +43,7 @@ button { cursor: pointer; }
 header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px 22px; padding: 11px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
 h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark { height: 24px; flex: none; }
-#welcome .mark { height: 92px; margin-bottom: 18px; } #welcome .mark :is(path, circle) { animation: seat .5s calc(var(--i, 0) * 70ms) cubic-bezier(.2, .8, .3, 1.4) backwards; transform-origin: 32px 49.5px; }
-@keyframes seat { from { opacity: 0; transform: scale(.6); } }
+#welcome .mark { height: 92px; margin-bottom: 18px; }
 #here { display: flex; gap: 4px; } #here span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; padding: 1px 9px; border-radius: 99px; background: var(--raise); } #here .watch { color: var(--soft); background: none; border: 1px dashed var(--line); }
 dialog { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 20px 22px; } dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin: 0 0 6px; font-size: 19px; } dialog p { margin: 0 0 14px; color: var(--soft); } dialog .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } dialog .acts .last { margin-left: auto; }
@@ -57,22 +56,18 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 /* The stage: the orchestrator conducts, the team sits around it. */
 #pretend { border: 1px dashed var(--work); color: var(--work); border-radius: 99px; padding: 0 10px; font-weight: 600; }
 #stage { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
-#hall { position: relative; min-height: 0; overflow: auto; background: radial-gradient(60% 60% at 50% 88%, var(--floor), transparent); }
+/* The picture stands still: only what it says and its colours change. The gutter keeps it from shifting when a scrollbar appears. */
+#hall { position: relative; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; background: radial-gradient(60% 60% at 50% 88%, var(--floor), transparent); }
 #wires { position: absolute; left: 0; top: 0; pointer-events: none; }
 #wires path { fill: none; stroke: var(--line); stroke-width: 1.5; }
 #wires path.flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 22; }
 #wires path.flow:not(.work, .check, .merge, .back) { stroke: none; } #wires .fin { stroke: var(--good); opacity: .35; }
-#wires circle { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 6; } #wires.busy circle { stroke: var(--check); animation: call 1.8s ease-in-out infinite; }
-@keyframes call { 0%, 60%, 100% { opacity: .25; } 25% { opacity: 1; } }
+#wires circle { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 6; } #wires.busy circle { stroke: var(--check); }
 #wires .work { stroke: var(--work); opacity: .55; } #wires .check { stroke: var(--check); opacity: .6; }
 #wires .merge { stroke: var(--good); opacity: .8; } #wires .back { stroke: var(--bad); }
-#wires .flow.check, #wires .flow.merge { opacity: 1; animation: in 1s linear infinite; }
-#wires .flow.back, #wires .flow.work { opacity: 1; animation: out 1s linear infinite; } #wires .flow.work { animation-duration: 2.4s; }
-@keyframes in { to { stroke-dashoffset: -22.1; } } @keyframes out { to { stroke-dashoffset: 22.1; } }
+#wires .flow:is(.work, .check, .merge, .back) { opacity: 1; }
 
-.player { position: absolute; transform: translate(-50%, 0); width: 176px; border: 0; background: none; padding: 0; text-align: center; border-radius: 14px;
-  animation: enter .5s cubic-bezier(.2, .8, .3, 1) backwards; transition: left .6s, top .6s; }
-@keyframes enter { from { opacity: 0; transform: translate(-50%, 14px) scale(.9); } }
+.player { position: absolute; transform: translate(-50%, 0); width: 176px; border: 0; background: none; padding: 0; text-align: center; border-radius: 14px; }
 .dial { position: relative; display: block; width: var(--d); height: var(--d); margin: 0 auto 4px; color: var(--soft); }
 .dial svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .dial .face { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
@@ -90,7 +85,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .now { display: block; font: 11.5px/1.5 var(--mono); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 17px; }
 #lead .name { font-size: 16px; }
 #links { position: absolute; left: 0; top: 0; pointer-events: none; }
-#links path { fill: none; stroke: var(--chat); stroke-width: 1.5; opacity: .6; } #links .flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 16; opacity: 1; animation: in 1s linear infinite; }
+#links path { fill: none; stroke: var(--chat); stroke-width: 1.5; opacity: .6; } #links .flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 16; opacity: 1; }
 .chat > .dial { color: var(--chat); --tone: var(--chat); } .chat > .dial .face { stroke: currentColor; } .chat > .now { color: var(--ink); font: 13px/1.4 system-ui, sans-serif; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 #welcome { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); width: min(520px, 86%); text-align: center; text-wrap: balance; }
 #welcome h2 { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; } #welcome p { margin: 0; color: var(--soft); font-size: 15px; }
@@ -103,8 +98,6 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .stop.good::before { background: var(--good); } .stop.good::after { background: var(--good); border-color: var(--good); }
 .stop.work::after { border-color: var(--work); background: var(--work); } .stop.check::after { border-color: var(--check); background: var(--check); }
 .stop.merge::after { border-color: var(--good); } .stop.bad::after { border-color: var(--bad); background: var(--bad); }
-:is(.stop.work, .stop.check, .stop.merge)::after { animation: breathe 1.6s ease-in-out infinite; }
-@keyframes breathe { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 14%, transparent); } }
 .stop b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; }
 .stop i { font-style: normal; color: var(--soft); } .stop:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .stop.crit b { border-bottom: 2px solid var(--work); padding-bottom: 1px; } .stop.end { flex: 0 0 auto; padding-right: 0; cursor: default; } .stop.end::before { width: 14px; } .stop.end::after { border-radius: 3px; }
@@ -278,7 +271,7 @@ const tell = text => { set($("notetext"), text); $("note").showModal() }  // a b
 const post = (kind, text = "") => api("/api/" + kind, { text }).catch(e => tell("That didn't reach the orchestrator: " + e.message))
 
 /* ---- the stage ---- */
-const BARS = 44, BUCKET = 3  // a dial shows the last couple of minutes, newest at the top
+const BARS = 44, BUCKET = 3  // a dial shows the last couple of minutes. Like on a clock, every moment has its own place, so marks stay where they are
 function player(id) {
   let b = document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)
   if (b) return b
@@ -289,10 +282,10 @@ function player(id) {
   $("players").append(b); return b
 }
 function beats(b, id) {
-  const n = new Array(BARS).fill(0), t0 = now()
-  for (let i = events.length - 1; i >= 0; i--) { const age = (t0 - events[i].t) / BUCKET | 0; if (age >= BARS) break; if (by(events[i]) === id) n[Math.max(0, age)]++ }
+  const n = new Array(BARS).fill(0), at = t => Math.floor(t / BUCKET), t0 = at(now())
+  for (let i = events.length - 1; i >= 0; i--) { const k = at(events[i].t); if (t0 - k >= BARS) break; if (by(events[i]) === id) n[k % BARS]++ }
   let on = "", off = ""
-  n.forEach((c, i) => { const a = -Math.PI / 2 - i / BARS * 2 * Math.PI, x = Math.cos(a), y = Math.sin(a), r = 38 + Math.min(12, c ? 3 + c * 2.2 : 0)
+  n.forEach((c, i) => { const a = -Math.PI / 2 + i / BARS * 2 * Math.PI, x = Math.cos(a), y = Math.sin(a), r = 38 + Math.min(12, c ? 3 + c * 2.2 : 0)
     if (c) on += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}L${(x * r).toFixed(1)} ${(y * r).toFixed(1)}`; else off += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}l0 .01` })
   b.querySelector(".beat").setAttribute("d", on); b.querySelector(".rest").setAttribute("d", off)
 }
@@ -325,7 +318,7 @@ function stage() {
     const [x, y] = P.at(i), mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), b = player(m.id), next = mine.filter(t => t.status === "pending")
     const doneAll = mine.length && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
     const tone = t ? TONE[t.status] : broke ? "bad" : doneAll ? "good" : ""
-    b.style.cssText = `left:${x}px;top:${y}px;--d:${P.d}px;animation-delay:${i * 90}ms`; b.className = "player " + tone
+    b.style.cssText = `left:${x}px;top:${y}px;--d:${P.d}px`; b.className = "player " + tone
     const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id)
     const s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
     face(b, s ? span(now() - s.start) : doneAll ? "✓" : "", t ? doing(t) : broke ? "stuck" : doneAll ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free", m.role, model + (a && a.state !== "ready" ? `, ${a.state}` : ""),
@@ -351,7 +344,7 @@ function stage() {
   // Nobody hired yet: empty seats.
   wires.classList.toggle("busy", S.status === "planning")
   if (!team.length && wires.children.length !== 7 || wires.dataset.at !== W + "," + P.h) { wires.dataset.at = W + "," + P.h; if (!team.length) wires.replaceChildren(...[...Array(7).keys()].map(i => {
-    const a = Math.PI * (.93 - i * .86 / 6), R = Math.min(W / 2 - 60, 520), c = svg("circle", { r: 24, cx: W / 2 + R * Math.cos(a), cy: P.lead[1] + 40 - (P.lead[1] - 20) * Math.sin(a) * (W < 640 ? .5 : 1) }); c.style.animationDelay = i * .16 + "s"; return c })) }
+    const a = Math.PI * (.93 - i * .86 / 6), R = Math.min(W / 2 - 60, 520), c = svg("circle", { r: 24, cx: W / 2 + R * Math.cos(a), cy: P.lead[1] + 40 - (P.lead[1] - 20) * Math.sin(a) * (W < 640 ? .5 : 1) }); return c })) }
   document.querySelectorAll(".player").forEach(p => p.setAttribute("aria-expanded", p.dataset.id === look))
 }
 function face(b, big, small, name, on, doing) {
@@ -635,7 +628,7 @@ $("stop").onclick = () => confirm("Stop all agents? You can continue later with:
 $("history").onclick = () => { $("tree").dataset.for = ""; $("versions").showModal(); versions() }; $("verdone").onclick = () => $("versions").close()
 $("close").onclick = shut; addEventListener("keydown", e => { if (e.key !== "Escape" || document.querySelector("dialog[open]")) return; if (!$("bellbox").hidden) { ring(false); $("bell").focus() } else if (board.open) { boardShut(); $("dash").focus() } else if (look) shut() })
 $("askabout").onclick = () => { $("text").value = `About the ${$("who").textContent}: `; $("text").focus() }
-$("welcome").prepend(document.querySelector(".mark").cloneNode(true)); $("welcome").querySelectorAll(".mark path").forEach((p, i) => p.style.setProperty("--i", i + 1))
+$("welcome").prepend(document.querySelector(".mark").cloneNode(true))
 $("all").onclick = () => showAll($("mail").hidden); $("only").onchange = () => { mail(); $("mail").scrollTop = $("mail").scrollHeight }
 $("introduce").onclick = () => { $("text").value = `Have the ${$("who").textContent} talk it over with whoever they need to: `; $("text").focus() }
 $("add").onclick = () => { open("+"); $("erole").focus() }
