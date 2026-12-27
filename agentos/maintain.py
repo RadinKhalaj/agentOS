@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import gitops as g
-from . import health, pulls, system
+from . import config, health, pulls, system
 from .orchestrator import Store, runs_dir
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -134,19 +134,19 @@ def schedule(root: Path, every: str, at: str = "03:17", day: str = "Monday") -> 
     except ScheduleError:
         _write_book(key, None)
         raise
-    pulls.change(root, maintenance={"every": every, "at": f"{hour:02}:{minute:02}", "day": day})
+    config.change(root, maintenance={"every": every, "at": f"{hour:02}:{minute:02}", "day": day})
     return says(root)
 
 
 def says(root: Path) -> str:
-    m = pulls.settings(root).get("maintenance")
+    m = config.settings(root).get("maintenance")
     if not m:
         return ""
     return f"every {'day' if m['every'] == 'day' else m['day']} at {m['at']}, if this computer is on"
 
 
 def unschedule(root: Path) -> bool:
-    had = bool(pulls.settings(root).get("maintenance"))
+    had = bool(config.settings(root).get("maintenance"))
     key = _key(root)
     try:
         _uninstall(key)
@@ -154,7 +154,7 @@ def unschedule(root: Path) -> bool:
         raise ScheduleError(f"your system wouldn't take it off: {e}") from None
     _write_book(key, None)
     if had:
-        pulls.change(root, maintenance=None)
+        config.change(root, maintenance=None)
     return had
 
 

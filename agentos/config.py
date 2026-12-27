@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -36,6 +37,11 @@ class Agent:
     record: str = ""  # how its work held up so far
     lender: str = ""  # the teammate whose computer and account it runs on. Empty = this one
 
+    def dollars(self) -> float:
+        """For a million tokens in and out. Nobody said = the most, so it's never taken for a cheap one."""
+        numbers = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", self.price)]
+        return sum(numbers) if numbers else 1e9
+
     def resolve_cli(self) -> str | None:
         """The adapter to use, or None when nothing suitable is installed."""
         if self.lender:
@@ -51,12 +57,14 @@ class Agent:
 LEADERS = ["opus", "astra", "grok", "neon", "fable", "sonnet"]
 VENDORS = {"anthropic": "opus", "claude": "opus", "openai": "astra", "gpt": "astra", "codex": "astra",
            "google": "neon", "gemini": "neon", "xai": "grok"}
+ALL = ("all", "any", "anyone", "everyone", "everything")  # what people say for no limit
 REMOVED = {"run.max_parallel": "it's now run.max_agents: the orchestrator picks the team size, up to that many",
            "run.review": "every change is now tested and reviewed by the orchestrator before it is merged"}
 
 DEFAULTS = {
     "orchestrator": {"agent": "auto", "fallback": ["auto"], "effort": "", "instructions": ""},
     "run": {
+        "only": [],
         "max_agents": 8,
         "max_revisions": 2,
         "max_handovers": 4,
@@ -130,6 +138,8 @@ effort = ""             # how hard it thinks: "low", "medium" or "high". Empty =
 instructions = ""       # how you want it to lead, e.g. "Keep the team small. Be strict about accessibility."
 
 [run]
+only = []               # the agents it may use for everything it hands out, e.g. ["astra", "opus", "sonnet"]. Empty = all of them.
+                        # Also in the window, and with `agentos only astra opus sonnet`, which win over this
 max_agents = 8          # ceiling on team size; the orchestrator decides how many it actually needs
 max_revisions = 2       # times a failing task goes back to its agent before the orchestrator reconsiders who does it
 max_handovers = 4       # times it may then give the task a fresh start, with the same agent or another one
@@ -250,6 +260,7 @@ class Config:
     agents: dict[str, Agent]
     extra: dict[str, Agent] = field(default_factory=dict)  # what else the installed CLIs offer. Only used if the user picks it
     maintenance: dict = field(default_factory=lambda: dict(DEFAULTS["maintenance"]))
+    only_at: float = 0.0  # when the user said which agents may be used, if that wasn't in a config file. What they said last counts
 
     def discover(self) -> None:
         """Ask the CLIs which other models this account can use."""
@@ -259,6 +270,7 @@ class Config:
             for model, about in LISTS[cli]():
                 if model not in known and model not in self.agents:
                     self.extra[model] = Agent(model, [cli], model, "" if cli == "claude" else "high", about, max_parallel=3)
+        self.limit(self.run["only"], self.only_at)  # they may have allowed one of these
 
     def use(self, name: str) -> None:
         """The user picked this one, so from now on it's an agent like the others."""
@@ -280,16 +292,110 @@ class Config:
                 return n
         if VENDORS.get(name) in self.agents:
             return VENDORS[name]
-        raise ConfigError(f"no agent called {name!r}. You have: {', '.join(self.agents)}")
+        near = difflib.get_close_matches(name, [*self.agents, *self.extra], 1, 0.7)
+        raise ConfigError(f"no agent called {name!r}." + (f" Did you mean {near[0]}?" if near else "") + f" You have: {', '.join(self.agents)}")
 
-    def leaders(self) -> list[str]:
-        """Agents that may orchestrate, best first. Only installed ones."""
-        have = self.installed()
-        order = [n for n in dict.fromkeys([*LEADERS, *self.agents]) if n in have]
-        out = []
-        for name in [self.orchestrator["agent"], *self.orchestrator["fallback"]]:
-            out += order if name == "auto" and out else order[:1] if name == "auto" else [self.find(name)]
+    def leaders(self, only=None) -> list[str]:
+        """Agents that may orchestrate, best first. Only installed ones. A limit on which may be used goes for all of them, except whom you
+        put in charge by name."""
+        have, only = self.installed(), self.run["only"] if only is None else only
+        order = [n for n in dict.fromkeys([*LEADERS, *self.agents]) if n in have and (not only or n in only)]
+        out = order[:1] if self.orchestrator["agent"] == "auto" else [self.find(self.orchestrator["agent"])]
+        for name in self.orchestrator["fallback"]:
+            out += order if name == "auto" else [n for n in [self.find(name)] if not only or n in only]
         return [n for n in dict.fromkeys(out) if n in have]
+
+    # ---- which agents may be used ----------------------------------------------------------------
+
+    def allows(self, name: str) -> bool:
+        return not self.run["only"] or name in self.run["only"]
+
+    def staff(self) -> dict[str, Agent]:
+        """The agents that work can go to: installed, and allowed."""
+        return {n: a for n, a in self.installed().items() if self.allows(n)}
+
+    def named(self, text: str) -> list[str]:
+        """Whom someone means by "astra, opus and sonnet", "not fable", "claude" (all of Anthropic's) or "all" (nobody in particular: no limit)."""
+        words = [w for w in re.split(r"[,;\s]+", text.strip().lower()) if w not in ("", "only", "and", "or")]
+        if len(words) > 1 and words[0] in ALL:
+            words = words[1:]
+        if without := bool(words) and words[0] in ("not", "no", "but", "except", "without"):
+            words = words[1:]
+        if not words:
+            raise ConfigError(f"say which, e.g. astra opus sonnet, or all. You have: {', '.join(self.agents)}")
+        if words[0] in ALL and not without:
+            return []
+        names = []
+        for w in words:
+            one = self.find(w)
+            names += [n for n, a in self.agents.items() if set(a.cli) & set(self.agents[one].cli)] if w in VENDORS and w not in self.agents else [one]
+        if without and not (names := [n for n in self.installed() if n not in names]):
+            raise ConfigError("that leaves nobody")
+        return [*dict.fromkeys(names)]
+
+    def mentions(self, text: str, names=()) -> bool:
+        """Does it name an agent, more or less? If not, nobody can have asked to use only some of them."""
+        known = {k.lower() for k in (*VENDORS, *names, *self.agents, *self.extra, *(a.model for a in [*self.agents.values(), *self.extra.values()])) if k}
+        said = {w.rstrip(".-") for w in re.findall(r"[a-z0-9][\w./-]*", text.lower())}
+        return bool(said & known) or any(difflib.SequenceMatcher(None, w, k).ratio() >= 0.8 for w in said if 3 < len(w) < 30 for k in known if w[0] == k[0])
+
+    def limit(self, names, when: float = 0.0) -> list[str]:
+        """From now on only these may be used, or everyone if there are none. Returns those that don't exist (any more)."""
+        kept, gone = [], []
+        for n in dict.fromkeys(map(str, names)):
+            try:
+                n = self.find(n)
+            except ConfigError:
+                gone.append(n)  # it stays on the list: dropping the last one would lift the limit
+            self.use(n)
+            kept.append(n)
+        self.run["only"], self.only_at = kept, when
+        return gone
+
+    def closest(self, name: str, able) -> str:
+        """Who can stand in for an agent that may not be used: the one that costs about the same, which says most about how strong it is."""
+        have = {**self.extra, **self.agents}
+        return min(able, key=lambda n: abs(have[n].dollars() - have[name].dollars()) if n in have and name in have else 1e12)
+
+
+# ---- what you switched on or off for one project ------------------------------------------------------
+
+def _switches(root: Path) -> Path:
+    return root / ".agentos" / "project.json"
+
+
+def settings(root: Path) -> dict:
+    """What you chose for this project, on this computer. Never part of the repository, so nobody else can choose it for you."""
+    try:
+        d = json.loads(system.read(_switches(root)))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def change(root: Path, **new) -> dict:
+    d = {**settings(root), **new}
+    path = _switches(root)
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    system.write(tmp, json.dumps(d, indent=1))
+    system.swap_in(tmp, path)
+    return d
+
+
+def allow(root: Path, cfg: Config, names) -> None:
+    """Which agents may be used in this project, from now on and in every run."""
+    now = time.time()
+    cfg.limit(names, now)
+    change(root, only=cfg.run["only"], only_at=now)
+
+
+def remembered(cfg: Config, root: Path | None) -> Config:
+    """With what you chose for this project."""
+    d = settings(root) if root else {}
+    if isinstance(d.get("only"), list):
+        cfg.limit(d["only"], d["only_at"] if isinstance(d.get("only_at"), (int, float)) else 1.0)
+    return cfg
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -370,7 +476,7 @@ def load(root: Path | None) -> Config:
             if spec.get("model", before.get("model")) != before.get("model"):
                 before.pop("price", None)  # that was the other model's
         data = _merge(data, over)
-    return build(data)
+    return remembered(build(data), root)
 
 
 CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
@@ -480,4 +586,5 @@ def build(data: dict) -> Config:
     for name in [data["orchestrator"]["agent"], *data["orchestrator"]["fallback"]]:
         if name != "auto":
             cfg.find(name)
+    cfg.limit(cfg.run["only"])
     return cfg

@@ -125,7 +125,7 @@ class Talks:
         # Their own checkout if they have one, so they can look at what they've built so far.
         at = next((t for t in mine if t["status"] in OPEN and (o.home / t["id"] / ".git").exists()), None)
         prompt, cwd, tid = ask(mine), o.home / at["id"] if at else o.integ_wt, at["id"] if at else ""
-        for name in dict.fromkeys([m["agent"], *o.agents]):
+        for name in dict.fromkeys([m["agent"], *o.staff()]):
             if not o.usable(name):
                 continue
             # In the session they're building in, unless it's busy: they know their work, and remember this later.
@@ -152,7 +152,7 @@ class Talks:
         o = self.o
         d = await o.think(P.conclude(o.s["goal"], o.rules(), o.s["team"], o.s["tasks"],
                                      o.models(), talk, self.transcript(talk), settled,
-                                     o.minutes_left(), o.s["size"]), P.hiring(P.CONCLUDE, o.agents), o.integ_wt)
+                                     o.minutes_left(), o.s["size"]), P.hiring(P.CONCLUDE, o.staff()), o.integ_wt)
         talk["outcome"] = d["outcome"].strip()
         o.message(LEAD, talk["members"], talk["outcome"], talk=talk["id"])
         o.log("talk", f"{'settled' if settled else 'decided by the orchestrator'}: {talk['outcome']}")

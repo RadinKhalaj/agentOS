@@ -238,20 +238,15 @@ def find(name: str) -> dict:
 
 # ---- teams ---------------------------------------------------------------------------------------
 
-def _price(agent) -> float:
-    numbers = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", agent.price)]
-    return sum(numbers) if numbers else 1e9
-
-
 def staff(p: dict, cfg: config.Config) -> list[dict]:
     """The pack's team on the models there are here, as edits that `edit_team` takes."""
-    have, choices = cfg.installed(), cfg.choices()
+    have, choices = cfg.staff(), {n: m for n, m in cfg.choices().items() if cfg.allows(n)}
     if not have:
         return []
-    strong = cfg.leaders()[0]
+    strong = next((n for n in cfg.leaders() if n in have), [*have][0])
     fair = [a for a in have.values() if a.price] or [*have.values()]
-    cheap = min(fair, key=_price).name
-    middle = sorted(fair, key=_price)[len(fair) // 2].name
+    cheap = min(fair, key=config.Agent.dollars).name
+    middle = sorted(fair, key=config.Agent.dollars)[len(fair) // 2].name
     out = []
     for m in p.get("team", []):
         want = m.get("model", "")

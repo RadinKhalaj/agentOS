@@ -50,7 +50,7 @@ class Server(ThreadingHTTPServer):
 ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
-KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "size": "team", "template": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
+KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "only": "team", "size": "team", "template": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
 
 
 class Dashboard:
@@ -400,7 +400,7 @@ class Dashboard:
         elif op == "pulls":
             if d.get("on"):
                 pulls.where(root)
-            pulls.change(root, pull_requests=bool(d.get("on")))
+            config.change(root, pull_requests=bool(d.get("on")))
         elif op == "schedule":
             if d.get("every") in ("day", "week"):
                 maintain.schedule(root, d["every"], str(d.get("at") or "03:17"), str(d.get("day") or "Monday"))
@@ -427,7 +427,7 @@ class Dashboard:
             repo, no_repo = "", str(e)
         return {"now": past[-1] if past else None, "state": health.overall(past[-1] if past else None), "goal": health.goal(past[-1]) if past and health.todo(past[-1]) else "",
                 "past": [{"t": h["t"], "state": health.overall(h), **h["numbers"]} for h in past], "checking": self.checking, "repo": repo, "no_repo": no_repo,
-                "pulls": pulls.settings(root).get("pull_requests") is True, "pull": pulls.settings(root).get("pull"), "schedule": pulls.settings(root).get("maintenance"),
+                "pulls": config.settings(root).get("pull_requests") is True, "pull": config.settings(root).get("pull"), "schedule": config.settings(root).get("maintenance"),
                 "waiting": maintain.summary(root)}
 
     def _look(self) -> None:

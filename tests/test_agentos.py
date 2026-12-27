@@ -36,7 +36,7 @@ NODE = shutil.which("node")  # before tests change where programs are looked for
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
-STEER = {"reply": "ok", "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
+STEER = {"reply": "ok", "allow": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
 
@@ -60,8 +60,8 @@ def staffed(tasks, team=None):
     return {"team": team, "tasks": [{k: v for k, v in t.items() if k != "_model"} for t in tasks]}
 
 
-def plan(*tasks, verify="", setup="", team=None, lint="", coverage=""):
-    return {"summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
+def plan(*tasks, verify="", setup="", team=None, lint="", coverage="", allow=()):
+    return {"allow": [*allow], "summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
@@ -139,6 +139,21 @@ class Base(unittest.TestCase):
             await asyncio.wait_for(orch.execute(), 60)
         asyncio.run(main())
         return orch.s
+
+    def go_and(self, orch, *edits, when=lambda s: any(t["spans"] for t in s["tasks"])):
+        """Run it, and do something meanwhile."""
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not when(orch.s):
+                await asyncio.sleep(0.02)
+            for e in edits:
+                orch.submit(*(e if isinstance(e, tuple) else ("team", json.dumps(e))))
+            await asyncio.wait_for(job, 40)
+        asyncio.run(run())
+        return orch.s
+
+    def crew(self, s):
+        return [m["id"] for m in s["team"] if not m.get("gone")]
 
     def by_id(self, s):
         return {t["id"]: t for t in s["tasks"]}
@@ -380,20 +395,6 @@ class TeamTests(Base):
 class EditedTeamTests(Base):
     """Whatever the user does to the team, the work gets done."""
 
-    def go_and(self, orch, *edits, when=lambda s: any(t["spans"] for t in s["tasks"])):
-        async def run():
-            job = asyncio.create_task(orch.execute())
-            while not when(orch.s):
-                await asyncio.sleep(0.02)
-            for e in edits:
-                orch.submit(*(e if isinstance(e, tuple) else ("team", json.dumps(e))))
-            await asyncio.wait_for(job, 40)
-        asyncio.run(run())
-        return orch.s
-
-    def crew(self, s):
-        return [m["id"] for m in s["team"] if not m.get("gone")]
-
     def test_other_models_of_an_installed_cli_can_be_picked(self):
         cfg = config.load(None)
         cfg.discover()
@@ -514,6 +515,168 @@ class EditedTeamTests(Base):
         prompt = self.calls()[0]["prompt"]
         self.assertIn("game-designer: Game designer (on neon)", prompt)
         self.assertIn("exactly 2", prompt)
+
+
+class LimitTests(Base):
+    """The user says which agents may be used. Whatever the orchestrator hands out, and to whomever, it's one of those."""
+
+    def used(self):
+        """Which models were really called."""
+        models = {a.model: n for n, a in config.load(None).agents.items()}
+        return {models.get(next((x for x in c["args"] if x in models), ""), c["cli"]) for c in self.calls()}
+
+    def test_naming_them(self):
+        cfg = config.load(None)
+        cfg.discover()
+        for said, names in (("astra, opus and sonnet", ["astra", "opus", "sonnet"]), ("only Claude", ["opus", "fable", "sonnet"]), ("not fable", ["opus", "sonnet", "astra", "neon", "grok"]),
+                            ("all", []), ("all but claude, codex", ["neon", "grok"]), ("GPT-6.3-astra", ["astra"]), ("opus claude-haiku-5-5 opus", ["opus", "claude-haiku-5-5"])):
+            with self.subTest(said):
+                self.assertEqual(cfg.named(said), names)
+        for wrong, why in (("sonner", "Did you mean sonnet"), ("", "say which"), ("not", "say which"), ("not claude codex gemini grok", "nobody"), ("not all", "no agent called")):
+            with self.subTest(wrong), self.assertRaisesRegex(config.ConfigError, why):
+                cfg.named(wrong)
+        self.assertTrue(all(cfg.mentions(t) for t in ("Only use Sonnet.", "just astra opus and sonner", "nothing from OpenAI, please", "use claude-opus-5-6")))
+        self.assertFalse(cfg.mentions("Build a shop with only two pages and no login. Use neat colours and the best model of a car."))
+
+    def test_nothing_goes_to_anyone_else(self):
+        p = plan(task("a", "SH: echo 1 > a.txt", "fable"), task("b", "SH: echo 1 > b.txt", "opus"), task("c", "SH: echo 1 > c.txt", "astra"),
+                 task("d", "SH: echo bad > d.txt", "grok", verify="grep good d.txt"))
+        p["tasks"][1]["model"] = "grok"
+        (self.fake / "codex.fail").write_text("You've hit your usage limit")  # so someone has to stand in for astra
+        self.replies(plan=[p], opinion=[{"findings": [], "summary": "ok"}], qa=[{"tried": ["it"], "problems": [], "summary": "works"}],
+                     handover=[{"finished": False, "owner": "a-dev", "model": "neon", "advice": "SH: echo good > d.txt", "role": "Fixer", "brief": ""}])
+        s = self.go(self.make(only=["astra", "opus", "sonnet"], second_review="always", qa="always", max_revisions=0))
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual(self.used(), {"astra", "opus", "sonnet"})
+        self.assertLessEqual({t["agent"] for t in s["tasks"]} | {m["agent"] for m in s["team"]}, {"astra", "opus", "sonnet"})
+        first = self.calls()[0]
+        self.assertIn("The user doesn't allow fable, neon, grok, so nothing may run on them.", first["prompt"])
+        self.assertNotIn("- fable (", first["prompt"])
+        schema = json.loads(first["args"][first["args"].index("--json-schema") + 1])["properties"]
+        self.assertEqual(schema["team"]["items"]["properties"]["model"]["enum"], ["opus", "sonnet", "astra"])
+        self.assertIn("fable", schema["allow"]["items"]["enum"])
+
+    def test_the_orchestrator_is_one_of_them_unless_you_put_someone_else_in_charge(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))])
+        s = self.go(self.make(only=["sonnet", "astra"]))
+        self.assertEqual((s["status"], s["orchestrator"], s["tasks"][0]["agent"] in ("sonnet", "astra")), ("done", "astra", True))
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[plan(task("b", "SH: echo 1 > b.txt", "opus"))])
+        orch = self.make(only=["sonnet", "astra"])
+        orch.cfg.orchestrator["agent"] = "grok"
+        s = self.go(orch)
+        self.assertEqual((s["status"], s["orchestrator"], s["tasks"][0]["agent"] in ("sonnet", "astra")), ("done", "grok", True))
+        orch.cooling["grok"] = time.time() + 60  # and who fills in for them is one of the others
+        self.assertEqual(orch.may_lead(), ["grok", "astra", "sonnet"])
+
+    def test_changed_during_a_run(self):
+        once = "[ -f $FAKE/x ] || { touch $FAKE/x; echo half > a.txt; sleep 30; }; echo whole >> a.txt"
+        self.replies(plan=[plan(task("a", f"SH: {once}", "fable"), task("b", "SH: echo 1 > b.txt", "sonnet", deps=["a"]))])
+        s = self.go_and(self.make(), ("only", json.dumps(["nope"])), ("only", json.dumps(["astra", "neon"])), when=lambda s: (self.fake / "x").exists())
+        self.assertEqual((s["status"], s["orchestrator"], s["only"]), ("done", "astra", ["astra", "neon"]))
+        self.assertEqual({t["agent"] for t in s["tasks"]}, {"astra", "neon"})
+        self.assertEqual((self.root / "a.txt").read_text().split(), ["half", "whole"])  # it carried on, not started over
+        self.assertEqual([n for n, a in s["agents"].items() if a["allowed"]], ["astra", "neon"])
+        self.assertEqual(config.load(self.root).run["only"], ["astra", "neon"])  # remembered for the project
+        said = [e["text"] for e in self.store.events]
+        self.assertTrue(any("only astra and neon" in t for t in said) and any("stays as it was: no agent called 'nope'" in t for t in said))
+
+    def test_before_the_start(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "fable"))])
+        s = self.go_and(self.make(auto=False), ("only", json.dumps(["grok"])), {"op": "change", "id": "a-dev", "model": "opus"}, ("approve", ""), when=lambda s: s["status"] == "approval")
+        self.assertEqual((s["status"], s["team"][0]["agent"], s["tasks"][0]["agent"]), ("done", "grok", "grok"))
+        self.assertTrue(any("opus isn't available here. Choose from grok" in e["text"] for e in self.store.events))
+
+    def test_said_in_the_goal(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "fable"), allow=["astra", "sonnet"])])
+        s = self.go(self.make(goal="build a thing. only use astra and sonner"))
+        self.assertEqual((s["status"], s["only"], s["tasks"][0]["agent"], s["orchestrator"]), ("done", ["astra", "sonnet"], "astra", "astra"))
+        self.assertEqual(config.load(self.root).run["only"], [])  # for this run
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[plan(task("b", "SH: echo 1 > b.txt", "fable"), allow=["astra"])])
+        self.assertEqual(self.go(self.make(goal="build another"))["only"], [])  # nobody asked for that
+
+    def test_said_in_chat(self):
+        self.replies(plan=[plan(task("a", "SH: [ -f $FAKE/x ] || { touch $FAKE/x; sleep 30; }; echo 1 > a.txt", "fable"))],
+                     steer=[{**STEER, "allow": ["opus"], **staffed([task("b", "SH: echo 1 > b.txt", "fable")])}])
+        s = self.go_and(self.make(), ("message", "stop using fable, only opus from now on"), when=lambda s: (self.fake / "x").exists())
+        self.assertEqual((s["status"], {t["agent"] for t in s["tasks"]}, s["only"]), ("done", {"opus"}, ["opus"]))
+
+    def test_a_teammate_can_only_rule_out_more(self):
+        orch = self.make(only=["astra", "opus"])
+        orch.said_only(["astra", "fable"], "only astra and fable", "Bo")
+        self.assertEqual(orch.s["only"], ["astra"])
+        orch.said_only(["fable"], "only fable", "Bo")
+        self.assertEqual(orch.s["only"], ["astra"])
+        orch.said_only(["astra", "fable"], "only astra and fable", "")
+        self.assertEqual(orch.s["only"], ["astra", "fable"])
+        orch.said_only([*orch.agents], "you can use every one again, also opus", "")
+        self.assertEqual(orch.s["only"], [])
+
+    def test_what_was_said_last_counts(self):
+        orch = self.make()
+        orch.limit(["astra"])
+        again = lambda: Orchestrator(self.root, config.load(self.root), self.store).s["only"]
+        self.assertEqual(again(), ["astra"])  # said during the run, so it still holds when that goes on
+        time.sleep(0.01)
+        config.allow(self.root, config.load(self.root), ["opus", "sonnet"])
+        self.assertEqual(again(), ["opus", "sonnet"])
+        config.allow(self.root, config.load(self.root), [])
+        self.assertEqual(again(), [])
+        (self.root / ".agentos" / "config.toml").write_text('[run]\nonly = ["Grok", "gpt-6.2-sol"]\n')
+        self.assertEqual(config.load(self.root).run["only"], [])  # what you chose in the window wins over the file
+        (self.root / ".agentos" / "project.json").unlink()
+        cfg = config.load(self.root)
+        self.assertEqual((cfg.run["only"], [*cfg.staff()], cfg.leaders()), (["grok", "gpt-6.2-sol"], ["grok"], ["grok"]))
+        cfg.discover()  # one that isn't used unless you name it
+        self.assertEqual([*cfg.staff()], ["grok", "gpt-6.2-sol"])
+
+    def test_nobody_left(self):
+        orch = self.make(only=["opus"])
+        next((self.tmp / "bin").glob("claude*")).unlink()
+        orch = self.make(only=["opus"])
+        self.assertIn("you allow only opus, which can't work here", self.go(orch)["error"])
+        with self.assertRaisesRegex(ValueError, "nobody left"):
+            orch.limit(["fable", "sonnet"])
+
+    def test_a_teammates_agents_too(self):
+        orch = self.make(only=["opus", "claude-haiku-5-5"])
+        orch.agents = {"opus": orch.agents["opus"]}
+        orch.helpers = lend.Helpers()
+        orch.helpers.offer("Bo", {"agents": [{"name": "astra", "cli": "codex"}, {"name": "claude-haiku-5-5", "cli": "claude", "more": True}, {"name": "grok-4.5", "cli": "grok", "more": True}]})
+        orch.meet_helpers()
+        self.assertEqual((orch.staff(), orch.able()), (["opus", "claude-haiku-5-5"],) * 2)
+        self.assertEqual(orch.may_lead(), ["opus"])
+
+    def test_a_saved_team_is_put_on_them(self):
+        cfg = config.load(None)
+        cfg.limit(["astra", "sonnet"])
+        self.assertLessEqual({e["model"] for p in packs.mine().values() if p.get("team") for e in packs.staff(p, cfg)}, {"astra", "sonnet"})
+
+    def agentos(self, *args):
+        p = subprocess.run([sys.executable, "-m", "agentos", *args], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_from_the_terminal(self):
+        g.ensure_commit(self.root)
+        self.assertIn("Any agent may be used", self.agentos("only")[1])
+        code, said = self.agentos("only", "astra", "opus", "and", "sonnet")
+        self.assertEqual(code, 0, said)
+        self.assertIn("only these in this project: astra, opus, sonnet", said)
+        self.assertRegex(said, r"yes  opus .*\n.*no   fable")
+        self.assertIn("Did you mean sonnet?", self.agentos("only", "sonner")[1])
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "fable"))])
+        code, said = self.agentos("run", "-y", "--no-open", "build a")
+        self.assertEqual((code, self.used()), (0, {"opus", "astra"}), said)  # astra costs what fable does
+        for f in self.fake.glob("call.*"):
+            f.unlink()
+        self.replies(plan=[{}, plan(task("b", "SH: echo 1 > b.txt", "fable"))])
+        code, said = self.agentos("run", "-y", "--no-open", "--only", "not claude, codex", "build b")
+        self.assertEqual((code, self.used() & {"opus", "fable", "sonnet", "astra"}), (0, set()), said)
+        self.assertEqual(config.load(self.root).run["only"], ["astra", "opus", "sonnet"])  # that was for one run
+        self.assertIn("Any agent", self.agentos("only", "all")[1])
+        next((self.tmp / "bin").glob("grok*")).unlink()
+        self.assertIn("nobody left", self.agentos("only", "grok")[1])
 
 
 class TalkTests(Base):
@@ -1886,6 +2049,13 @@ class WindowTests(Base):
         d = wait(lambda d: d["lobby"]["team"])
         self.assertEqual((d["state"]["status"], d["lobby"]["lead"]), ("idle", "grok"))
         self.assertEqual(wait(lambda d: d["lobby"]["leader"]["instructions"])["lobby"]["leader"]["agent"], "grok")
+        call("/api/only", json.dumps(["sonnet", "gpt-6.2-sol"]))
+        d = wait(lambda d: d["lobby"]["only"])["lobby"]
+        self.assertEqual((d["only"], d["team"][0]["agent"] in d["only"], d["lead"], "astra" in d["leaders"]), (["sonnet", "gpt-6.2-sol"], True, "grok", True))
+        self.assertEqual(config.load(self.root).run["only"], ["sonnet", "gpt-6.2-sol"])
+        call("/api/only", "nonsense")
+        subprocess.run([sys.executable, "-m", "agentos", "only", "all"], cwd=self.root, check=True, capture_output=True)  # from another terminal
+        wait(lambda d: not d["lobby"]["only"])
         for name in ("a", "b"):  # one window, one job after another
             call("/api/message", f"build {name}")
             wait(lambda d: d["state"]["status"] == "approval" and d["state"]["goal"] == f"build {name}")
@@ -3003,7 +3173,7 @@ class PackTests(Base):
         team = []
         for e in edits:
             edit_team(team, e, cfg.choices())
-        prices = {n: packs._price(a) for n, a in cfg.agents.items()}
+        prices = {n: a.dollars() for n, a in cfg.agents.items()}
         self.assertEqual((team[0]["role"], prices[team[0]["agent"]]), ("Cook", min(prices.values())))
         p = subprocess.run([sys.executable, "-m", "agentos", "run", "--yes", "--no-open", "--team", "mine", "eat"], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -3208,7 +3378,7 @@ class ProjectTests(Base):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt")), plan(task("b", "SH: echo 1 > b.txt")), plan(task("c", "SH: echo 1 > c.txt"))])
         self.go(self.make())
         self.assertEqual((seen, branches()), ([], ["main"]))  # off unless you say so
-        pulls.change(self.root, pull_requests=True)
+        config.change(self.root, pull_requests=True)
         with mock.patch.dict(os.environ, {"AGENTOS_GITHUB_API": api, "GH_TOKEN": "tok", "no_proxy": "127.0.0.1"}):
             s = self.go(self.make(goal="add b\nand more"))
             self.assertEqual((s["pull"]["url"], s["pull"]["added"]), ("https://github.com/team/app/pull/7", False), [e["text"] for e in self.store.events if e["kind"] == "warn"])
@@ -3235,7 +3405,7 @@ class ProjectTests(Base):
     def test_a_pull_request_without_a_login_is_a_link(self):
         LendTests.remote(self)
         self.git("remote", "set-url", "origin", "https://github.com/team/app.git")
-        pulls.change(self.root, pull_requests=True)
+        config.change(self.root, pull_requests=True)
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
         with mock.patch.object(pulls, "token", return_value=""):
             s = self.go(self.make())

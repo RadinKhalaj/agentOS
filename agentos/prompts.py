@@ -45,7 +45,10 @@ _DECISIONS = {"type": "array", "description": "choices that others have to build
               "interfaces, dependencies. Not details. To change an earlier one, use exactly its title",
               "items": _obj(title={"type": "string", "description": "what it is about, in a few words"}, decision=_S,
                             why={"type": "string", "description": "the reason, and what was turned down"})}
+_ALLOW = {**_LIST, "description": "only if the user says which models may be used or that some may not, for example 'only astra and opus' or 'no fable': the names of "
+          "all that may be used from now on, for everything. Else empty"}
 PLAN = _obj(
+    allow=_ALLOW,
     summary={"type": "string", "description": "what will be built and the approach, 2-4 sentences"},
     talks=_TALKS,
     conventions={"type": "string", "description": "shared contract every worker sees: stack, layout, "
@@ -108,7 +111,7 @@ _ASSIGN = {"type": "array", "description": "pending tasks to hand to someone els
            "items": _obj(task=_S, owner={"type": "string", "description": "a team member id"})}
 _CHANGE = {"type": "array", "description": "existing members to put on another model or effort",
            "items": _obj(id=_S, model=_S, effort=MEMBER["properties"]["effort"])}
-STEER = _obj(reply={"type": "string", "description": "short answer to the user"},
+STEER = _obj(reply={"type": "string", "description": "short answer to the user"}, allow=_ALLOW,
              ask={**_LIST, "description": "members who should answer the user themselves, because the user wants to hear from them"},
              cancel=_LIST, assign=_ASSIGN,
              ask_first={**_LIST, "description": "ids of unfinished tasks the user wants to approve themselves before they're merged"},
@@ -125,9 +128,11 @@ def choosing(models, team) -> dict:
     return schema
 
 
-def hiring(schema: dict, models) -> dict:
-    """The schema with `model` limited to the models that can really be used."""
+def hiring(schema: dict, models, known=()) -> dict:
+    """The schema with `model` limited to the models that can really be used, and `allow` to those there are."""
     schema = copy.deepcopy(schema)
+    if "allow" in schema["properties"]:
+        schema["properties"]["allow"]["items"] = {"type": "string", "enum": list(dict.fromkeys([*models, *known]))}
     schema["properties"]["team"]["items"]["properties"]["model"]["enum"] = list(models)
     schema["properties"]["tasks"]["items"]["properties"]["model"]["enum"] = ["", *models]
     return schema
@@ -174,6 +179,10 @@ def _roster(agents) -> str:
     return "\n".join(f"- {a.name} ({a.model or 'default model'}): {a.good_at or 'general'}. "
                      f"Up to {a.max_parallel} at once" + (f". ${a.price} per million tokens in / out" if a.price else "") + (f". {a.record}" if a.record else "")
                      for a in agents)
+
+
+def _barred(names) -> str:
+    return f"\nThe user doesn't allow {', '.join(names)}, so nothing may run on {'them' if len(names) > 1 else 'it'}." if names else ""
 
 
 SPEND = {"low": "\nThe user wants to spend little: give each task the cheapest model that can do it well, and strong ones only what is hard.",
@@ -233,7 +242,7 @@ def _clock(minutes: float | None) -> str:
             "Scope the work to fit.\n")
 
 
-def plan(goal, agents, max_agents, minutes, project, feedback="", previous=None, chosen=(), size=0, memory=None, spend="balanced") -> str:
+def plan(goal, agents, max_agents, minutes, project, feedback="", previous=None, chosen=(), size=0, memory=None, spend="balanced", barred=()) -> str:
     wants = ""
     if [m for m in chosen if not m.get("gone")]:
         wants += ("\n# Team members the user chose\nThey are on the team already. Don't list them in `team`, but give each "
@@ -256,7 +265,7 @@ already there first (it may be empty).
 {goal}
 
 # Models you can put on the team
-{_roster(agents)}
+{_roster(agents)}{_barred(barred)}
 At most {max_agents} agents can work at the same time. That's a ceiling, not a target.{SPEND[spend]}
 {_clock(minutes)}{fixed}{wants}{_before(memory)}
 # The machine
@@ -693,7 +702,7 @@ In `lessons`, keep only what would have prevented real trouble here and is likel
 # {PLANNING_RULES}"""
 
 
-def steer(goal, conventions, team, tasks, agents, message, minutes, size=0) -> str:
+def steer(goal, conventions, team, tasks, agents, message, minutes, size=0, barred=()) -> str:
     return f"""You are the orchestrator of a team of coding agents, mid-project. The user has sent you a message. \
 The current directory has what's been merged so far.
 
@@ -710,7 +719,7 @@ The current directory has what's been merged so far.
 {_team(team, size)}
 
 # Models available for new team members
-{_roster(agents)}
+{_roster(agents)}{_barred(barred)}
 {_clock(minutes)}
 # Message from the user
 {message}
@@ -723,6 +732,7 @@ do it with `team`, `remove`, `change` and `assign`: all of the work still has to
 the user asks for it, or when their work can only be sorted out between them. If the user says who, it is exactly \
 them; otherwise pick only those whose work it touches. If the user wants a certain member to answer or explain something, \
 put them in `ask`: they get the message and reply themselves. If they ask for another \
-model in your own place, use `change` with the id "orchestrator". If the user settles something everyone has to follow, put it in `decisions`. If it was only a question, change nothing.
+model in your own place, use `change` with the id "orchestrator". If they say which models may be used at all, or that one may not, put \
+those that may be used from now on in `allow`: work on the others moves by itself. If the user settles something everyone has to follow, put it in `decisions`. If it was only a question, change nothing.
 
 # {PLANNING_RULES}"""

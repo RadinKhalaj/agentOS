@@ -107,9 +107,16 @@ def design(prompt: str) -> dict:
     return {"cases": [{"name": name, "checks": "holds in what was built"} for name, _ in checks], "files": [{"path": path, "content": script}], "command": f"sh {path}", "reason": ""}
 
 
+def only(text: str, schema: dict) -> list[str]:
+    """ "Use only atlas and penny": those that are named after the word."""
+    said = re.findall(r"[a-z]+", text.lower().partition("only")[2])
+    return [n for n in schema["properties"]["allow"]["items"].get("enum", []) if n in said]
+
+
 def answer(kind: str, prompt: str, schema: dict) -> dict:
     if kind == "plan":
-        return plan(prompt, schema["properties"]["team"]["items"]["properties"]["model"].get("enum") or ["atlas"])
+        allow = only(between(prompt, "# What has to change\n") or between(prompt, "# Goal\n"), schema)
+        return {"allow": allow, **plan(prompt, allow or schema["properties"]["team"]["items"]["properties"]["model"].get("enum") or ["atlas"])}
     if kind == "tests":
         return design(prompt)
     if kind == "review":
@@ -123,13 +130,15 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
                 "lessons": [], "team": [], "tasks": []}
     if kind == "steer":
         message, crew = between(prompt, "# Message from the user\n"), people(between(prompt, "# Your team\n"))
+        if allow := only(message, schema):
+            return {"reply": f"From now on only {' and '.join(allow)} get work.", "allow": allow, **{k: [] for k in ("ask", "cancel", "assign", "ask_first", "remove", "change", "talks", "decisions", "team", "tasks")}}
         asks = message.rstrip().endswith("?") or not crew
         mark = secrets.token_hex(2)
         task = {"id": f"change-{mark}", "title": "Your change", "owner": random.choice(crew or ["-"]), "prompt": f"Write changes/{mark}.md about: {message}", "depends_on": [], "files": [f"changes/{mark}.md"],
                 "verify": "", "commit": "Add what was asked for on the way", "difficulty": "easy", "minutes": 3, "model": "", "ask_first": False}
         return {"reply": "I'm a pretend orchestrator, so I can't really answer that. A real one would look at the project and tell you." if asks else
                 "Got it. This is a simulation, so a pretend agent writes your wish down in a file and that gets merged, the way a real change would.",
-                "ask": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "team": [], "tasks": [] if asks else [task]}
+                "allow": [], "ask": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "team": [], "tasks": [] if asks else [task]}
     if kind == "talk":
         return {"message": random.choice(["I only rely on the ids new, name and list. Classes are yours to choose.", "Agreed. I style by element and by those three ids, so nothing depends on class names."]), "settled": True}
     if kind == "conclude":

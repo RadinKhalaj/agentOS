@@ -48,7 +48,7 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 dialog { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 20px 22px; } dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin: 0 0 6px; font-size: 19px; } dialog p { margin: 0 0 14px; color: var(--soft); } dialog .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } dialog .acts .last { margin-left: auto; }
 dialog h3 { font-size: 14px; margin: 18px 0 2px; } dialog ol { margin: 6px 0; padding-left: 20px; } dialog a.btn { text-decoration: none; color: inherit; } #cloudyes .dim { margin-top: 10px; } dialog .guest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 12px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } dialog .guest label { display: inline; margin: 0; font-weight: 400; } dialog .guest input { flex: none; } dialog .guest .btn { margin-left: auto; } #print { overflow-wrap: anywhere; font-size: 12px; } dialog { max-height: 90vh; overflow: auto; }
-dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad { color: var(--bad); }
+dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad, #usenote { color: var(--bad); } #usenote:empty { display: none; } #uselist label { display: flex; align-items: baseline; gap: 9px; margin: 0; padding: 6px 0; font-weight: 400; border-top: 1px solid var(--line); } #uselist input { flex: none; } #uselist i { font-style: normal; color: var(--soft); }
 .said.you b { color: var(--soft); }
 .stat { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stat b { color: var(--ink); font-weight: 650; }
@@ -153,7 +153,7 @@ button.tick:hover { color: var(--ink); }
 .clips > span { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 3px 9px; font-size: 13px; } .clips b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .clips i { font-style: normal; color: var(--soft); flex: none; }
 .clips button { flex: none; border: 0; background: none; color: var(--soft); cursor: pointer; font-size: 16px; line-height: 1; padding: 4px; margin-right: -6px; } .clips button:hover { color: var(--ink); } body.drop #say .box { border: 2px dashed var(--check); }
 #say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
-#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #more li .dim { color: var(--soft); } #say small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #say select { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
+#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #more li .dim { color: var(--soft); } #say small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #use { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #say :is(select, #use) { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
 /* A question only you can answer stays in view until you do. */
 #asks { max-height: 60%; overflow: auto; flex: none; border-top: 1px solid var(--line); background: var(--raise); } #asks:empty { display: none; }
 #asks > div { padding: 12px 18px; } #asks > div + div { border-top: 1px solid var(--line); } #asks p { margin: 2px 0 8px; } #asks .btn { margin: 0 8px 0 0; } #asks .btn:not(.go) { background: var(--panel); } #asks textarea { width: 100%; margin: 8px 0; min-height: 58px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
@@ -193,7 +193,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
     <div id="players"></div></div>
   <div id="tools"><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="history" hidden>Versions</button></div>
   <div id="rail" hidden></div>
-  <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><div class="sub"><button class="btn" id="askabout">Ask the orchestrator about this</button> <button class="btn" id="introduce">Have them talk it over</button></div></header>
+  <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><div class="sub"><button class="btn" id="askabout">Ask the orchestrator about this</button> <button class="btn" id="introduce">Have them talk it over</button><button class="btn" id="uses" aria-haspopup="dialog">Which agents may be used</button></div></header>
     <form id="edit" hidden><label class="wide" id="rolebox">Role<input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
       <label>Runs on<select id="emodel"></select></label><label>Thinks<select id="eeffort"><option value="">as usual</option><option value="low">quickly</option><option value="medium">normally</option><option value="high">hard</option></select></label>
       <label class="wide">Brief<textarea id="ebrief" placeholder="What to focus on, what to avoid"></textarea></label>
@@ -205,7 +205,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
   <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div><div id="asks" aria-live="polite"></div>
   <form id="say"><div id="clips" class="clips" aria-live="polite"></div><div class="box"><button type="button" id="clip" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.6 8.6a5.6 5.6 0 0 1-7.9-7.9l8.9-8.9a3.7 3.7 0 0 1 5.3 5.3l-8.9 8.9a1.9 1.9 0 0 1-2.7-2.7l8-8"/></svg></button><input type="file" id="pick" multiple hidden><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button class="btn go" id="send">Send</button></div>
-    <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><select id="crews" aria-label="Start with a saved team" hidden></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
+    <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="use" aria-haspopup="dialog" title="Which agents may be used" hidden></button><select id="crews" aria-label="Start with a saved team" hidden></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
 </section>
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
   <div id="closed"><p>Your teammates open a link in any browser and see this session live. Everything keeps running on this computer.</p><div class="acts"><button class="btn go" data-share="wifi">On the same Wi-Fi</button><button class="btn go" data-share="internet">From anywhere</button></div></div>
@@ -225,6 +225,8 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div class="acts"><button class="btn" id="ownlink">Copy my link</button><a class="btn" id="cloud" target="_blank" rel="noopener noreferrer" href="https://codespaces.new/RadinKhalaj/agentOS?quickstart=1">Open the cloud computer</a></div><p class="dim">GitHub includes some free hours each month and stops it when it's idle. Delete it when you're done.</p></div>
   <div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
 <dialog id="versions" aria-labelledby="vertitle"><div class="top"><h2 id="vertitle">Versions</h2><button class="btn" id="verdone">Close</button></div><p id="verabout"></p><div id="tree"></div></dialog>
+<dialog id="using" aria-labelledby="usingtitle"><form method="dialog"><h2 id="usingtitle">Agents that may be used</h2><p>Only these get work: as team members, stand-ins, second reviewers and testers. It stays like this for this project, and you can change it at any time.</p>
+  <div id="uselist"></div><p id="usenote" role="alert"></p><div class="acts"><button class="btn go" id="usesave">Save</button><button class="btn" type="button" id="useall">Tick all</button><button class="btn last" id="usecancel">Cancel</button></div></form></dialog>
 <dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
 <script src="board.js"></script>
 <script>
@@ -250,6 +252,7 @@ const crew = () => S.team.filter(m => !m.gone)
 // Who can be hired, and whether the team can be changed right now.
 const models = () => lobby ? lobby.models : Object.fromEntries(Object.entries(S.agents).filter(([, a]) => a.state !== "offline").map(([n, a]) => [n, a.model]).concat(Object.entries(S.more || {})))
 const label = n => { const m = models()[n]; return m && m !== n ? `${n} (${m})` : n }
+const limit = () => (lobby ? lobby.only : S.only) || [], allows = n => !limit().length || limit().includes(n)  // the agents that may get work. None listed: all of them
 const editable = () => live && connected && may("team") && (S.status === "idle" || !S.ended && ["approval", "running"].includes(S.status))
 const may = what => role === "host" || can.includes(what)
 const talks = () => S.ended ? [] : (S.talks || []).filter(t => t.status === "open")
@@ -373,14 +376,15 @@ function closer() {
   const boss = look === "lead", mine = boss ? { ...(lobby ? lobby.leader : S.lead), agent: S.orchestrator } : m
   const form = $("edit"), able = boss ? live && connected && may("team") && !!(lobby || S.lead && !S.ended) : editable() && (adding || m && !m.gone)
   if (able && form.dataset.for !== look) {
-    form.dataset.for = look; $("emodel").replaceChildren(...Object.keys(models()).map(n => new Option(label(n), n)))
+    form.dataset.for = look; $("emodel").replaceChildren(...Object.keys(models()).filter(n => boss || allows(n)).map(n => new Option(label(n), n)))
     $("erole").value = m?.role || ""; $("emodel").value = mine?.agent || $("emodel").options[0]?.value; $("eeffort").value = mine?.effort || ""; $("ebrief").value = mine?.instructions || ""
     $("rolebox").hidden = boss; $("erole").required = !boss; $("ebrief").placeholder = boss ? "How to lead: keep the team small, be strict about accessibility" : "What to focus on, what to avoid"
   }
   form.hidden = !able; if (!able) form.dataset.for = ""
   $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = boss || adding || crew().length < 2 && S.status !== "idle"; $("log").hidden = adding || S.status === "idle"
   set($("who"), adding ? "Add an agent" : m ? m.role : "Orchestrator")
-  set($("what"), adding ? "The orchestrator finds work for them and checks everything they do." : m ? [m.agent, m.effort && m.effort + " effort", "takes orders only from the orchestrator"].filter(Boolean).join(", ") : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything`)
+  set($("what"), adding ? "The orchestrator finds work for them and checks everything they do." : m ? [m.agent, m.effort && m.effort + " effort", "takes orders only from the orchestrator"].filter(Boolean).join(", ") : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything.${limit().length ? ` May only use ${limit().join(", ")}.` : ""}`)
+  $("uses").hidden = !boss || !able
   $("introduce").hidden = !m || m.gone || !canTalk(); $("askabout").hidden = !m || !live || S.status === "idle"
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
   const p = text => text && el("p", "", text)
@@ -560,6 +564,7 @@ function draw() {
   if (lobby && document.activeElement !== leads) { if (leads.length !== lobby.leaders.length) leads.replaceChildren(...lobby.leaders.map(n => new Option(label(n), n))); leads.value = lobby.lead }
   const size = $("size"); size.hidden = !lobby; if (size.length < 2) for (let n = 1; n <= 12; n++) size.add(new Option(n === 1 ? "1 agent" : n + " agents", n))
   if (lobby && document.activeElement !== size) size.value = lobby.size
+  $("use").hidden = !lobby || !may("team"); set($("use"), limit().length ? "only " + limit().join(", ") : "any agent")
   const crews = $("crews"), saved = JSON.stringify(lobby?.templates || []); crews.hidden = !lobby || !lobby.templates?.length || !may("team") || !!S.goal && !idle
   if (crews.dataset.for !== saved) { crews.dataset.for = saved; crews.replaceChildren(new Option("start with a team", ""), ...(lobby?.templates || []).map(t => { const o = new Option(`${t.name} (${t.size})`, t.id); o.title = t.about; return o }), new Option("no team", "-")) }
   if (lobby && idle) { S.orchestrator = lobby.lead; S.team = lobby.team }
@@ -567,7 +572,7 @@ function draw() {
   feed(); mail()
   $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? "Orchestrator is designing the team" : "Orchestrator is thinking")
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
-  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, look, openTask, live, S.status, connected])
+  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), look, openTask, live, S.status, connected])
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
   stage(); log()
 }
@@ -636,6 +641,20 @@ $("edit").onsubmit = async e => { e.preventDefault(); const adding = look === "+
   await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : look === "lead" ? "orchestrator" : look, role: $("erole").value, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
 $("eremove").onclick = async () => { await post("team", JSON.stringify({ op: "remove", id: look })); shut() }
 $("size").onchange = e => post("size", e.target.value)
+// Which agents may be used. Those that the user's CLIs also offer, but that nobody gets unless they are ticked, come last.
+function using() {
+  const more = new Set(lobby ? lobby.extra : Object.keys(S.more || {})), all = lobby ? Object.keys(lobby.models) : [...Object.keys(S.agents), ...more]
+  $("uselist").replaceChildren(...all.map(n => { const c = el("input"), a = lobby ? {} : S.agents[n] || {}; c.type = "checkbox"; c.value = n; c.checked = limit().length ? limit().includes(n) : !more.has(n); c.dataset.more = more.has(n) ? 1 : ""
+    return el("label", "", c, el("span", "", el("b", "", n), " ", el("i", "", [(lobby ? lobby.models[n] : a.model || S.more[n]) || "", more.has(n) && "only used if you tick it", a.state === "offline" && "can't work now", a.lent?.length && !a.cli && "from " + a.lent.join(", ")].filter(x => x && x !== n).join(", ")))) }))
+  set($("usenote"), ""); $("using").showModal()
+}
+$("use").onclick = $("uses").onclick = using
+$("useall").onclick = () => $("uselist").querySelectorAll("input").forEach(c => c.checked = !c.dataset.more)
+$("usesave").onclick = e => {
+  const all = [...$("uselist").querySelectorAll("input")], on = all.filter(c => c.checked)
+  if (!on.length) { e.preventDefault(); return set($("usenote"), "Tick at least one.") }
+  post("only", JSON.stringify(all.every(c => c.checked === !c.dataset.more) ? [] : on.map(c => c.value)))
+}
 $("crews").onchange = e => { const v = e.target.value; e.target.value = ""; if (v) post("template", v === "-" ? "" : v) }
 $("leads").onchange = e => post("lead", e.target.value)
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit() } }

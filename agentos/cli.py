@@ -181,11 +181,10 @@ def show_share(start, mode: str) -> None:
 async def window(root: Path, cfg: config.Config, args, before: Store | None = None) -> int:
     """`agentos` with no goal: a window where you tell the orchestrator what to build, run after run."""
     loop, inbox, me = asyncio.get_running_loop(), asyncio.Queue(), asyncio.current_task()
-    leaders = cfg.leaders()
-    if not leaders:
-        raise Fail("no agent CLI found. Install at least one, then check with `agentos doctor`")
+    if not cfg.installed():
+        raise Fail(nobody(cfg))
     idle = {"id": "", "status": "idle", "goal": "", "created": time.time(), "deadline": None, "ended": None, "team": [],
-            "tasks": [], "plan": None, "orchestrator": leaders[0], "integration": None, "cost": 0, "tokens": 0,
+            "tasks": [], "plan": None, "orchestrator": first(cfg), "integration": None, "cost": 0, "tokens": 0,
             "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
     dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"], host=host_name(root), again=root / ".agentos" / "live.json")
     dash.project, dash.root = project(root), root
@@ -202,9 +201,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 return code
         while True:
             on_stop(loop, lambda _: me.cancel())
-            leaders = [*cfg.leaders(), *cfg.extra]
-            lobby = dash.lobby = {"leaders": leaders, "lead": cfg.leaders()[0], "leader": cfg.orchestrator, "repo": root.name, "team": [], "size": args.agents,
-                                  "models": cfg.choices(), "templates": templates(), "simulated": args.simulated}
+            lobby = dash.lobby = {**choices(cfg), "repo": root.name, "team": [], "size": args.agents, "templates": templates(), "simulated": args.simulated}
             if args.team:
                 start_with(args.team, cfg, lobby)
                 args.team = ""
@@ -218,13 +215,27 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                     webbrowser.open(dash.url)
             else:
                 print("Ready for the next one. Ctrl-C to quit.")
+
+            def heard():  # `agentos only`, in another terminal
+                if (config.settings(root).get("only_at") or 0) > cfg.only_at:
+                    config.remembered(cfg, root)
+                    limited(cfg, lobby)
             while True:
-                kind, text, by = await inbox.get()
+                kind, text, by = await coming(inbox, heard)
                 if kind == "message":
+                    heard()
                     break
-                if kind == "lead" and text in leaders:
+                if kind == "lead" and text in lobby["leaders"]:
                     cfg.use(text)
-                    cfg.orchestrator["agent"] = lobby["lead"] = text
+                    cfg.orchestrator["agent"] = text
+                    lobby.update(choices(cfg))
+                elif kind == "only":
+                    try:
+                        config.allow(root, cfg, [cfg.find(n) for n in json.loads(text)])
+                        args.only = ""  # what they say now counts
+                        limited(cfg, lobby)
+                    except (config.ConfigError, ValueError, TypeError, AttributeError) as err:
+                        print(paint(f"Which agents may be used stays as it was: {err}", "yellow"))
                 elif kind == "template":
                     try:
                         start_with(text, cfg, lobby)
@@ -236,12 +247,11 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                     except (config.ConfigError, Fail) as err:
                         print(paint(f"Your settings can't be used: {err}", "red"))
                         continue
-                    if lobby["lead"] in {**new.agents, **new.extra}:
-                        new.use(lobby["lead"])
-                        new.orchestrator.update({**cfg.orchestrator, "agent": lobby["lead"]})
+                    if (lead := cfg.orchestrator["agent"]) == "auto" or lead in {**new.agents, **new.extra}:
+                        new.use(lead)
+                        new.orchestrator.update(cfg.orchestrator)
                     cfg = new
-                    leaders = [*cfg.leaders(), *cfg.extra]
-                    lobby.update(leaders=leaders, lead=cfg.leaders()[0], leader=cfg.orchestrator, models=cfg.choices(), templates=templates())
+                    lobby.update(choices(cfg), templates=templates())
                 elif kind == "reload":
                     lobby["templates"] = templates()
                 elif kind == "size" and text.isdigit():
@@ -251,11 +261,11 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                         e = json.loads(text)
                         if e.get("id") == LEAD and e.get("op") != "add":
                             cfg.use(edit_lead(cfg.orchestrator, e, lobby["models"])["agent"])
-                            lobby["lead"] = cfg.leaders()[0]
+                            lobby.update(choices(cfg))
                         elif e.get("op") == "remove":
                             lobby["team"] = [m for m in lobby["team"] if m["id"] != e.get("id")]
                         else:
-                            edit_team(lobby["team"], e, lobby["models"])
+                            edit_team(lobby["team"], e, allowed(cfg))
                     except (ValueError, AttributeError, TypeError) as err:
                         print(paint(f"The team wasn't changed: {err}", "yellow"))
             dash.send = None  # until the run is ready to listen
@@ -273,6 +283,48 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
         dash.close()
 
 
+async def coming(inbox: asyncio.Queue, meanwhile, every: float = 1.5):
+    """The next thing someone does in the window. Has a look at something else until then."""
+    job = asyncio.ensure_future(inbox.get())
+    try:
+        while not (await asyncio.wait({job}, timeout=every))[0]:
+            meanwhile()
+        return job.result()
+    finally:
+        job.cancel()
+
+
+def limited(cfg: config.Config, lobby: dict) -> None:
+    """Which agents may be used has changed, so whoever is on another one gets one of these."""
+    for m in lobby["team"]:
+        if not cfg.allows(m["agent"]):
+            m["agent"] = cfg.closest(m["agent"], cfg.staff() or cfg.run["only"])
+    lobby.update(choices(cfg))
+
+
+def nobody(cfg: config.Config) -> str:
+    """Why there is no agent to work with."""
+    if cfg.installed():
+        return f"none of the agents you allow ({', '.join(cfg.run['only'])}) is installed here. Allow others with `agentos only all`"
+    return "no agent CLI found. Install at least one, then check with `agentos doctor`"
+
+
+def first(cfg: config.Config) -> str:
+    """Who leads, as far as we know before a run. If nobody here may, a teammate's agent can still turn up."""
+    return next(iter(cfg.leaders()), "")
+
+
+def allowed(cfg: config.Config) -> dict[str, str]:
+    """What a member can run on."""
+    return {n: m for n, m in cfg.choices().items() if cfg.allows(n)}
+
+
+def choices(cfg: config.Config) -> dict:
+    """What can be picked in the window before a run. Anyone can be put in charge, also if the limit is for the rest."""
+    return {"leaders": [*dict.fromkeys([*cfg.leaders(), *cfg.installed(), *cfg.extra])], "lead": first(cfg), "leader": cfg.orchestrator, "models": cfg.choices(),
+            "extra": [*cfg.extra], "only": cfg.run["only"]}
+
+
 def templates() -> list[dict]:
     """Teams to start with."""
     return [{"id": i, "name": p["name"], "about": p.get("about", ""), "size": len(p["team"])} for i, p in packs.mine().items() if p.get("team")]
@@ -286,7 +338,7 @@ def start_with(name: str, cfg: config.Config, lobby: dict) -> None:
     if not p:
         return
     for e in packs.staff(p, cfg):
-        edit_team(lobby["team"], e, lobby["models"])
+        edit_team(lobby["team"], e, allowed(cfg))
     cfg.orchestrator.update({k: v for k, v in p.get("lead", {}).items() if v})
 
 
@@ -425,10 +477,14 @@ def spend(s: dict) -> str:
 def load_config(root: Path, args) -> config.Config:
     args.simulated = simulate.is_one(root)  # then only pretend agents, ever
     if args.simulated:
-        cfg = simulate.settings()
+        cfg = config.remembered(simulate.settings(), root)
     else:
         cfg = config.load(root)
         cfg.discover()
+    if getattr(args, "only", ""):
+        cfg.limit(cfg.named(args.only), time.time())
+    elif gone := cfg.limit(cfg.run["only"], cfg.only_at):
+        print(paint(f"You allow {', '.join(gone)}, but there is no such agent here{' any more' if cfg.only_at else ''}. See `agentos only`.", "yellow"))
     if args.orchestrator:
         name = cfg.find(args.orchestrator)
         cfg.use(name)
@@ -509,7 +565,9 @@ def cmd_run(args) -> int:
     if before:
         before.close()
         print(paint("The last run here was cut off. To go on with it, stop this one and use `agentos` without a goal.", "yellow"))
-    lobby = {"team": [], "models": cfg.choices()}
+    if not cfg.staff():
+        raise Fail(nobody(cfg))
+    lobby = {"team": []}
     if args.team:
         start_with(args.team, cfg, lobby)
     state = new_state(root, goal, args.time, lobby["team"], args.agents)
@@ -731,6 +789,39 @@ def cmd_team(args) -> int:
     return 0
 
 
+def cmd_only(args) -> int:
+    """Which agents may be used in this project."""
+    root = repo()
+    args.orchestrator, args.only = "", ""
+    cfg = load_config(root, args)
+    info = live_info(root)
+    if args.which:
+        names = cfg.named(" ".join(args.which))
+        if names and not set(names) & {*cfg.choices()} and not info:
+            raise Fail(f"{' and '.join(names)} can't work here, so there would be nobody left. `agentos doctor` shows who can")
+        if info:  # the window or the run has to know, and remembers it itself
+            try:
+                ask(info, "/api/only", {"text": json.dumps(names)})
+            except OSError as e:
+                raise Fail(f"AgentOS is open here, but didn't take it: {e}") from None
+            cfg.limit(names)
+        else:
+            config.allow(root, cfg, names)
+    elif info and (path := latest_run(root)) and "only" in (s := Store.peek(path)) and not s["ended"]:
+        cfg.limit(s["only"])  # something may have been said about it in this run
+    only, have = cfg.run["only"], cfg.installed()
+    print("Any agent may be used in this project." if not only else f"The orchestrator uses only these in this project: {paint(', '.join(only), 'bold')}")
+    for n, a in [*cfg.agents.items(), *cfg.extra.items()]:
+        if n in cfg.extra or a.enabled:
+            print(f"  {paint('yes' if cfg.allows(n) and n in have else 'no ', 'green' if cfg.allows(n) and n in have else 'dim')}  {n.ljust(10)} {paint(a.model, 'dim')}" +
+                  (paint("  only if you allow it by name", "dim") if n in cfg.extra else "" if n in have else paint("  not installed", "dim")))
+    lead = cfg.orchestrator["agent"]
+    if only and lead not in ("auto", *only):
+        print(f"{lead} is in charge because you chose it, but gets no other work.")
+    print("\nChange it: agentos only astra opus sonnet, agentos only not fable, or agentos only all")
+    return 0
+
+
 def cmd_simulate(args) -> int:
     """Everything `agentos run` does, with agents that only pretend, in a project of its own."""
     root = simulate.project()
@@ -743,7 +834,7 @@ def cmd_simulate(args) -> int:
     goal = " ".join(args.goal).strip()
     if not goal:
         return asyncio.run(window(root, cfg, args))
-    lobby = {"team": [], "models": cfg.choices()}
+    lobby = {"team": []}
     if args.team:
         start_with(args.team, cfg, lobby)
     state = new_state(root, goal, args.time, lobby["team"], args.agents)
@@ -935,7 +1026,7 @@ def maintenance(root: Path, args) -> int:
         print(f"No agents were started: {why}.")
         return 0
     if not cfg.leaders():
-        raise Fail("no agent CLI found. Install at least one, then check with `agentos doctor`")
+        raise Fail(nobody(cfg))
     cfg.run.update(land="manual", max_cost_usd=cfg.maintenance["max_cost_usd"])
     args.__dict__.update(yes=True, no_open=True, share=None, panes=False, on=[], quit=False)
     state = new_state(root, health.goal(entry), args.time or cfg.maintenance["minutes"])
@@ -952,15 +1043,15 @@ def cmd_pulls(args) -> int:
     root = repo()
     if args.how == "on":
         repo_ = pulls.where(root)
-        pulls.change(root, pull_requests=True)
+        config.change(root, pull_requests=True)
         print(f"From now on, every finished and approved run is pushed to {repo_} as a branch, and a pull request is opened, as you and without asking.")
         if not pulls.token(repo_.split("/")[0]):
             print(paint("There is no GitHub login here that may open one. Sign in with `gh auth login`. Until then the branch is pushed, and you get a link to open it.", "yellow"))
     elif args.how == "off":
-        pulls.change(root, pull_requests=False)
+        config.change(root, pull_requests=False)
         print("No more pull requests by themselves.")
     else:
-        d = pulls.settings(root)
+        d = config.settings(root)
         print("On: every finished run becomes a pull request." if d.get("pull_requests") else "Off. Switch it on with `agentos pull-requests on`.")
         if d.get("pull"):
             print(f"The last one: {d['pull']['url']}")
@@ -1384,6 +1475,8 @@ def cmd_doctor(args) -> int:
             print(label + paint("off", "dim") + role)
         elif name not in ready:
             print(label + paint(f"not installed: {' or '.join(a.cli)}", "yellow") + role)
+        elif not cfg.allows(name) and name not in results:
+            print(label + paint("not used, because you allow only others: agentos only", "dim") + role)
         elif name in results and not results[name].ok:
             bad += 1
             print(label + paint(f"{a.resolve_cli()}: {plain(results[name].error)[:300]}", "red") + role)
@@ -1412,6 +1505,8 @@ def main() -> None:
         leading(sp)
         sp.add_argument("--panes", action="store_true",
                         help="a live terminal pane per agent, in tmux, zellij or cmux")
+        sp.add_argument("--only", default="", metavar="AGENTS",
+                        help="the agents it may use for this run, e.g. astra,opus,sonnet or \"not fable\". For every run: agentos only")
         sp.add_argument("-n", "--agents", type=int, default=0, metavar="N",
                         help="exactly this many agents; the orchestrator decides if left out")
         sp.add_argument("-t", "--time", type=minutes, help="time budget, e.g. 90m or 3h; wraps up when it runs out")
@@ -1431,6 +1526,8 @@ def main() -> None:
     sp = sub.add_parser("simulate", help="try everything out with pretend agents: no account, no cost, a project of its own")
     sp.add_argument("goal", nargs="*", help="what to pretend to build; without it, opens the window")
     running(sp)
+    sp = sub.add_parser("only", help="which agents may be used in this project, e.g. only astra opus sonnet, only not fable, only all")
+    sp.add_argument("which", nargs="*", metavar="AGENT", help="names, a vendor, or all; without any, shows how it is")
     sp = sub.add_parser("packs", help="saved teams, agents and settings: list, show, add, remove, or save the last run's team")
     sp.add_argument("do", nargs="?", choices=("add", "remove", "save", "show"))
     sp.add_argument("name", nargs="?", default="", help="its name. For add: a file, a web address, or one from the community")
@@ -1528,7 +1625,7 @@ def main() -> None:
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
-    commands = {"simulate": cmd_simulate, "packs": cmd_packs, "community": cmd_community, "export": cmd_export, "import": lambda a: add_pack(a.name, a.yes), "health": cmd_health,
+    commands = {"simulate": cmd_simulate, "only": cmd_only, "packs": cmd_packs, "community": cmd_community, "export": cmd_export, "import": lambda a: add_pack(a.name, a.yes), "health": cmd_health,
                 "maintain": cmd_maintain, "pull-requests": cmd_pulls, "projects": cmd_projects, "run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,

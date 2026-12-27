@@ -17,35 +17,11 @@ from pathlib import Path
 
 from . import gitops as g
 from . import system
+from .config import change, settings
 
 
 class PullError(Exception):
     pass
-
-
-# ---- switches of one project ---------------------------------------------------------------------
-
-def _file(root: Path) -> Path:
-    return root / ".agentos" / "project.json"
-
-
-def settings(root: Path) -> dict:
-    """What you switched on for this project, on this computer. Never part of the repository, so nobody else can switch it on for you."""
-    try:
-        d = json.loads(system.read(_file(root)))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def change(root: Path, **new) -> dict:
-    d = {**settings(root), **new}
-    path = _file(root)
-    path.parent.mkdir(exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    system.write(tmp, json.dumps(d, indent=1))
-    system.swap_in(tmp, path)
-    return d
 
 
 # ---- talking to GitHub ---------------------------------------------------------------------------
