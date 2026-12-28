@@ -67,7 +67,34 @@ def between(text: str, start: str, end: str = "\n# ") -> str:
 
 
 def people(text: str) -> list[str]:
-    return re.findall(r"^- ([a-z0-9-]+): .*\(on [^)]*\)$", text, re.M)
+    return re.findall(r"^- ([a-z0-9-]+): .*\(on [^)]*\)(?:, led by .*)?$", text, re.M)
+
+
+AREAS = {"base": "Interface", "look": "Interface", "logic": "Logic", "data": "Logic"}
+
+
+def shared(prompt: str, team: list[dict], tasks: list[dict], models: list[str], goal: str) -> dict:
+    """Who leads what, if the prompt leaves room for more than one orchestrator. This one asks for a second if the goal does, or if the team is big."""
+    said = between(prompt, "# Orchestrators\n")
+    mine = re.findall(r"^- (orchestrator-\d+): (?:its part is (.*?)|you choose its part), ", said, re.M)
+    many = int(m[1]) if (m := re.search(r"wants exactly (\d+) orchestrators", said)) else int(m[1]) if (m := re.search(r"(?i)\b([2-5]) orchestrators", goal)) else 2 if len({t["owner"] for t in tasks}) >= 6 else 1
+    ids = [i for i, _ in mine] + [f"orchestrator-{n}" for n in range(2, 6) if f"orchestrator-{n}" not in dict(mine)][:max(0, many - 1 - len(mine))]
+    if not ids:
+        return {"leads": [], "head": "none", "own_part": ""}
+    parts = dict(zip([*ids], [dict(mine).get(i) or a for i, a in zip(ids, ["Logic", "Guide", "Checks", "Extras"])]))
+    whose = {t["id"]: ids[0] if AREAS.get(t["id"]) == "Logic" else ids[1] if t["id"] not in AREAS and len(ids) > 1 else "orchestrator" for t in tasks}
+    if len(ids) > 1 and not any(t["id"] not in AREAS for t in tasks):
+        whose["data"] = ids[1]
+    if len(ids) > 2:
+        whose["look"] = ids[2]
+    if len(ids) > 3:
+        whose[tasks[-1]["id"]] = ids[3]
+    for t in tasks:
+        t["lead"] = whose[t["id"]]
+    for m in team:
+        m["leads"] = [*dict.fromkeys(t["lead"] for t in tasks if t["owner"] == m["id"])] or ["orchestrator"]
+    return {"leads": [{"id": i, "area": parts[i], "model": models[(n + 1) % len(models)], "effort": "default", "instructions": f"Everything about {parts[i].lower()} is yours."} for n, i in enumerate(ids)],
+            "head": "orchestrator" if len(ids) > 1 else "none", "own_part": "Interface"}
 
 
 def plan(prompt: str, models: list[str]) -> dict:
@@ -91,7 +118,8 @@ def plan(prompt: str, models: list[str]) -> dict:
     tasks += [{**tasks[0], "id": f"guide-{n}", "title": f"Guide, part {n}", "owner": c, "prompt": f"Write docs/part-{n}.md for: {goal}", "depends_on": ["base"], "files": [f"docs/part-{n}.md"],
                "commit": f"Add part {n} of the guide", "difficulty": "easy", "minutes": 5} for n, c in enumerate(idle, 1)]
     talks = [{"members": [tasks[1]["owner"], tasks[2]["owner"]], "topic": "Which ids and class names does the script rely on?"}] if tasks[1]["owner"] != tasks[2]["owner"] else []
-    return {"summary": "This is a simulation: the agents are pretend, and so is the project. They build a small page with a form and a list, the way a real team would go about it: "
+    more = shared(prompt, team, tasks, models, goal) if "\n# Orchestrators\n" in prompt else {}
+    return {**more, "summary": "This is a simulation: the agents are pretend, and so is the project. They build a small page with a form and a list, the way a real team would go about it: "
                        "a skeleton first, then the look, the logic and the sample data at the same time.",
             "talks": talks, "conventions": "Plain HTML, CSS and JavaScript, no build step. The form has id \"new\", its field \"name\", and entries go into the list with id \"list\".",
             "setup": "", "verify": "", "lint": "", "coverage": "", "team": team, "tasks": tasks,
@@ -198,8 +226,10 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
     if kind == "tests":
         return design(prompt)
     if kind == "review":
+        others = schema["properties"].get("tell", {}).get("items", {}).get("properties", {}).get("to", {}).get("enum", [])
         failed = re.search(r"^`[^`\n]+` FAILED", between(prompt, "# Your tests\n"), re.M)
-        return {"verdict": "revise" if failed else "approve", "talk_with": [], "fixer": "",
+        tell = [{"to": others[0], "what": "The form trims names now, so your side only ever gets clean ones."}] if others and "\n# Task: App logic" in prompt and not failed else []
+        return {**({"tell": tell} if others else {}), "verdict": "revise" if failed else "approve", "talk_with": [], "fixer": "",
                 "feedback": "A name that is only spaces is added as an empty entry. Trim it, and ignore it if nothing is left." if failed else "It does what the task asks, and the tests pass."}
     if kind == "final":
         bad = "FAILED" in between(prompt, "# Checks on the combined result\n")
@@ -207,18 +237,38 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
                 "Open index.html there to see it. In a real run, this is where the orchestrator tells you what was built and how to run it.", "fix_tests": "", "fix_check": "", "rollback": "",
                 "lessons": [], "team": [], "tasks": []}
     if kind == "steer":
-        message, crew = between(prompt, "# Message from the user\n"), people(between(prompt, "# Your team\n"))
+        message, crew = re.split(r"\n# Message from [^\n]*\n", prompt, maxsplit=1)[-1].split("\n# ")[0].split("\n\n(The user wrote this to several")[0].strip(), people(between(prompt, "# Your team\n"))
+        nothing = {k: "" if schema["properties"][k]["type"] == "string" else [] for k in schema["required"]}
+        me = m[1] if (m := re.search(r"You are the ([^\n(]*orchestrator) \(id ", prompt)) else ""
+        own = [i for i in re.findall(r"[a-z0-9-]+", between(prompt, "\nYour agents: ", ".")) if i in crew]
+        if "\n# Message from the user\n" not in prompt:
+            return {**nothing, "reply": "Good to know, thanks. That fits what my agents are building. (Made up, like all of this.)"}
+        if message.startswith("I added another orchestrator, with the id "):
+            new, busy = message.split("the id ")[1].split(".")[0].split()[0], crew[-1:]
+            return {**nothing, "reply": "I made room for the new orchestrator.", "led": [{"member": i, "leads": [new]} for i in busy if " it leads " not in message],
+                    "leads": [{"id": new, "area": "" if "its part is" in message else "Extras", "model": "", "effort": "default", "instructions": "" if "Its brief from me" in message else "Look after what nobody else has."}]}
+        if message.startswith("After the conversation"):
+            return nothing
         if allow := only(message, schema):
-            return {"reply": f"From now on only {' and '.join(allow)} get work.", "allow": allow, **{k: [] for k in ("ask", "cancel", "assign", "ask_first", "remove", "change", "talks", "decisions", "team", "tasks")}}
+            return {**nothing, "reply": f"From now on only {' and '.join(allow)} get work.", "allow": allow}
         asks = message.rstrip().endswith("?") or not crew
         mark = secrets.token_hex(2)
-        task = {"id": f"change-{mark}", "title": "Your change", "owner": random.choice(crew or ["-"]), "prompt": f"Write changes/{mark}.md about: {message}", "depends_on": [], "files": [f"changes/{mark}.md"],
+        task = {"id": f"change-{mark}", "title": "Your change", "owner": random.choice(own or crew or ["-"]), "prompt": f"Write changes/{mark}.md about: {message}", "depends_on": [], "files": [f"changes/{mark}.md"],
                 "verify": "", "commit": "Add what was asked for on the way", "difficulty": "easy", "minutes": 3, "model": "", "ask_first": False}
-        return {"reply": "I'm a pretend orchestrator, so I can't really answer that. A real one would look at the project and tell you." if asks else
-                "Got it. This is a simulation, so a pretend agent writes your wish down in a file and that gets merged, the way a real change would.",
-                "allow": [], "ask": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "team": [], "tasks": [] if asks else [task]}
+        if me and "(The user wrote this to several" in prompt and "You also do what is in nobody's part" not in prompt:
+            asks = True  # one of them does it
+        return {**nothing, "tasks": [] if asks else [task],
+                "reply": (f"This is the {me}. " if me else "") + ("I'm a pretend orchestrator, so I can't really answer that. A real one would look at the project and tell you." if asks else
+                "Got it. This is a simulation, so a pretend agent writes your wish down in a file and that gets merged, the way a real change would.")}
+    if kind == "part":
+        return {"ready": True, "says": "What is mine is merged and its tests pass. It fits what the others made, as far as a simulation can tell."}
+    if kind == "talk" and "You are an orchestrator of" in prompt:
+        said = between(prompt, "# Said so far\n")
+        return {"message": "The script fills the list with the id list and reads the field name. Does the page keep those?" if said == "(nothing yet)" else "Yes, those ids stay as they are. Nothing else crosses between our parts.", "settled": said != "(nothing yet)"}
     if kind == "talk":
         return {"message": random.choice(["I only rely on the ids new, name and list. Classes are yours to choose.", "Agreed. I style by element and by those three ids, so nothing depends on class names."]), "settled": True}
+    if kind == "conclude" and "do our parts fit together" in prompt:
+        return {"outcome": "The parts fit. The page keeps the ids that the script reads, and nothing else crosses.", "changes": [], "team": [], "tasks": []}
     if kind == "conclude":
         return {"outcome": "Scripts use the ids new, name and list. Class names are only for styling.", "changes": [], "team": [], "tasks": []}
     if kind == "opinion":
@@ -235,7 +285,7 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
 
 
 KINDS = (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
-         ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
+         ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("part", "ready"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
          ("start", "start"), ("kit", "tagline"))
 THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "ideas": 3, "jury": 3, "kit": 3}
 

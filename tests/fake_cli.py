@@ -45,6 +45,9 @@ def claim(kind):
 
 
 def next_reply(kind):
+    me = re.search(r"^You are the [^\n]* \(id (orchestrator(?:-\d+)?)", prompt, re.M)  # said if there are several: each can have its own replies
+    if me and (fake / f"{kind}-{me[1]}.json").exists():
+        kind = f"{kind}-{me[1]}"
     replies = json.loads((fake / f"{kind}.json").read_text(encoding="utf-8"))
     return replies[min(claim(kind), len(replies) - 1)]
 
@@ -75,7 +78,7 @@ else:
 
 data, text = None, "handoff: did it"
 if schema:
-    kind = next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"),
+    kind = next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"), ("part", "ready"),
                                       ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"), ("start", "start"), ("kit", "tagline"))
                 if key in schema["required"])
     data = next_reply(kind)

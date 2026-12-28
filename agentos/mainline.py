@@ -470,9 +470,10 @@ class Mainline:
             finally:
                 self.paused = False
             if undone:
-                await self._steer(f"I took the project back to the version \"{to['title']}\", which undid: {', '.join(t['title'] for t in undone)}. The status of these tasks says so, "
+                bosses = [self.head()] if self.head() else dict.fromkeys(map(self.boss, undone))
+                await self._steer(dict.fromkeys(bosses, f"I took the project back to the version \"{to['title']}\", which undid: {', '.join(t['title'] for t in undone)}. The status of these tasks says so, "
                                   "and what depends on them is blocked. Add new tasks for whatever the goal still needs, in a way that avoids what went wrong. "
-                                  "If you can't tell what I had against it, say so and ask.", True, by)
+                                  "If you can't tell what I had against it, say so and ask."), True, by)
 
     def sweep_branches(self) -> None:
         """Delete what earlier runs left behind, but only what can't be missed: they have landed, and the work is in your branch."""

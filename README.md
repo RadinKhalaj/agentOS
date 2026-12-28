@@ -129,6 +129,7 @@ in the middle of the run.
   orchestrator, "only use Astra, Opus and Sonnet" or "no Fable". It holds for the team, whoever steps in, second reviewers and testers.
   The orchestrator has to be one of them too, unless you put another in charge yourself. The project remembers it.
 - **Pick a team size** next to the chat box, or `-n 3` on the command line.
+- **More than one orchestrator**, for big projects: see [below](#several-orchestrators).
 - Or just say it: "do this with two agents", "put Grok on the frontend".
 
 **Start with a team you like.** The menu next to the team size has a few that come with AgentOS, and those you saved. Save the team of
@@ -241,6 +242,46 @@ reviewed, against that outcome.
 **You can read everything.** **Show all messages**, under the chat box, shows every message between the orchestrator, the agents and you: briefs,
 handoff notes, work sent back, conversations and decisions. Filter it by agent. In a terminal, `agentos talk` prints the
 same. If you want to pick who talks yourself, use `agentos talk ID ID "topic"`.
+
+### Several orchestrators
+
+One orchestrator is right for most projects, and it's what you get unless you or the first one decide otherwise. If a project has
+big parts that can be built side by side, several can share it. Each leads its own part: it tests and reviews the work there and
+answers you about it.
+
+Press **orchestrators as needed** under the chat box to choose:
+
+- **How many.** 1 to 5, or **As needed**: the first one looks at the project and decides.
+- **Who.** Pick the model of each and name its part, such as "Backend". What you leave open, the first one chooses.
+- **Who leads the others.** A lead orchestrator can change everything, settles what the others can't agree on and has the last word on
+  what lands. Without one they are equals: each decides about its own part, and nothing lands before all of them say theirs is ready.
+
+**Whose agents.** Every agent works for one orchestrator, or for several who share it. The plan decides, or you do: click an agent
+and tick who leads it, or click an orchestrator and tick its agents. **Which agents may be used**, in the same place, can be set
+for each orchestrator's agents.
+
+**Talking to them.** **Goes to**, under the chat box, sends a message to the lead, to all of them or to a single one. If they are equals,
+it goes to all unless you pick one. Writing `@all` or `@backend` first does the same. Each answers for its own part.
+
+**Talking to each other.** They go through how their parts fit together before any work starts, tell each other what matters
+while it goes on, and check at the end that everyone is ready. You can read all of it under **Show all messages**.
+
+You can add, change and remove orchestrators in the middle of a run too, with **Orchestrators** at the top left. In a terminal:
+
+```bash
+agentos run -o opus,astra --lead opus "a delivery app with a kitchen screen"
+```
+
+```bash
+agentos run --orchestrators 3 "a delivery app with a kitchen screen"
+```
+
+```bash
+agentos team add orchestrator -m grok --part "Kitchen screen"
+```
+
+`agentos team lead backend` makes that one the lead, and `agentos team lead none` makes them equals. `agentos say --to all "..."`
+talks to all of them. Every orchestrator plans, tests and reviews with its own model calls, so more of them cost more.
 
 ### Your whole hackathon team, in one session
 
@@ -449,13 +490,14 @@ agentos run -o google "a multiplayer drawing game"
 
 `-o` picks who leads: a vendor (`anthropic`, `openai`, `google`, `grok`), an agent (`astra`) or a model id. Without it,
 the first installed of opus, astra, grok, neon, fable, sonnet leads. The team can mix every vendor whoever leads it.
+Several names with commas are [several orchestrators](#several-orchestrators).
 
 It prints the team and plan and opens the same window. Approve it, or say what to change. While it runs, type in the
 terminal or the window to steer: "use Postgres instead", "add a landing page", "what's left?".
 
 | | |
 |---|---|
-| `agentos say "..."` | message the orchestrator from another terminal. Attach a file with `-f mockup.png` |
+| `agentos say "..."` | message the orchestrator from another terminal. Attach a file with `-f mockup.png`. `--to` says who it's for |
 | `agentos status` | where things stand |
 | `agentos stop`, `agentos resume` | pause and continue; also recovers from a crash or closed laptop |
 | `agentos hackathon` | what the event asks for, and what to do next. Then `ideas`, `judges`, `rehearse`, `online`, `pitch`, `check` |
@@ -559,6 +601,7 @@ same file at `~/.config/agentos/config.toml` (Windows: `%APPDATA%\agentos\config
 [orchestrator]
 agent = "openai"                      # or leave it on "auto"
 instructions = "Keep the team small"  # how it should lead
+count = 1                             # how many orchestrators. 0, the default, leaves it to the first one
 
 [run]
 max_agents = 8                        # the most the orchestrator may hire
@@ -638,6 +681,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `pulls.py` | pull requests |
 | `machines.py` | your other computers, over SSH |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
+| `leads.py`, `leads.js` | several orchestrators: who they are, whom they lead and how they talk |
 | `hackathon.py` | what an event asks for, and its clock |
 | `coach.py` | ideas, judges and the pitch |
 | `rehearse.py`, `viewer.py` | going through the demo, in a real browser |

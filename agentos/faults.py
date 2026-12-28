@@ -10,6 +10,11 @@ from dataclasses import dataclass
 LIMITED, AUTH, MODEL, MISSING, NETWORK, CONTEXT, TIMEOUT, REPLY, CRASH, AWAY = (
     "limited", "auth", "model", "missing", "network", "context", "timeout", "reply", "crash", "away")
 
+
+class RunFailed(Exception):
+    """Nothing can go on, and why."""
+
+
 # What each kind means for the user. {name} is the agent.
 ADVICE = {
     LIMITED: "its plan's limit is used up for now",

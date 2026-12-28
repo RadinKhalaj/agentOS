@@ -36,7 +36,7 @@ try:
     assert got["mode"] == "internet" and ran == [(), ("--protocol", "http2")], (got, ran)
     address = got["team"].split("/#")[0]
     host, usual, why = address.split("/")[2], socket.getaddrinfo, "its name has no address yet"
-    for _ in range(30):  # a new name takes a moment to be known everywhere
+    for _ in range(120):  # a new name is usually known within seconds, but now and then Cloudflare takes minutes
         try:
             if ip := ask_cloudflare(host):
                 with mock.patch("socket.getaddrinfo", lambda h, *a, **k: usual(ip if h == host else h, *a, **k)):

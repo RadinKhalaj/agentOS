@@ -212,7 +212,7 @@ function timeline() {
 const stretch = (t, kind, to) => { const p = t.phases?.length ? t.phases : t.spans.flatMap(z => [["running", z.start], ["pending", z.end || to]]); return p.reduce((s, [what, a], i) => s + (PHASE[what] === kind ? (p[i + 1]?.[1] ?? to) - a : 0), 0) }
 
 /* ---- what it takes ---- */
-const doer = w => w === "orchestrator" ? "Orchestrator" : w === "opinion" ? "Second opinions" : w === "qa" ? "Trying it out" : S.team.find(m => m.id === w)?.role || w || "Other"
+const doer = w => isLead(w) ? titled(w) : w === "opinion" ? "Second opinions" : w === "qa" ? "Trying it out" : S.team.find(m => m.id === w)?.role || w || "Other"
 function costs() {
   const U = S.usage || []; if (!U.length) return nothing()
   const sum = (list, k) => list.reduce((s, u) => s + u[k], 0), unit = board.unit, show = v => unit === "cost" ? money(v) : amount(v)
@@ -230,7 +230,7 @@ const VENDOR = { claude: "Anthropic", codex: "OpenAI", gemini: "Google", agy: "G
 function here_() {
   const out = {}
   for (const t of S.tasks) for (const m of new Set(t.spans.map(x => x.agent))) {
-    const mine = (S.usage || []).filter(u => u.task === t.id && u.agent === m && !["orchestrator", "opinion", "qa"].includes(u.who)), tokens = mine.reduce((s, u) => s + u.tokens, 0), cost = mine.reduce((s, u) => s + u.cost, 0), merged = t.status === "done" && t.agent === m, over = merged || shade(t) === "bad" || t.agent !== m
+    const mine = (S.usage || []).filter(u => u.task === t.id && u.agent === m && !isLead(u.who) && !["opinion", "qa"].includes(u.who)), tokens = mine.reduce((s, u) => s + u.tokens, 0), cost = mine.reduce((s, u) => s + u.cost, 0), merged = t.status === "done" && t.agent === m, over = merged || shade(t) === "bad" || t.agent !== m
     const r = out[m] ||= { merged: 0, gave_up: 0, first_time: 0, sent_back: 0, minutes: 0, tokens: 0, counted: 0, cost: 0, priced: 0 }; if (!over) continue
     r.merged += merged; r.gave_up += !merged; r.first_time += merged && first(t); r.sent_back += t.agent === m ? t.sent || 0 : 0; r.minutes += t.spans.filter(x => x.agent === m).reduce((s, x) => s + (x.end || now()) - x.start, 0) / 60; r.tokens += tokens; r.counted += tokens > 0; r.cost += cost; r.priced += cost > 0
   }
@@ -254,7 +254,7 @@ const SHELL = /^(?:\w*(?:bash|shell|terminal|exec)\w*): /i
 function terminals() {
   const main = $("boardmain"); let box = $("terms"); board.key = ""
   if (!box) { box = el("div"); box.id = "terms"; main.replaceChildren(box) }
-  const who = [...crew().map(m => m.id), "lead"]
+  const who = [...crew().map(m => m.id), ...heads().map(seat)]
   for (const x of [...box.children]) if (!who.includes(x.dataset.who)) x.remove()
   if (!who.includes(board.big)) board.big = ""
   box.className = board.big ? "one" : ""
@@ -262,12 +262,12 @@ function terminals() {
     let x = [...box.children].find(c => c.dataset.who === id)
     if (!x) { const b = el("button", "", "Enlarge"); x = el("section", "term", el("header", "", el("h3"), b), el("pre")); x.dataset.who = id; x.dataset.at = 0; x.dataset.run = S.id; b.onclick = () => { board.big = board.big === id ? "" : id; terminals(); const p = x.querySelector("pre"); p.scrollTop = p.scrollHeight }; x.querySelector("pre").tabIndex = 0; box.append(x) }
     if (x.dataset.run !== S.id) { x.dataset.run = S.id; x.dataset.at = 0; x.querySelector("pre").replaceChildren() }
-    const m = S.team.find(m => m.id === id), t = m && S.tasks.find(t => t.owner === id && active(t)), h = x.querySelector("h3"), pre = x.querySelector("pre"), says = m ? `${m.role}|${t?.agent || m.agent}, ${t ? doing(t) : "idle"}` : `Orchestrator|${S.orchestrator}`
-    x.classList.toggle("big", board.big === id); set(x.querySelector("button"), board.big === id ? "Show all" : "Enlarge"); x.querySelector("button").setAttribute("aria-label", `${board.big === id ? "Show all" : "Enlarge"}: ${m?.role || "Orchestrator"}`)
+    const m = S.team.find(m => m.id === id), t = m && S.tasks.find(t => t.owner === id && active(t)), h = x.querySelector("h3"), pre = x.querySelector("pre"), says = m ? `${m.role}|${t?.agent || m.agent}, ${t ? doing(t) : "idle"}` : `${titled(who_(id))}|${modelOf(who_(id)) || ""}`
+    x.classList.toggle("big", board.big === id); set(x.querySelector("button"), board.big === id ? "Show all" : "Enlarge"); x.querySelector("button").setAttribute("aria-label", `${board.big === id ? "Show all" : "Enlarge"}: ${m?.role || titled(who_(id))}`)
     if (h.dataset.for !== says) { h.dataset.for = says; h.replaceChildren(says.split("|")[0] + " ", el("i", "", says.split("|")[1])); pre.setAttribute("aria-label", says.split("|")[0]) }
-    x.style.setProperty("--lamp", t ? { work: "#ffb651", check: "#7fc6ff", merge: "#67d8a0" }[TONE[t.status]] : id === "lead" && !S.ended && S.status !== "idle" ? "#7fc6ff" : "#4a6068")
+    x.style.setProperty("--lamp", t ? { work: "#ffb651", check: "#7fc6ff", merge: "#67d8a0" }[TONE[t.status]] : !m && !S.ended && S.status !== "idle" ? "#7fc6ff" : "#4a6068")
     const from = Math.max(Number(x.dataset.at), 0), stick = !from || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40, own = new Set(S.tasks.filter(t => t.owner === id).map(t => t.id))
-    const add = events.slice(from).filter(e => ["text", "tool", "out", "warn", "error"].includes(e.kind) && (id === "lead" ? e.lead || !e.task : own.has(e.task) && !e.lead)); x.dataset.at = events.length
+    const add = events.slice(from).filter(e => ["text", "tool", "out", "warn", "error"].includes(e.kind) && (m ? own.has(e.task) && !e.lead : (e.lead || !e.task) && by({ ...e, lead: true }) === id)); x.dataset.at = events.length
     if (add.length || !from) pre.querySelector(".off")?.remove()
     pre.append(...add.slice(-400).map(e => e.kind === "tool" && SHELL.test(e.text) ? el("div", "cmd", "$ " + e.text.replace(SHELL, "")) : el("div", e.kind, e.kind === "tool" ? "> " + e.text : e.text)))
     while (pre.childElementCount > 400) pre.firstChild.remove()

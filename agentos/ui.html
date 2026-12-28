@@ -109,7 +109,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 #look header { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 16px 18px 12px; }
 #look h2 { margin: 0; font-size: 18px; line-height: 1.25; } #look .sub { color: var(--soft); }
 #look .sub { grid-column: 1; } #look header .btn:not(#close) { margin-top: 8px; color: var(--ink); }
-#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .many #tools { flex-direction: row; }
 #edit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
 #edit label { display: grid; gap: 3px; font-size: 12.5px; color: var(--soft); } .wide { grid-column: 1 / -1; }
 #edit :is(input, select, textarea) { width: 100%; color: var(--ink); font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
@@ -153,7 +153,7 @@ button.tick:hover { color: var(--ink); }
 .clips > span { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 3px 9px; font-size: 13px; } .clips b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .clips i { font-style: normal; color: var(--soft); flex: none; }
 .clips button { flex: none; border: 0; background: none; color: var(--soft); cursor: pointer; font-size: 16px; line-height: 1; padding: 4px; margin-right: -6px; } .clips button:hover { color: var(--ink); } body.drop #say .box { border: 2px dashed var(--check); }
 #say textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 5px 0; max-height: 200px; field-sizing: content; }
-#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #more li .dim { color: var(--soft); } #say small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #use { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #say :is(select, #use) { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
+#hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #more li .dim { color: var(--soft); } #say small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #use { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #say :is(select, #use, #headsopen) { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
 /* A question only you can answer stays in view until you do. */
 #asks { max-height: 60%; overflow: auto; flex: none; border-top: 1px solid var(--line); background: var(--raise); } #asks:empty { display: none; }
 #asks > div { padding: 12px 18px; } #asks > div + div { border-top: 1px solid var(--line); } #asks p { margin: 2px 0 8px; } #asks .btn { margin: 0 8px 0 0; } #asks .btn:not(.go) { background: var(--panel); } #asks textarea { width: 100%; margin: 8px 0; min-height: 58px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
@@ -191,12 +191,13 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div id="hall"><svg id="wires" aria-hidden="true"></svg><svg id="links" aria-hidden="true"></svg>
     <div id="welcome" hidden><h2>What are we building?</h2><p>Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.</p></div>
     <div id="players"></div></div>
-  <div id="tools"><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="history" hidden>Versions</button></div>
+  <div id="tools"><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="headsnow" aria-haspopup="dialog" hidden>Orchestrators</button><button class="btn" id="history" hidden>Versions</button></div>
   <div id="rail" hidden></div>
   <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><div class="sub"><button class="btn" id="askabout">Ask the orchestrator about this</button> <button class="btn" id="introduce">Have them talk it over</button><button class="btn" id="uses" aria-haspopup="dialog">Which agents may be used</button></div></header>
-    <form id="edit" hidden><label class="wide" id="rolebox">Role<input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
+    <form id="edit" hidden><label class="wide" id="rolebox"><span id="rolesays">Role</span><input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
       <label>Runs on<select id="emodel"></select></label><label>Thinks<select id="eeffort"><option value="">as usual</option><option value="low">quickly</option><option value="medium">normally</option><option value="high">hard</option></select></label>
       <label class="wide">Brief<textarea id="ebrief" placeholder="What to focus on, what to avoid"></textarea></label>
+      <fieldset class="wide" id="ewho" hidden><legend id="ewhosays"></legend><div></div></fieldset><label class="wide check" id="eheadbox" hidden><input type="checkbox" id="ehead"> Leads the other orchestrators and has the last word</label>
       <div class="acts wide"><button class="btn go" id="esave">Save changes</button><button class="btn" type="button" id="eremove">Remove from the team</button></div></form>
     <div id="more"></div><div id="log"></div></aside>
   <section id="board" aria-label="Dashboard" hidden><div id="boardtop"><div id="boardtabs" role="tablist" aria-label="Views"></div><button class="btn" id="boardclose">Close</button></div><div id="boardmain" role="tabpanel"></div></section>
@@ -205,7 +206,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
   <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div><div id="asks" aria-live="polite"></div>
   <form id="say"><div id="clips" class="clips" aria-live="polite"></div><div class="box"><button type="button" id="clip" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.6 8.6a5.6 5.6 0 0 1-7.9-7.9l8.9-8.9a3.7 3.7 0 0 1 5.3 5.3l-8.9 8.9a1.9 1.9 0 0 1-2.7-2.7l8-8"/></svg></button><input type="file" id="pick" multiple hidden><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button class="btn go" id="send">Send</button></div>
-    <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="use" aria-haspopup="dialog" title="Which agents may be used" hidden></button><select id="crews" aria-label="Start with a saved team" hidden></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
+    <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><button type="button" id="headsopen" aria-haspopup="dialog" title="How many orchestrators, and who leads the others" hidden></button><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="use" aria-haspopup="dialog" title="Which agents may be used" hidden></button><select id="crews" aria-label="Start with a saved team" hidden></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
 </section>
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
   <div id="closed"><p>Your teammates open a link in any browser and see this session live. Everything keeps running on this computer.</p><div class="acts"><button class="btn go" data-share="wifi">On the same Wi-Fi</button><button class="btn go" data-share="internet">From anywhere</button></div></div>
@@ -227,9 +228,14 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   <div class="acts"><button class="btn last" id="owndone">Close</button></div></dialog>
 <dialog id="versions" aria-labelledby="vertitle"><div class="top"><h2 id="vertitle">Versions</h2><button class="btn" id="verdone">Close</button></div><p id="verabout"></p><div id="tree"></div></dialog>
 <dialog id="using" aria-labelledby="usingtitle"><form method="dialog"><h2 id="usingtitle">Agents that may be used</h2><p>Only these get work: as team members, stand-ins, second reviewers and testers. It stays like this for this project, and you can change it at any time.</p>
-  <div id="uselist"></div><p id="usenote" role="alert"></p><div class="acts"><button class="btn go" id="usesave">Save</button><button class="btn" type="button" id="useall">Tick all</button><button class="btn last" id="usecancel">Cancel</button></div></form></dialog>
+  <label id="useforbox" hidden>For<select id="usefor"></select></label><div id="uselist"></div><p id="usenote" role="alert"></p><div class="acts"><button class="btn go" id="usesave">Save</button><button class="btn" type="button" id="useall">Tick all</button><button class="btn last" id="usecancel">Cancel</button></div></form></dialog>
+<dialog id="heads" aria-labelledby="headstitle"><form method="dialog"><h2 id="headstitle">Orchestrators</h2><fieldset id="howmany"></fieldset><p id="headssay"></p>
+  <div id="headrows"></div><button class="btn" type="button" id="headadd"></button>
+  <div id="headbox"><label for="headwho">Who leads the others</label><select id="headwho"></select><p id="headsays"></p></div>
+  <p id="headsnote" role="alert"></p><div class="acts"><button class="btn go" id="headsave">Save</button><button class="btn last">Cancel</button></div></form></dialog>
 <dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
 <script src="board.js"></script>
+<script src="leads.js"></script>
 <script src="event.js"></script>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
@@ -239,7 +245,7 @@ const TONE = { running: "work", verifying: "check", testing: "check", reviewing:
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", deciding: "needs you", merging: "merging" }
 const doing = t => t.status === "merging" && S.queue?.indexOf(t.id) > 0 ? "in line to merge" : DOING[t.status]
 const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", leaving = false, skew = 0, due = null, me = kept("local", "agentos-name") || ""
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, asked = [], greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", leaving = false, skew = 0, due = null, me = kept("local", "agentos-name") || ""
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -258,14 +264,14 @@ const limit = () => (lobby ? lobby.only : S.only) || [], allows = n => !limit().
 const editable = () => live && connected && may("team") && (S.status === "idle" || !S.ended && ["approval", "running"].includes(S.status))
 const may = what => role === "host" || can.includes(what)
 const talks = () => S.ended ? [] : (S.talks || []).filter(t => t.status === "open")
-const name = id => id === "orchestrator" ? "Orchestrator" : id === "you" ? "You" : id === "everyone" ? "everyone" : S.team.find(m => m.id === id)?.role || id
+const name = id => isLead(id) ? titled(id) : id === "all" ? "all orchestrators" : id === "you" ? "You" : id === "everyone" ? "everyone" : S.team.find(m => m.id === id)?.role || id
 // Which person `by` is, seen from here. The host's own messages carry no name.
 const mine = by => role === "host" ? !by : by === me
 const person = by => mine(by) ? "You" : by || host
 const active = t => t.status in DOING
 const undone = t => t.status === "cancelled" && t.error.startsWith("undone"), shade = t => undone(t) ? "" : TONE[t.status] || ""
 // Agents only ever talk and use tools. Everything else, and all testing and reviewing, is the orchestrator.
-const by = e => ["text", "tool", "out"].includes(e.kind) && !e.lead && task(e.task)?.owner || "lead"
+const by = e => ["text", "tool", "out"].includes(e.kind) && !e.lead && task(e.task)?.owner || seat(heads().includes(e.boss) ? e.boss : LEAD)
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Token": token, "X-Name": document.hidden ? "-" : encodeURIComponent(role === "host" ? "" : me) }, body: body && JSON.stringify(body) })
@@ -280,10 +286,10 @@ const BARS = 44, BUCKET = 3  // a dial shows the last couple of minutes. Like on
 function player(id) {
   let b = document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)
   if (b) return b
-  b = el("button", "player"); b.dataset.id = id; if (id === "lead") b.id = "lead"
+  b = el("button", "player"); b.dataset.id = id; if (id === "lead") b.id = "lead"; if (isLead(who_(id)) || id.startsWith("+")) b.classList.add("boss")
   const s = svg("svg", { viewBox: "-50 -50 100 100" }); s.append(svg("circle", { class: "face", r: 33 }), svg("path", { class: "rest" }), svg("path", { class: "beat" }))
   const dial = el("span", "dial", s, el("span", ""))
-  b.append(dial, el("span", "name"), el("span", "on"), el("span", "now")); b.onclick = () => open(id)
+  b.append(dial, el("span", "name"), el("span", "on"), el("span", "now")); b.onclick = () => id[0] === "+" ? headsOpen(+id.slice(1)) : open(id)
   $("players").append(b); return b
 }
 function beats(b, id) {
@@ -305,20 +311,25 @@ function places(n, W, H) {
   return { h, d: two ? 78 : 104, lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * .8)) : arc(i - out, n - out, rx * .66, ry * .42, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
 }
 function stage() {
-  const team = crew()
-  const hall = $("hall"), W = hall.clientWidth, P = places(team.length, W, hall.clientHeight), wires = $("wires")
+  const team = seated(), row = lineup(), open_ = vacant(), k = row.length + open_, lots = k > 1
+  const hall = $("hall"), W = hall.clientWidth, P = lots ? placesFor(team, k, W, hall.clientHeight) : places(team.length, W, hall.clientHeight), wires = $("wires"), sits = id => lots ? P.lead(row.indexOf(id)) : P.lead
   $("players").style.height = P.h + "px"; wires.setAttribute("width", W); wires.setAttribute("height", P.h)
-  const lead = player("lead"), leadTasks = S.tasks.filter(t => ["testing", "reviewing"].includes(t.status))
-  const thinking = ["planning"].includes(S.status) || leadTasks.length || waiting
-  const last = events.findLast(e => e.lead && (e.kind === "tool" || e.kind === "text"))
-  lead.style.cssText = `left:${P.lead[0]}px;top:${P.lead[1]}px;--d:${P.big || 138}px;width:280px`
-  lead.className = "player " + (S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" ? "work" : thinking || S.status === "running" ? "check" : "")
+  document.body.classList.toggle("many", lots)
   const wholeCheck = S.status === "running" && S.tasks.length && S.tasks.every(t => !active(t) && t.status !== "pending")
-  const [big, small] = S.status === "running" ? wholeCheck ? ["", "testing it all together"] : leadTasks.length ? [leadTasks.length, leadTasks.every(t => t.status === "testing") ? "in testing" : "in review"] : talks().length && !S.tasks.some(active) ? [new Set(talks().flatMap(k => k.members)).size, "talking"] : [S.tasks.filter(active).length, "at work"] : ["", SAYS[S.status]]
-  face(lead, big, small, "Orchestrator", S.orchestrator ? `${S.orchestrator}${S.agents[S.orchestrator] ? ", " + S.agents[S.orchestrator].model : ""}` : "", last && !S.ended ? line(last.text, 80) : "")
-  beats(lead, "lead")
-  const ids = new Set(["lead", ...team.map(m => m.id)])
+  for (const id of row) {
+    const lead = player(seat(id)), [x, y] = sits(id), own = S.tasks.filter(t => bossOf(t) === id), top = lots && id === headOf() ? 18 : 0, leadTasks = own.filter(t => ["testing", "reviewing"].includes(t.status)), on = modelOf(id)
+    const thinking = S.status === "planning" && id === LEAD || leadTasks.length || waiting && (!asked.length || asked.includes(id))
+    const last = events.findLast(e => e.lead && (e.kind === "tool" || e.kind === "text") && by(e) === seat(id)), talk = several() && talks().find(k => k.members.includes(id)), spoke = talk && talk.messages.findLast(x => x.from === id)
+    lead.style.cssText = `left:${x}px;top:${y - top}px;--d:${(P.big || 138) + top}px;width:${P.wide || 280}px`
+    lead.className = "player boss " + (S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" ? "work" : talk ? "chat" : thinking || S.status === "running" ? "check" : "")
+    const [big, small] = S.status === "running" ? wholeCheck ? ["", id === chair() ? "testing it all together" : "looking at its part"] : talk ? ["", "talking"] : leadTasks.length ? [leadTasks.length, leadTasks.every(t => t.status === "testing") ? "in testing" : "in review"] : talks().length && !S.tasks.some(active) && !several() ? [new Set(talks().flatMap(k => k.members)).size, "talking"] : [own.filter(active).length, "at work"] : ["", several() && S.status === "planning" && id !== LEAD ? "waiting" : SAYS[S.status]]
+    face(lead, big, small, titled(id), on ? `${on}${!lots ? S.agents[on] ? ", " + S.agents[on].model : "" : top && leadOf(id).area ? ", also " + leadOf(id).area : ""}` : lots ? "open: the first one chooses" : "", talk ? spoke ? line(spoke.text, 72) : "" : last && !S.ended ? line(last.text, 80) : "")
+    lead.title = several() && leadOf(id).instructions || ""; beats(lead, seat(id))
+  }
+  for (let i = 0; i < open_; i++) { const b = player("+" + (row.length + i)), [x, y] = P.lead(row.length + i); b.style.cssText = `left:${x}px;top:${y}px;--d:${P.big}px;width:${P.wide}px`; b.className = "player boss vacant"; face(b, "", "choose", `${capital(NTH[row.length + i + 1])} orchestrator`, "or the first one does") }
+  const ids = new Set([...row.map(seat), ...team.map(m => m.id), ...[...Array(open_).keys()].map(i => "+" + (row.length + i))])
   document.querySelectorAll(".player").forEach(p => ids.has(p.dataset.id) || p.remove())
+  let wire = 0
   team.forEach((m, i) => {
     const [x, y] = P.at(i), mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), b = player(m.id), next = mine.filter(t => t.status === "pending")
     const doneAll = mine.length && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
@@ -330,26 +341,34 @@ function stage() {
       t ? t.status === "running" ? line(events.findLast(e => e.task === t.id && by(e) === m.id)?.text || t.title, 60) : t.title : next.length && next[0].depends_on.length ? "after " + next[0].depends_on.join(", ") : next.length ? "next: " + next[0].title : "")
     if (talk) { b.className = "player chat"; face(b, "", "talking", m.role, model, spoke ? line(spoke.text, 110) : "about: " + line(talk.topic, 60)) }
     b.title = m.instructions; beats(b, m.id)
-    // From under the agent's name to the orchestrator, whose dial covers the end.
-    const from = [x, y + b.offsetHeight + 5], to = [P.lead[0], P.lead[1] + 69], bend = [(from[0] + to[0]) / 2 + (from[0] - to[0]) * .2, Math.max((from[1] + to[1]) / 2 + 24, from[1])]
+    // From under the agent's name to whoever leads it, whose dial covers the end.
+    for (const boss of ledBy(m)) {
+    const at = sits(boss), from = [x, y + b.offsetHeight + 5], to = [at[0], at[1] + (P.big || 138) / 2], bend = lots ? [from[0], (from[1] + to[1]) / 2 + 20] : [(from[0] + to[0]) / 2 + (from[0] - to[0]) * .2, Math.max((from[1] + to[1]) / 2 + 24, from[1])]
     const d = `M${from}Q${bend} ${to}`, back = (sentBack[m.id] || 0) > Date.now()
-    let g = wires.children[i]; if (g?.tagName === "circle") { wires.replaceChildren(); g = null } if (!g) { g = svg("g", {}); g.append(svg("path", {}), svg("path", {})); wires.append(g) }
-    const cls = talk ? "" : back ? "back" : t ? tone : doneAll ? "fin" : ""
+    let g = wires.children[wire++]; if (g?.tagName === "circle") { wires.replaceChildren(); g = null } if (!g) { g = svg("g", {}); g.append(svg("path", {}), svg("path", {})); wires.append(g) }
+    const cls = talk || t && bossOf(t) !== boss ? "" : back ? "back" : t ? tone : doneAll ? "fin" : ""
     g.children[0].setAttribute("d", d); g.children[1].setAttribute("d", d); g.children[0].setAttribute("class", cls); g.children[1].setAttribute("class", "flow " + cls)
+    }
   })
   // Whoever is talking is joined up, dial to dial.
-  const links = $("links"), at = id => { const i = team.findIndex(m => m.id === id); return i < 0 ? null : P.at(i) }, arcs = []
+  const links = $("links"), at = id => { const i = team.findIndex(m => m.id === id); return row.includes(id) ? [...sits(id), P.big || 138] : i < 0 ? null : [...P.at(i), P.d] }, arcs = []
   links.setAttribute("width", W); links.setAttribute("height", P.h)
-  for (const k of talks()) { const who = k.members.map(at).filter(Boolean).sort((a, b) => a[0] - b[0]); who.slice(1).forEach((b, i) => { const a = who[i], y = P.d / 2, r = P.d * .36
+  for (const k of talks()) { const who = k.members.map(at).filter(Boolean).sort((a, b) => a[0] - b[0]); who.slice(1).forEach((b, i) => { const a = who[i], y = Math.min(a[2], b[2]) / 2, r = y * .72
     // Level: over the top. Otherwise up from the lower dial and in at the side of the higher one, clear of its name.
     const [lo, hi] = a[1] > b[1] ? [a, b] : [b, a], side = Math.sign(lo[0] - hi[0]) || 1
     arcs.push(lo[1] - hi[1] < 40 ? `M${a[0] + r * .7} ${a[1] + y - r * .7}Q${(a[0] + b[0]) / 2} ${Math.max(4, hi[1] - 20)} ${b[0] - r * .7} ${b[1] + y - r * .7}` : `M${lo[0]} ${lo[1] + y - r}Q${lo[0]} ${hi[1] + y} ${hi[0] + side * r} ${hi[1] + y}`) }) }
   if (links.dataset.d !== arcs.join()) { links.dataset.d = arcs.join(); links.replaceChildren(...arcs.flatMap(d => [svg("path", { d }), svg("path", { d, class: "flow" })])) }
-  while (wires.children.length > (team.length || 7)) wires.lastChild.remove()
+  // Whoever leads the others is joined to each of them.
+  if (lots && headOf() && row.length > 1) for (const id of row.filter(i => i !== headOf())) {
+    const a = sits(headOf()), b = sits(id), side = Math.sign(b[0] - a[0]), y = a[1] + P.big / 2, d = Math.abs(a[1] - b[1]) > 5 || Math.abs(row.indexOf(id) - row.indexOf(headOf())) > 1 && W >= 640 ? `M${a[0]} ${y + P.big * .3}Q${(a[0] + b[0]) / 2} ${b[1] + P.big / 2 + 40} ${b[0]} ${b[1] + P.big / 2}` : `M${a[0]} ${y}H${b[0] - side * P.big * .36}`
+    let g = wires.children[wire++]; if (g?.tagName !== "g") { const n = svg("g"); n.append(svg("path"), svg("path")); g ? g.replaceWith(n) : wires.append(n); g = n }
+    for (const p of g.children) p.setAttribute("d", d); g.children[0].setAttribute("class", "rank"); g.children[1].setAttribute("class", "flow")
+  }
+  while (wires.children.length > (wire || 7)) wires.lastChild.remove()
   // Nobody hired yet: empty seats.
   wires.classList.toggle("busy", S.status === "planning")
   if (!team.length && wires.children.length !== 7 || wires.dataset.at !== W + "," + P.h) { wires.dataset.at = W + "," + P.h; if (!team.length) wires.replaceChildren(...[...Array(7).keys()].map(i => {
-    const a = Math.PI * (.93 - i * .86 / 6), R = Math.min(W / 2 - 60, 520), c = svg("circle", { r: 24, cx: W / 2 + R * Math.cos(a), cy: P.lead[1] + 40 - (P.lead[1] - 20) * Math.sin(a) * (W < 640 ? .5 : 1) }); return c })) }
+    const low = sits(LEAD)[1], a = Math.PI * (.93 - i * .86 / 6), R = Math.min(W / 2 - 60, 520), c = svg("circle", { r: 24, cx: W / 2 + R * Math.cos(a), cy: low + 40 - (low - 20) * Math.sin(a) * (W < 640 ? .5 : 1) }); return c })) }
   document.querySelectorAll(".player").forEach(p => p.setAttribute("aria-expanded", p.dataset.id === look))
 }
 function face(b, big, small, name, on, doing) {
@@ -368,24 +387,25 @@ function rail() {
 }
 
 /* ---- a closer look ---- */
-function open(id, tid = "") { look = look === id && !tid ? null : id; openTask = tid; logged = 0; $("log").replaceChildren(); drawn = ""; draw(); if (look) $("close").focus({ preventScroll: true }) }
+function open(id, tid = "") { if (look !== id) $("edit").dataset.for = ""; look = look === id && !tid ? null : id; openTask = tid; logged = 0; $("log").replaceChildren(); drawn = ""; draw(); if (look) $("close").focus({ preventScroll: true }) }
 function shut() { const id = look || "lead"; look = null; drawn = ""; draw(); document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)?.focus() }
 function closer() {
-  const m = S.team.find(m => m.id === look), adding = look === "+"; if (look && look !== "lead" && !adding && !m) look = null
+  const boss = !!look && isLead(who_(look)) && heads().includes(who_(look)), id = who_(look), many = several(), m = boss ? null : S.team.find(m => m.id === look), adding = look === "+"; if (look && !boss && !adding && !m) look = null
   if (adding && !editable()) look = null
   $("look").hidden = !look; if (!look) return
   // Fill the form when it opens, not on every update, or it would undo what's being typed.
-  const boss = look === "lead", mine = boss ? { ...(lobby ? lobby.leader : S.lead), agent: S.orchestrator } : m
-  const form = $("edit"), able = boss ? live && connected && may("team") && !!(lobby || S.lead && !S.ended) : editable() && (adding || m && !m.gone)
-  if (able && form.dataset.for !== look) {
-    form.dataset.for = look; $("emodel").replaceChildren(...Object.keys(models()).filter(n => boss || allows(n)).map(n => new Option(label(n), n)))
-    $("erole").value = m?.role || ""; $("emodel").value = mine?.agent || $("emodel").options[0]?.value; $("eeffort").value = mine?.effort || ""; $("ebrief").value = mine?.instructions || ""
-    $("rolebox").hidden = boss; $("erole").required = !boss; $("ebrief").placeholder = boss ? "How to lead: keep the team small, be strict about accessibility" : "What to focus on, what to avoid"
+  const mine = id === LEAD ? { ...(lobby ? lobby.leader : S.lead), agent: S.orchestrator } : boss ? { ...leadOf(id), agent: modelOf(id) } : m
+  const form = $("edit"), able = boss ? live && connected && may("team") && !!(lobby && (id === LEAD || S.status === "idle") || !lobby && S.lead && !S.ended) : editable() && (adding || m && !m.gone)
+  const about_ = `${look} ${heads().join()} ${boss ? crew().map(m => m.id).join() : ""}`
+  if (able && form.dataset.for !== about_) {
+    form.dataset.for = about_; $("emodel").replaceChildren(...Object.keys(models()).filter(n => boss || allows(n)).map(n => new Option(label(n), n)))
+    $("erole").value = boss ? mine.area || "" : m?.role || ""; if (id !== LEAD && boss && !mine.agent) $("emodel").prepend(new Option("the first one chooses", "")); $("emodel").value = mine?.agent && [...$("emodel").options].some(o => o.value === mine.agent) ? mine.agent : $("emodel").options[0]?.value; $("eeffort").value = mine?.effort || ""; $("ebrief").value = mine?.instructions || ""
+    $("rolebox").hidden = boss && !many; $("erole").required = !boss; $("erole").maxLength = boss ? 40 : 80; set($("rolesays"), boss ? "Its part of the project" : "Role"); $("erole").placeholder = boss ? "the plan decides" : "Mobile developer"; under(boss, id, m); $("ebrief").placeholder = boss ? "How to lead: keep the team small, be strict about accessibility" : "What to focus on, what to avoid"
   }
   form.hidden = !able; if (!able) form.dataset.for = ""
-  $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = boss || adding || crew().length < 2 && S.status !== "idle"; $("log").hidden = adding || S.status === "idle"
-  set($("who"), adding ? "Add an agent" : m ? m.role : "Orchestrator")
-  set($("what"), adding ? "The orchestrator finds work for them and checks everything they do." : m ? [m.agent, m.effort && m.effort + " effort", "takes orders only from the orchestrator"].filter(Boolean).join(", ") : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything.${limit().length ? ` May only use ${limit().join(", ")}.` : ""}`)
+  $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = boss ? id === LEAD : adding || crew().length < 2 && S.status !== "idle"; set($("eremove"), boss ? "Remove this orchestrator" : "Remove from the team"); $("log").hidden = adding || S.status === "idle"
+  set($("who"), adding ? "Add an agent" : m ? m.role : titled(id))
+  set($("what"), adding ? `${many ? "Whoever leads them" : "The orchestrator"} finds work for them and checks everything they do.` : m ? [m.agent, m.effort && m.effort + " effort", many ? `${ledBy(m).length > 1 ? "shared by" : "led by"} the ${listed(ledBy(m).map(called))}` : "takes orders only from the orchestrator"].filter(Boolean).join(", ") : many ? leadSays(id) : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything.${limit().length ? ` May only use ${limit().join(", ")}.` : ""}`)
   $("uses").hidden = !boss || !able
   $("introduce").hidden = !m || m.gone || !canTalk(); $("askabout").hidden = !m || !live || S.status === "idle"
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
@@ -395,19 +415,36 @@ function closer() {
   const proof = t => !t.tests ? [] : !t.tests.paths.length ? [p("No tests: " + t.tests.reason)] : [el("p", "", `The orchestrator's tests, ${t.tests.passed == null ? "not run yet" : t.tests.passed ? "all passing" : "failing"}:`), el("ul", "", ...t.tests.cases.map(c => el("li", "", el("b", "", c.name), ": " + c.checks)))]
   const opened = new Set([...$("more").querySelectorAll("details[open]")].map(d => d.dataset.key)), scroll = $("more").scrollTop
   const kids = adding ? [] : m ? [m.instructions && !able && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
-    : [S.decisions?.length && fold("Decisions", S.decisions.length, "", opened.has("Decisions"), el("ul", "", ...S.decisions.map(d => el("li", "", el("b", "", d.title), ": " + d.decision, d.why && el("div", "dim", "Because: " + d.why))))),
-      S.qa && fold("Tried out like a user", S.qa.problems.length ? `${S.qa.problems.length} problem${S.qa.problems.length === 1 ? "" : "s"}` : "no problems", S.qa.problems.some(x => x.severity === "blocker") ? "bad" : "good", opened.has("Tried out like a user"), p(S.qa.summary), el("ul", "", ...S.qa.problems.map(x => el("li", "", el("b", "", x.what), " " + x.steps)))),
-      S.coverage && fold("Test coverage", `${S.coverage.new ?? S.coverage.total}% of ${S.coverage.new == null ? "the code" : "the new lines"}`, "", opened.has("Test coverage"), p(`Tests run ${S.coverage.total}% of all code${S.coverage.was == null ? "" : `, it was ${S.coverage.was}% last time`}.`), S.coverage.gaps.length && p("New lines no test runs:"), el("ul", "", ...S.coverage.gaps.map(x => el("li", "", x)))),
-      S.audit?.checked > 0 && fold("Vulnerable dependencies", S.audit.found.length || "none known", S.audit.found.some(v => v.stop) ? "bad" : S.audit.found.length ? "work" : "good", opened.has("Vulnerable dependencies"), p(`${S.audit.checked} dependencies looked up at osv.dev.`), el("ul", "", ...S.audit.found.map(v => el("li", "", el("b", "", `${v.package} ${v.version}`), ` ${v.malware ? "malware" : v.level === "unknown" ? "" : v.level + ": "}${v.what}`, el("div", "dim", [v.id, v.malware ? "remove it" : v.fix ? "fixed in " + v.fix : "no fix yet", !v.new && "was there before"].filter(Boolean).join(", ")))))),
-      S.plan?.conventions && fold("Rules for everyone", "", "", opened.has("Rules for everyone"), p(S.plan.conventions)), S.integration?.tests && fold("Tests of the whole project", S.integration.tests.passed ? "passing" : "", S.integration.tests.passed ? "good" : "check", opened.has("Tests of the whole project"), ...proof(S.integration))]
+    : [...many ? S.tasks.filter(t => bossOf(t) === id).map(about) : [], id === LEAD && S.decisions?.length && fold("Decisions", S.decisions.length, "", opened.has("Decisions"), el("ul", "", ...S.decisions.map(d => el("li", "", el("b", "", d.title), ": " + d.decision, d.why && el("div", "dim", "Because: " + d.why))))),
+      id === LEAD && S.qa && fold("Tried out like a user", S.qa.problems.length ? `${S.qa.problems.length} problem${S.qa.problems.length === 1 ? "" : "s"}` : "no problems", S.qa.problems.some(x => x.severity === "blocker") ? "bad" : "good", opened.has("Tried out like a user"), p(S.qa.summary), el("ul", "", ...S.qa.problems.map(x => el("li", "", el("b", "", x.what), " " + x.steps)))),
+      id === LEAD && S.coverage && fold("Test coverage", `${S.coverage.new ?? S.coverage.total}% of ${S.coverage.new == null ? "the code" : "the new lines"}`, "", opened.has("Test coverage"), p(`Tests run ${S.coverage.total}% of all code${S.coverage.was == null ? "" : `, it was ${S.coverage.was}% last time`}.`), S.coverage.gaps.length && p("New lines no test runs:"), el("ul", "", ...S.coverage.gaps.map(x => el("li", "", x)))),
+      id === LEAD && S.audit?.checked > 0 && fold("Vulnerable dependencies", S.audit.found.length || "none known", S.audit.found.some(v => v.stop) ? "bad" : S.audit.found.length ? "work" : "good", opened.has("Vulnerable dependencies"), p(`${S.audit.checked} dependencies looked up at osv.dev.`), el("ul", "", ...S.audit.found.map(v => el("li", "", el("b", "", `${v.package} ${v.version}`), ` ${v.malware ? "malware" : v.level === "unknown" ? "" : v.level + ": "}${v.what}`, el("div", "dim", [v.id, v.malware ? "remove it" : v.fix ? "fixed in " + v.fix : "no fix yet", !v.new && "was there before"].filter(Boolean).join(", ")))))),
+      id === LEAD && S.plan?.conventions && fold("Rules for everyone", "", "", opened.has("Rules for everyone"), p(S.plan.conventions)), id === LEAD && S.integration?.tests && fold("Tests of the whole project", S.integration.tests.passed ? "passing" : "", S.integration.tests.passed ? "good" : "check", opened.has("Tests of the whole project"), ...proof(S.integration))]
   $("more").replaceChildren(...kids.filter(Boolean)); $("more").querySelectorAll("details").forEach(d => d.dataset.key = d.querySelector("summary").firstChild.textContent.trim()); $("more").scrollTop = scroll
   openTask = ""
 }
+/** What an orchestrator does, where there are several. */
+function leadSays(id) {
+  const x = leadOf(id), only = x.only?.length ? x.only : limit()
+  return `${modelOf(id) || "Model still open"}: ${id === LEAD ? "makes the plan, " : ""}${x.area ? `leads ${x.area}, ` : ""}${id === headOf() ? "leads the others and has the last word." : "tests and reviews the work in its part."}${only.length ? ` Its agents may only run on ${only.join(", ")}.` : ""}`
+}
+/** In the panel: who leads this agent, or which agents this one leads. */
+function under(boss, id, m) {
+  const box = $("ewho"), more = several() && (boss ? crew().length > 0 : true); box.hidden = !more; $("eheadbox").hidden = !(boss && several()); $("ehead").checked = boss && id === headOf(); $("ehead").dataset.was = $("ehead").checked ? 1 : ""
+  if (!more) return box.lastChild.replaceChildren()
+  set($("ewhosays"), boss ? "Its agents. One that others lead too is shared" : lobby ? "Led by. Leave it open and the plan decides" : "Led by. More than one share it")
+  const has = boss ? m => (m.leads || (lobby ? [] : [LEAD])).includes(id) : i => m ? lobby ? !!m.leads?.includes(i) : ledBy(m).includes(i) : !lobby && i === chair()
+  box.lastChild.replaceChildren(...(boss ? crew() : heads()).map(x => { const c = el("input"), also = boss && ledBy(x).filter(i => i !== id && (!lobby || x.leads)); c.type = "checkbox"; c.value = boss ? x.id : x; c.checked = has(x)
+    return el("label", "check", c, ` ${boss ? x.role : titled(x)}`, also?.length ? el("i", "", `${ledBy(x).includes(id) && c.checked ? "also " : ""}led by the ${listed(also.map(called))}`) : null) }))
+  box.dataset.was = ticked()
+}
+const ticked = () => [...$("ewho").querySelectorAll("input:checked")].map(c => c.value).join()
 function log() {
   if (!look) return
+  const leads = heads().includes(who_(look))
   const box = $("log"), stick = !logged || box.scrollHeight - box.scrollTop - box.clientHeight < 40, own = new Set(S.tasks.filter(t => t.owner === look).map(t => t.id))
-  const add = events.slice(logged).filter(e => e.kind !== "msg" && (look === "lead" ? by(e) === "lead" && e.kind !== "chat" : own.has(e.task))); logged = events.length
-  box.append(...add.map(e => el("div", "ev " + e.kind, el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 8)), el("div", "", (look === "lead" && e.task ? e.task + ": " : look !== "lead" && e.lead ? "orchestrator: " : "") + e.text))))
+  const add = events.slice(logged).filter(e => e.kind !== "msg" && (leads ? by(e) === look && e.kind !== "chat" : own.has(e.task))); logged = events.length
+  box.append(...add.map(e => el("div", "ev " + e.kind, el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 8)), el("div", "", (leads && e.task ? e.task + ": " : !leads && e.lead ? called(e.boss || LEAD) + ": " : "") + e.text))))
   while (box.childElementCount > 1500) box.firstChild.remove()
   if (stick && add.length) box.scrollTop = box.scrollHeight
 }
@@ -427,18 +464,18 @@ function mail() {
   if (!mailed && S.goal) add.push(letter({ sender: "you", by: S.by || "", to: ["orchestrator"], ...goal(), t: S.created }))
   for (const e of events.slice(mailed)) {
     if (e.kind === "msg") add.push(letter(e))
-    else if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(letter({ by: e.by || "", sender: you ? "you" : "orchestrator", to: [you ? "orchestrator" : "you"], text: e.text.slice(you ? 5 : 14), files: e.files, t: e.t })) }
+    else if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(letter({ by: e.by || "", sender: you ? "you" : e.boss || LEAD, to: you ? sentTo(e.text.slice(5)) : ["you"], text: e.text.slice(you ? 5 : 14), files: e.files, t: e.t })) }
     else if (e.kind === "plan" || e.kind === "result") add.push(letter({ sender: "orchestrator", to: ["you"], text: e.text, t: e.t }))
   }
   if (S.goal) mailed = events.length || (add.length ? .5 : 0)
   box.append(...add); while (box.childElementCount > 1000) box.firstChild.remove()
-  const who = ["", "orchestrator", ...S.team.map(m => m.id)]
-  if (only.dataset.for !== who.join()) { const v = only.value; only.dataset.for = who.join(); only.replaceChildren(...who.map(w => new Option(w ? name(w) : "all messages", w))); only.value = who.includes(v) ? v : "" }
+  const who = ["", ...heads(), ...S.team.map(m => m.id)]
+  if (only.dataset.for !== who.map(name).join()) { const v = only.value; only.dataset.for = who.map(name).join(); only.replaceChildren(...who.map(w => new Option(w ? name(w) : "all messages", w))); only.value = who.includes(v) ? v : "" }
   for (const d of box.children) d.hidden = !!only.value && !d.dataset.who.split(" ").some(w => w === only.value || w === "everyone")
   if (add.length && stick) box.scrollTop = box.scrollHeight
 }
 function showAll(on) {
-  $("mail").hidden = $("allbar").hidden = !on; $("feed").hidden = on; $("all").setAttribute("aria-pressed", on); set($("all"), on ? "Back to the orchestrator" : "Show all messages")
+  $("mail").hidden = $("allbar").hidden = !on; $("feed").hidden = on; $("all").setAttribute("aria-pressed", on); set($("all"), on ? "Back to the chat" : "Show all messages")
   mail(); const box = $(on ? "mail" : "feed"); box.scrollTop = box.scrollHeight
 }
 
@@ -447,11 +484,18 @@ const clips = names => names?.length ? el("div", "clips", ...names.map(n => el("
 // What the first message said, and what was attached to it. The rest of that line is for the agents.
 const goal = () => { const [text, list] = S.goal.split("\n\nLater request from the user:")[0].split(/\n\nAttached files\. Open them\.[^\n]*:\n(?=- \.agentos\/files\/)/); return { text, files: (list || "").split("\n").filter(Boolean).map(l => l.slice(l.lastIndexOf("/") + 1)) } }
 const spoke = (by, text, files) => { const d = said("you", text, clips(files)); if (!mine(by)) d.prepend(el("b", "", person(by))); return d }
-const said = (who, ...kids) => el("div", "said " + (who === "you" ? "you" : "them"), who !== "you" && el("b", "", "Orchestrator"), ...kids)
-function people() { return crew().map(m => el("li", "", m.role, el("span", "", `${m.agent}: ${S.tasks.filter(t => t.owner === m.id).map(t => t.title).join("; ") || "nothing yet"}`))) }
+const said = (who, ...kids) => el("div", "said " + (who === "you" ? "you" : "them"), who !== "you" && el("b", "", titled(who)), ...kids)
+// "@backend: why?" says whom it is for. Without that it's for the lead orchestrator, or for all of them if they are equals.
+const ADDRESSED = /^(?:@[\w-]+[:,]?\s*)+/
+const named_ = text => (ADDRESSED.exec(text)?.[0].match(/[\w-]+/g) || []).map(w => S.team.some(m => m.id === w) ? w : ["all", "orchestrators"].includes(w.toLowerCase()) ? "all" : heads().find(i => [i, String(heads().indexOf(i) + 1), nth(i), (leadOf(i).area || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")].includes(w.toLowerCase()) || ["lead", "main"].includes(w) && i === headOf())).filter(Boolean)
+const sentTo = text => { const w = named_(text); return w.length ? w : several() && !headOf() ? ["all"] : [chair()] }
+function people() {
+  const one = (m, id) => el("li", "", m.role, el("span", "", `${m.agent}: ${S.tasks.filter(t => t.owner === m.id && (!id || bossOf(t) === id)).map(t => t.title).join("; ") || "nothing yet"}${id && ledBy(m).length > 1 ? `. Shared with the ${listed(ledBy(m).filter(i => i !== id).map(called))}` : ""}`))
+  return several() ? lineup().flatMap(id => [el("li", "boss", titled(id), el("span", "", [modelOf(id), id === headOf() && leadOf(id).area].filter(Boolean).join(", "))), ...crewOf(id).map(m => one(m, id))]) : crew().map(m => one(m))
+}
 function plan() {
   const go = el("button", "btn go", "Start the team"); go.onclick = () => { go.disabled = true; post("approve") }
-  return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)),
+  return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)), several() && el("p", "", "Before the work starts, the orchestrators go through how their parts fit together."),
     el("div", "ask", go, "or tell me what to change. Click an agent to edit it.", holdAll()))
 }
 function contest() { const b = el("button", "btn contest", "At a hackathon? Set it up first"); b.onclick = () => boardOpen("hackathon"); return el("div", "", b) }
@@ -464,10 +508,10 @@ function feed() {
   if (!greeted && S.goal) add.push(spoke(S.by || "", goal().text, goal().files))
   if (!greeted && lobby && !S.goal) add.push(said("orchestrator", `Hi. I'll lead the work in ${lobby.repo}. Describe what you want: what it does, who it's for, how long we have. I'll come back with a team and a plan before anything starts.`, contest()))
   for (const e of events.slice(fed)) {
-    if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(you ? spoke(e.by || "", e.text.slice(5).replace(/^@([\w-]+):? /, (all, id) => name(id) !== id ? `To ${name(id)}: ` : all), e.files) : said("orchestrator", e.text.slice(14))); waiting = you }
+    if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(you ? spoke(e.by || "", named_(e.text.slice(5)).length ? `To ${listed(named_(e.text.slice(5)).map(i => several() && isLead(i) ? "the " + called(i) : name(i)))}: ${e.text.slice(5).replace(ADDRESSED, "")}` : e.text.slice(5), e.files) : said(e.boss || LEAD, e.text.slice(14))); waiting = you; if (you) asked = sentTo(e.text.slice(5)).flatMap(i => i === "all" ? heads() : i) }
     else if (e.kind === "msg") { if (e.to.includes("you")) { const d = said("orchestrator", e.text); set(d.querySelector("b"), name(e.sender)); add.push(d); waiting = false } }
     else if (e.kind === "plan" && S.plan) { add.push(plan()); waiting = false }
-    else if (e.kind === "result") add.push(said("orchestrator", e.text))
+    else if (e.kind === "result") add.push(said(chair(), e.text))
     else if (["step", "team", "talk", "decision", "test", "opinion", "qa", "audit", "ask", "rollback", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
       const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", opinion: "check", qa: "check", decision: "check", team: "check", audit: "check", ask: "work", rollback: "work", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.by !== undefined ? e.text.replace(e.by || "you", () => person(e.by)) : e.text))
       if (t) b.onclick = () => open(t.owner || "lead", t.id)
@@ -562,9 +606,12 @@ function draw() {
   $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; $("welcome").hidden = !idle || lobby?.team.length
   $("text").disabled = $("send").disabled = $("clip").disabled = !listening
   $("text").placeholder = role === "watch" ? "You're watching" : !may("chat") ? `${host} hasn't given you permission to write` : !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
-  set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? "Led by" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
-  const from = $("from"), able = ["", ...crew().map(m => m.id)]; from.hidden = !canAsk()
-  if (from.dataset.for !== able.join()) { const v = from.value; from.dataset.for = able.join(); from.replaceChildren(...able.map(w => new Option(w ? name(w) : "the orchestrator", w))); from.value = able.includes(v) ? v : "" }
+  set($("welcome").querySelector("p"), vacant() || several() ? "Tell the first orchestrator. It divides the work, and each of the others leads its own part, checks it and answers you about it." : "Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.")
+  set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? "Led by" : running() && several() ? "Goes to" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
+  const from = $("from"), more = several(), first = more && headOf(), able = ["", ...more ? first ? ["all", ...heads().filter(i => i !== first)] : heads() : [], ...crew().map(m => m.id)], says = w => w === "all" || !w && more && !first ? "all orchestrators" : w && !isLead(w) ? name(w) : "the " + called(w || first || LEAD)
+  from.hidden = !(more ? running() : canAsk()); from.setAttribute("aria-label", more ? "Who it goes to" : "Who replies")
+  if (from.dataset.for !== able.map(says).join()) { const v = from.value; from.dataset.for = able.map(says).join(); from.replaceChildren(...able.map(w => new Option(says(w), w))); from.value = able.includes(v) ? v : "" }
+  $("headsopen").hidden = !lobby || !may("team"); if (lobby) set($("headsopen"), headsSay(lobby.crew)); $("headsnow").hidden = !editable() || !several() && S.status === "idle"
   const leads = $("leads"); leads.hidden = !lobby
   if (lobby && document.activeElement !== leads) { if (leads.length !== lobby.leaders.length) leads.replaceChildren(...lobby.leaders.map(n => new Option(label(n), n))); leads.value = lobby.lead }
   const size = $("size"); size.hidden = !lobby; if (size.length < 2) for (let n = 1; n <= 12; n++) size.add(new Option(n === 1 ? "1 agent" : n + " agents", n))
@@ -572,19 +619,19 @@ function draw() {
   $("use").hidden = !lobby || !may("team"); set($("use"), limit().length ? "only " + limit().join(", ") : "any agent")
   const crews = $("crews"), saved = JSON.stringify(lobby?.templates || []); crews.hidden = !lobby || !lobby.templates?.length || !may("team") || !!S.goal && !idle
   if (crews.dataset.for !== saved) { crews.dataset.for = saved; crews.replaceChildren(new Option("start with a team", ""), ...(lobby?.templates || []).map(t => { const o = new Option(`${t.name} (${t.size})`, t.id); o.title = t.about; return o }), new Option("no team", "-")) }
-  if (lobby && idle) { S.orchestrator = lobby.lead; S.team = lobby.team }
+  if (lobby && idle) Object.assign(S, { orchestrator: lobby.lead, team: lobby.team, lead: lobby.crew.lead, leads: lobby.crew.leads, head: lobby.crew.head })
   $("all").hidden = idle; $("add").hidden = !editable()
   feed(); mail()
-  $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? "Orchestrator is designing the team" : "Orchestrator is thinking")
+  $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? (several() ? "The first orchestrator" : "Orchestrator") + " is designing the team" : several() && asked.filter(isLead).length > 1 ? "The orchestrators are thinking" : (several() && isLead(asked[0]) ? titled(asked[0]) : "Orchestrator") + " is thinking")
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
-  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), look, openTask, live, S.status, connected])
+  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.leads, S.head, S.lead, S.orchestrator, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), look, openTask, live, S.status, connected])
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
   stage(); log()
 }
 async function poll() {
   try {
     const turn = shareturn, d = await api("/api/state?since=" + events.length)
-    if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
+    if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; asked = []; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
     S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
@@ -651,22 +698,27 @@ $("all").onclick = () => showAll($("mail").hidden); $("only").onchange = () => {
 $("introduce").onclick = () => { $("text").value = `Have the ${$("who").textContent} talk it over with whoever they need to: `; $("text").focus() }
 $("add").onclick = () => { open("+"); $("erole").focus() }
 $("edit").onsubmit = async e => { e.preventDefault(); const adding = look === "+"
-  await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : look === "lead" ? "orchestrator" : look, role: $("erole").value, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
+  const boss = !adding && heads().includes(who_(look)), id = who_(look), who = $("ewho").hidden || ticked() === $("ewho").dataset.was && !adding ? null : ticked().split(",").filter(Boolean), top = $("ehead")
+  if (who && !boss && !lobby && !who.length) return tell("Somebody has to lead this agent. Tick at least one orchestrator.")
+  if (boss && !$("eheadbox").hidden && top.checked !== !!top.dataset.was) await post("team", JSON.stringify({ op: "head", id: top.checked ? id : "none" }))
+  await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : id, ...boss ? several() ? { area: $("erole").value, crew: who } : {} : { role: $("erole").value, leads: who }, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
 $("eremove").onclick = async () => { await post("team", JSON.stringify({ op: "remove", id: look })); shut() }
 $("size").onchange = e => post("size", e.target.value)
 // Which agents may be used. Those that the user's CLIs also offer, but that nobody gets unless they are ticked, come last.
-function using() {
+function using(e) {
+  const f = $("usefor"), on = () => isLead(f.value) ? leadOf(f.value).only || [] : limit(); $("useforbox").hidden = !several(); if (e) { f.replaceChildren(new Option("everyone", ""), ...heads().map(i => new Option(`the ${called(i)}'s agents`, i))); f.value = e.currentTarget.id === "uses" && several() ? who_(look) : "" }
   const more = new Set(lobby ? lobby.extra : Object.keys(S.more || {})), all = lobby ? Object.keys(lobby.models) : [...Object.keys(S.agents), ...more]
-  $("uselist").replaceChildren(...all.map(n => { const c = el("input"), a = lobby ? {} : S.agents[n] || {}; c.type = "checkbox"; c.value = n; c.checked = limit().length ? limit().includes(n) : !more.has(n); c.dataset.more = more.has(n) ? 1 : ""
+  $("uselist").replaceChildren(...all.map(n => { const c = el("input"), a = lobby ? {} : S.agents[n] || {}; c.type = "checkbox"; c.value = n; c.checked = on().length ? on().includes(n) : !more.has(n); c.dataset.more = more.has(n) ? 1 : ""
     return el("label", "", c, el("span", "", el("b", "", n), " ", el("i", "", [(lobby ? lobby.models[n] : a.model || S.more[n]) || "", more.has(n) && "only used if you tick it", a.state === "offline" && "can't work now", a.lent?.length && !a.cli && "from " + a.lent.join(", ")].filter(x => x && x !== n).join(", ")))) }))
-  set($("usenote"), ""); $("using").showModal()
+  set($("usenote"), ""); if (e) $("using").showModal()
 }
-$("use").onclick = $("uses").onclick = using
+$("use").onclick = $("uses").onclick = using; $("usefor").onchange = () => using()
 $("useall").onclick = () => $("uselist").querySelectorAll("input").forEach(c => c.checked = !c.dataset.more)
 $("usesave").onclick = e => {
   const all = [...$("uselist").querySelectorAll("input")], on = all.filter(c => c.checked)
   if (!on.length) { e.preventDefault(); return set($("usenote"), "Tick at least one.") }
-  post("only", JSON.stringify(all.every(c => c.checked === !c.dataset.more) ? [] : on.map(c => c.value)))
+  const list = all.every(c => c.checked === !c.dataset.more) ? [] : on.map(c => c.value), id = $("usefor").value
+  if (id) post("team", JSON.stringify({ op: "change", id, only: list })); else post("only", JSON.stringify(list))
 }
 $("crews").onchange = e => { const v = e.target.value; e.target.value = ""; if (v) post("template", v === "-" ? "" : v) }
 $("leads").onchange = e => post("lead", e.target.value)
@@ -675,7 +727,7 @@ $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").valu
   const to = $("from").hidden ? "" : $("from").value
   $("send").disabled = true
   try { await Promise.all(going.map(f => f.done)); const files = going.filter(f => sending.includes(f)).map(f => f.name); if (!text && !files.length) return
-    await api("/api/message", { text: to ? `@${to}: ${text || "Look at the attached files."}` : text, files }); sending = sending.filter(f => !going.includes(f)); tray(); $("text").value = ""; $("from").value = ""; waiting = true } catch (err) { tell("Not sent: " + err.message) } finally { $("send").disabled = false; draw() } }
+    await api("/api/message", { text: to ? `@${to}: ${text || "Look at the attached files."}` : text, files }); sending = sending.filter(f => !going.includes(f)); tray(); $("text").value = ""; if (!several() || !isLead($("from").value) && $("from").value !== "all") $("from").value = ""; waiting = true } catch (err) { tell("Not sent: " + err.message) } finally { $("send").disabled = false; draw() } }
 
 /* ---- attaching files ---- */
 let sending = []  // chosen for the next message
@@ -733,7 +785,7 @@ const arrive = async () => {
   if (me) return enter()
   $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; kept("local", "agentos-name", me); enter() }
 }
-boardStart()
+boardStart(); headsStart()
 arrive()
 </script>
 </html>

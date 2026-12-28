@@ -32,7 +32,8 @@ from .panes import NAMES as MULTIPLEXERS, Panes, PanesError
 from .gate import check_commit, pushed
 from .lend import Lender, Link, Refused
 from .memory import Memory, Record
-from .orchestrator import LEAD, Orchestrator, Store, edit_lead, edit_team, latest_run, new_state, ready_to_resume, runs_dir, unfinished
+from .leads import AUTO, MOST, NOBODY, active, arrange, called, choose, everyone, find_lead, head, listed
+from .orchestrator import LEAD, Orchestrator, Store, edit_team, latest_run, new_state, ready_to_resume, runs_dir, unfinished
 from .server import Dashboard
 
 COLORS = {"dim": "2", "bold": "1", "red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36"}
@@ -68,6 +69,15 @@ def minutes(text: str) -> float:
     if value <= 0:
         raise argparse.ArgumentTypeError("must be more than zero")
     return value
+
+
+def how_many(text: str) -> int:
+    """Orchestrators. 0 = the first one decides."""
+    if text.strip().lower() == "auto":
+        return 0
+    if text.isdigit() and 1 <= int(text) <= MOST:
+        return int(text)
+    raise argparse.ArgumentTypeError(f"say 1 to {MOST}, or auto")
 
 
 # ---- live run ------------------------------------------------------------------------------------
@@ -110,14 +120,25 @@ def print_event(ev: dict, verbose: bool) -> None:
           flush=True)
 
 
+def orchestrators(s: dict) -> list[tuple[str, str, str, str]]:
+    """Of a run: the id, name, model and part of each. The part only where the name doesn't say it."""
+    rows = [(LEAD, s.get("lead") or {}, s["orchestrator"]), *((x["id"], x, x["on"] or x["agent"]) for x in active(s.get("leads")))]
+    return [(i, name[:1].upper() + name[1:], on or "?", x.get("area", "") if i == head(s) else "") for i, x, on in rows for name in [called(s, i)]]
+
+
 def print_plan(s: dict) -> None:
     plan = s["plan"]
+    if several := len(everyone(s)) > 1:
+        print("\nOrchestrators" + (":" if head(s) else ", as equals:"))
+        for i, name, on, area in orchestrators(s):
+            print(f"  {paint(i.ljust(14), 'yellow')} {plain(name)}{paint(f' on {on}' + (f', {area}' if area else ''), 'dim')}")
     print(f"\nTeam, designed by {paint(s['orchestrator'], 'bold')}:")
     for m in s["team"]:
         if m.get("gone"):
             continue
         effort = f", {m['effort']} effort" if m["effort"] else ""
-        print(f"  {paint(m['id'].ljust(14), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + effort, 'dim')}")
+        under = f", led by the {listed(called(s, i) for i in m.get('leads') or [LEAD])}" if several else ""
+        print(f"  {paint(m['id'].ljust(14), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + effort + plain(under), 'dim')}")
     print("\nTasks:")
     for t in s["tasks"]:
         after = f"  after {', '.join(t['depends_on'])}" if t["depends_on"] else ""
@@ -184,6 +205,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
     loop, inbox, me = asyncio.get_running_loop(), asyncio.Queue(), asyncio.current_task()
     if not cfg.installed():
         raise Fail(nobody(cfg))
+    crew = who_leads(cfg, args)  # stays from one run to the next
     idle = {"id": "", "status": "idle", "goal": "", "created": time.time(), "deadline": None, "ended": None, "team": [],
             "tasks": [], "plan": None, "orchestrator": first(cfg), "integration": None, "cost": 0, "tokens": 0,
             "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
@@ -204,7 +226,8 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
         while True:
             on_stop(loop, lambda _: me.cancel())
             dash.config = lambda: copy.deepcopy(cfg)
-            lobby = dash.lobby = {**choices(cfg), "repo": root.name, "team": [], "size": args.agents, "templates": templates(), "simulated": args.simulated}
+            crew["lead"] = cfg.orchestrator
+            lobby = dash.lobby = {**choices(cfg), "crew": crew, "repo": root.name, "team": [], "size": args.agents, "templates": templates(), "simulated": args.simulated}
             if args.team:
                 start_with(args.team, cfg, lobby)
                 args.team = ""
@@ -256,6 +279,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                         new.use(lead)
                         new.orchestrator.update(cfg.orchestrator)
                     cfg = new
+                    crew["lead"] = cfg.orchestrator
                     lobby.update(choices(cfg), templates=templates())
                 elif kind == "reload":
                     lobby["templates"] = templates()
@@ -264,22 +288,25 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 elif kind == "team":
                     try:
                         e = json.loads(text)
-                        if e.get("id") == LEAD and e.get("op") != "add":
-                            cfg.use(edit_lead(cfg.orchestrator, e, lobby["models"])["agent"])
+                        if e.get("op") in ("many", "head", "set") or e.get("kind") == LEAD or e.get("id") in everyone(crew):
+                            arrange(crew, lobby["team"], e, lobby["models"])
+                            for x in (cfg.orchestrator, *crew["leads"]):
+                                for n in (x["agent"], *x.get("only", ())):
+                                    cfg.use(n)
                             lobby.update(choices(cfg))
                         elif e.get("op") == "remove":
                             lobby["team"] = [m for m in lobby["team"] if m["id"] != e.get("id")]
                         else:
-                            edit_team(lobby["team"], e, allowed(cfg))
-                    except (ValueError, AttributeError, TypeError) as err:
+                            edit_team(lobby["team"], e, allowed(cfg), crew["leads"])
+                    except (ValueError, AttributeError, TypeError, KeyError, IndexError) as err:
                         print(paint(f"The team wasn't changed: {err}", "yellow"))
             dash.send = None  # until the run is ready to listen
             ensure_idle(root)
-            state = fresh(root, text, args, lobby["team"], lobby["size"])
+            state = fresh(root, text, args, lobby)
             state["by"] = by  # whose idea it was, if a teammate wrote it
             code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
             said = state.get("marks")
-            cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if v or k != "agent"})  # it stays as they left it
+            cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if k in ("effort", "instructions") or k == "agent" and v})  # it stays as they left it
             if args.quit:
                 return code
     except asyncio.CancelledError:
@@ -347,11 +374,18 @@ def start_with(name: str, cfg: config.Config, lobby: dict) -> None:
     """Put a saved team together on the models there are here. No name takes everyone off again."""
     p = packs.find(name) if name else {}
     lobby["team"] = []
-    cfg.orchestrator.update(lobby.setdefault("was", {k: cfg.orchestrator.get(k, "") for k in ("effort", "instructions")}))
+    crew = lobby["crew"]
+    was = lobby.setdefault("was", copy.deepcopy({"lead": {k: cfg.orchestrator.get(k, "") for k in ("effort", "instructions", "area")}, **{k: crew[k] for k in ("leads", "head", "many")}}))
+    cfg.orchestrator.update(was["lead"])
+    crew.update({k: copy.deepcopy(was[k]) for k in ("leads", "head", "many")})
     if not p:
         return
+    if p.get("leads"):
+        crew.update(leads=[], head=AUTO, many=0)
+        for e in packs.leads(p, cfg):
+            arrange(crew, [], e, cfg.choices())
     for e in packs.staff(p, cfg):
-        edit_team(lobby["team"], e, allowed(cfg))
+        edit_team(lobby["team"], e, allowed(cfg), crew["leads"])
     cfg.orchestrator.update({k: v for k, v in p.get("lead", {}).items() if v})
 
 
@@ -509,13 +543,39 @@ def load_config(root: Path, args) -> config.Config:
         cfg.limit(cfg.named(args.only), time.time())
     elif gone := cfg.limit(cfg.run["only"], cfg.only_at):
         print(paint(f"You allow {', '.join(gone)}, but there is no such agent here{' any more' if cfg.only_at else ''}. See `agentos only`.", "yellow"))
+    o = cfg.orchestrator
     if args.orchestrator:
-        name = cfg.find(args.orchestrator)
-        cfg.use(name)
-        if name not in cfg.installed():
-            raise Fail(f"{name} can't orchestrate: {' or '.join(cfg.agents[name].cli)} isn't installed, or it's switched off")
-        cfg.orchestrator["agent"] = name
+        names = [cfg.find(n) for n in args.orchestrator.split(",") if n.strip()]
+        for name in names:
+            cfg.use(name)
+            if name not in cfg.installed():
+                raise Fail(f"{name} can't orchestrate: {' or '.join(cfg.agents[name].cli)} isn't installed, or it's switched off")
+        if len(names) > 1 and not hasattr(args, "orchestrators"):
+            raise Fail("one orchestrator does this. Name just one")
+        o.update(agent=names[0], others=names[1:], lead=o["lead"] if o["lead"] in (AUTO, NOBODY, *names) else AUTO)
     return cfg
+
+
+def who_leads(cfg: config.Config, args) -> dict:
+    """Who orchestrates: what the settings say, and what the command line says instead."""
+    o, many = cfg.orchestrator, args.orchestrators
+    try:
+        if many and len(o["others"]) >= many:
+            if args.orchestrator and "," in args.orchestrator:
+                raise ValueError(f"you named {len(o['others']) + 1} orchestrators, but asked for {many}")
+            o["others"] = o["others"][:many - 1]
+        c = choose({**o, "count": o["count"] if many is None else many, "lead": AUTO if args.lead else o["lead"]}, cfg.choices())
+        c["lead"] = o
+        if many == 0:
+            c["many"] = 0
+        if args.lead in (AUTO, NOBODY):
+            c["head"] = args.lead
+        elif args.lead:
+            names = [o["agent"], *(x["agent"] for x in c["leads"])]
+            c["head"] = find_lead(c, args.lead) or everyone(c)[names.index(cfg.find(args.lead))]
+    except ValueError as e:
+        raise Fail(str(e) if "is not in list" not in str(e) else f"{args.lead} isn't one of the orchestrators. Name them with -o, the first one first") from None
+    return c
 
 
 def hooks(root: Path, cfg: config.Config, quiet=False) -> None:
@@ -591,17 +651,27 @@ def cmd_run(args) -> int:
         print(paint("The last run here was cut off. To go on with it, stop this one and use `agentos` without a goal.", "yellow"))
     if not cfg.staff():
         raise Fail(nobody(cfg))
-    lobby = {"team": []}
-    if args.team:
-        start_with(args.team, cfg, lobby)
-    state = fresh(root, goal, args, lobby["team"], args.agents)
+    state = fresh(root, goal, args, before_run(cfg, args))
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
 
 
-def fresh(root: Path, goal: str, args, team, size: int) -> dict:
+def before_run(cfg: config.Config, args) -> dict:
+    """What a run without the window starts with: who orchestrates, and the team if they named one."""
+    lobby = {"team": [], "size": args.agents, "crew": who_leads(cfg, args)}
+    if args.team:
+        start_with(args.team, cfg, lobby)
+    return lobby
+
+
+def begin(root: Path, goal: str, time_: float | None, lobby: dict) -> dict:
+    c = copy.deepcopy(lobby["crew"])
+    return new_state(root, goal, time_, lobby["team"], lobby["size"], c["leads"], c["many"], c["head"])
+
+
+def fresh(root: Path, goal: str, args, lobby: dict) -> dict:
     """The state of a run that starts now. If the project is for a hackathon and nobody set a time, it has until the code is frozen."""
     left = None if args.time else hackathon.budget(root)
-    state = new_state(root, goal, args.time or left, team, size)
+    state = begin(root, goal, args.time or left, lobby)
     state["simulated"] = args.simulated
     if left:
         state["until"] = "event"
@@ -657,6 +727,8 @@ def cmd_resume(args) -> int:
         s["deadline"] = time.time() + left * 60
     elif s["deadline"] and s["deadline"] < time.time():
         raise Fail("that run's time is up. Give it more with `agentos resume --time 1h`.")
+    if args.orchestrators is not None or args.lead or "," in (args.orchestrator or ""):
+        raise Fail("resume first, and then change who orchestrates: `agentos team add orchestrator`, or in the window")
     if args.orchestrator and "lead" in s:
         s["lead"]["agent"] = ""  # what they ask for now wins over what they chose during the run
     ready_to_resume(s)
@@ -809,21 +881,63 @@ def cmd_panes(args) -> int:
 def cmd_team(args) -> int:
     root = repo()
     if args.op:
-        if not args.who:
-            raise Fail('say what their role is, e.g. agentos team add "Mobile developer"' if args.op == "add"
-                       else f"say who, e.g. agentos team {args.op} ID. `agentos team` lists them")
-        who = " ".join(args.who)
-        e = {"op": {"set": "change"}.get(args.op, args.op), "role" if args.op == "add" else "id": who,
-             "model": args.model, "effort": args.effort, "instructions": args.brief}
-        return cmd_send("team", json.dumps(e))
+        return cmd_send("team", json.dumps(team_edit(Store.peek(pick_run(root, None)), args)))
     s = Store.peek(pick_run(root, None))
-    print(f"{paint(LEAD.ljust(18), 'yellow')} designs, tests and reviews {paint('on ' + (s['orchestrator'] or '?'), 'dim')}")
+    several = len(everyone(s)) > 1
+    for i, name, on, area in orchestrators(s):
+        does = "designs, tests and reviews" if not several else f"{plain(name)}{', for ' + plain(area) if area else ''}"
+        print(f"{paint(i.ljust(18), 'yellow')} {does} {paint('on ' + on, 'dim')}")
     for m in s.get("team", []):
         if not m.get("gone"):
             todo = [t["title"] for t in s["tasks"] if t["owner"] == m["id"] and t["status"] != "done"]
-            print(f"{paint(m['id'].ljust(18), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'], 'dim')}"
+            under = f", led by the {listed(called(s, i) for i in m.get('leads') or [LEAD])}" if several else ""
+            print(f"{paint(m['id'].ljust(18), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + plain(under), 'dim')}"
                   f"{'  ' + plain('; '.join(todo)) if todo else ''}")
     return 0
+
+
+def team_edit(s: dict, args) -> dict:
+    """What `agentos team add/set/remove/lead` asks for, about an agent or an orchestrator."""
+    who, op = " ".join(args.who), {"set": "change"}.get(args.op, args.op)
+    if not who:
+        raise Fail({"add": 'say what their role is, e.g. agentos team add "Mobile developer", or: agentos team add orchestrator',
+                    "lead": "say which orchestrator leads the others, or none, or auto. `agentos team` lists them"}.get(args.op, f"say who, e.g. agentos team {args.op} ID. `agentos team` lists them"))
+    crew = [m["id"] for m in s.get("team", []) if not m.get("gone")]
+
+    def one(name: str) -> str:
+        if i := find_lead(s, name):
+            return i
+        raise Fail(f"there is no orchestrator called {name!r}. There is: {', '.join(everyone(s))}")
+    split = lambda text: [w.strip() for w in text.split(",") if w.strip()]
+    if op == "lead":
+        return {"op": "head", "id": who if who in (AUTO, NOBODY) else one(who)}
+    e = {"op": op, "model": args.model, "effort": args.effort, "instructions": args.brief}
+    lead = LEAD if op == "add" and who.lower() == LEAD else "" if op == "add" or who in crew else find_lead(s, who)
+    if not lead:
+        if args.part is not None or args.only is not None or args.agents is not None:
+            raise Fail("--part, --only and --agents are for orchestrators")
+        return {**e, "role" if op == "add" else "id": who, **({"leads": [one(n) for n in split(args.led_by)]} if args.led_by else {})}
+    if args.led_by:
+        raise Fail(f"--led-by is for agents. Which orchestrator leads the others: agentos team lead {who}")
+    if wrong := [i for i in split(args.agents or "") if i not in crew]:
+        raise Fail(f"no {wrong[0]!r} on the team: {', '.join(crew)}")
+    try:
+        only = None if args.only is None else config.load(None).named(args.only)
+    except config.ConfigError:
+        only = split(args.only)  # a model of this run that only it knows
+    return {**e, "kind": LEAD, **({} if op == "add" else {"id": lead}), "area": args.part, "only": only, "crew": None if args.agents is None else split(args.agents)}
+
+
+def cmd_say(args) -> int:
+    text, to = " ".join(args.text), [n.strip() for n in args.to.split(",") if n.strip()]
+    if to:
+        root = repo()
+        s = Store.peek(path) if live_info(root) and (path := latest_run(root)) else {}
+        crew = [m["id"] for m in s.get("team", []) if not m.get("gone")]
+        if wrong := [n for n in to if s and n not in crew and n.lower() not in ("all", "everyone") and not find_lead(s, n)]:
+            raise Fail(f"there is nobody called {wrong[0]!r}. There is: all, {', '.join([*everyone(s), *crew])}")
+        text = "".join(f"@{'all' if n.lower() == 'everyone' else n if n in crew else find_lead(s, n) or n} " for n in to) + text
+    return cmd_send("message", text, args.file or ())
 
 
 def cmd_only(args) -> int:
@@ -1074,10 +1188,7 @@ def cmd_simulate(args) -> int:
     goal = " ".join(args.goal).strip()
     if not goal:
         return asyncio.run(window(root, cfg, args))
-    lobby = {"team": []}
-    if args.team:
-        start_with(args.team, cfg, lobby)
-    state = new_state(root, goal, args.time, lobby["team"], args.agents)
+    state = begin(root, goal, args.time, before_run(cfg, args))
     state["simulated"] = True
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
 
@@ -1127,7 +1238,7 @@ def cmd_packs(args) -> int:
         return 0
     if args.do == "save":
         s = Store.peek(pick_run(repo(), None))
-        path = packs.save(packs.of_team(args.name, s.get("team", []), s.get("lead"), args.about))
+        path = packs.save(packs.of_team(args.name, s.get("team", []), s.get("lead"), args.about, s))
         print(f"Saved the team of the last run. Start with it in any project: agentos run --team {path.stem}")
         return 0
     if args.do == "show":
@@ -1737,12 +1848,15 @@ def main() -> None:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True, metavar="command")
 
-    def leading(sp):
+    def leading(sp, more=""):
         sp.add_argument("-o", "--orchestrator", metavar="AGENT",
-                        help="who leads: an agent, vendor or model, e.g. astra, google, grok")
+                        help="who orchestrates: an agent, vendor or model, e.g. astra, google, grok" + more)
 
     def running(sp):
-        leading(sp)
+        leading(sp, ". Several with commas, e.g. opus,astra: the first one plans")
+        sp.add_argument("--orchestrators", type=how_many, default=None, metavar="N",
+                        help="how many orchestrators share the project, 1 to 5. auto (the default): the first one decides, and it's usually one")
+        sp.add_argument("--lead", default="", metavar="WHO", help="with several orchestrators: which one leads the others, or none if they are equals. auto (the default): the first one decides")
         sp.add_argument("--panes", action="store_true",
                         help="a live terminal pane per agent, in tmux, zellij or cmux")
         sp.add_argument("--only", default="", metavar="AGENTS",
@@ -1826,15 +1940,20 @@ def main() -> None:
     sp = sub.add_parser("resume", help="continue a stopped, failed or partial run")
     sp.add_argument("id", nargs="?")
     running(sp)
-    sp = sub.add_parser("say", help="message the orchestrator of the active run")
+    sp = sub.add_parser("say", help="message the orchestrator of the active run, or one or all of several")
     sp.add_argument("text", nargs="*")
+    sp.add_argument("--to", default="", metavar="WHO", help="all, or who: an orchestrator by its part, id or number, or an agent by its id. Several with commas")
     sp.add_argument("-f", "--file", action="append", help="attach a file, such as a picture or a PDF. Can be repeated")
-    sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID, set orchestrator")
-    sp.add_argument("op", nargs="?", choices=("add", "set", "remove"))
-    sp.add_argument("who", nargs="*", help="the new agent's role, or an existing one's id")
+    sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID, add orchestrator, lead ID")
+    sp.add_argument("op", nargs="?", choices=("add", "set", "remove", "lead"))
+    sp.add_argument("who", nargs="*", help="the new agent's role, or an existing one's id. \"orchestrator\" for one that leads. For lead: which orchestrator leads the others, none, or auto")
     sp.add_argument("-m", "--model", help="which agent does the work: opus, astra, grok, ...")
     sp.add_argument("-e", "--effort", choices=("low", "medium", "high"))
     sp.add_argument("-b", "--brief", help="standing instructions for this agent")
+    sp.add_argument("--led-by", default="", metavar="WHO", help="for an agent: the orchestrator who leads it. Several with commas share it")
+    sp.add_argument("--part", metavar="NAME", help="for an orchestrator: its part of the project, e.g. Backend")
+    sp.add_argument("--agents", metavar="IDS", help="for an orchestrator: the agents it leads, with commas")
+    sp.add_argument("--only", metavar="AGENTS", help="for an orchestrator: what its agents may run on, e.g. astra,sonnet, or all")
     sp = sub.add_parser("share", help="let teammates join the active run from their own computers: wifi, internet or off")
     sp.add_argument("how", nargs="?", default="wifi", choices=("wifi", "internet", "off"))
     sp = sub.add_parser("talk", help="have agents talk to each other: ID ID \"TOPIC\"; alone, show everything that was said")
@@ -1888,7 +2007,7 @@ def main() -> None:
                 "maintain": cmd_maintain, "pull-requests": cmd_pulls, "projects": cmd_projects, "run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,
-                "say": lambda a: cmd_send("message", " ".join(a.text), a.file or ()), "stop": lambda a: cmd_send("stop")}
+                "say": cmd_say, "stop": lambda a: cmd_send("stop")}
     try:
         sys.exit(commands[args.cmd](args))
     except (Fail, g.GitError, config.ConfigError, system.LaunchError, app.AppError, packs.PackError, maintain.ScheduleError, pulls.PullError) as e:

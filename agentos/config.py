@@ -62,7 +62,7 @@ REMOVED = {"run.max_parallel": "it's now run.max_agents: the orchestrator picks 
            "run.review": "every change is now tested and reviewed by the orchestrator before it is merged"}
 
 DEFAULTS = {
-    "orchestrator": {"agent": "auto", "fallback": ["auto"], "effort": "", "instructions": ""},
+    "orchestrator": {"agent": "auto", "fallback": ["auto"], "effort": "", "instructions": "", "count": 0, "others": [], "lead": "auto"},
     "run": {
         "only": [],
         "max_agents": 8,
@@ -136,6 +136,10 @@ agent = "auto"          # designs the team, writes the tests, reviews every chan
 fallback = ["auto"]     # who takes over if it's rate limited. "auto" = any other; [] = wait for it instead
 effort = ""             # how hard it thinks: "low", "medium" or "high". Empty = as set for that agent below
 instructions = ""       # how you want it to lead, e.g. "Keep the team small. Be strict about accessibility."
+count = 0               # how many orchestrators share the project, 1 to 5. 0 = the one above decides, and it's usually one
+others = []             # who else orchestrates, e.g. ["astra", "grok"]. Then it's exactly these and the one above, unless count is higher
+lead = "auto"           # who leads the others, if there are several: one of them by name, "none" = they are equals and decide
+                        # together, "auto" = the one above decides
 
 [run]
 only = []               # the agents it may use for everything it hands out, e.g. ["astra", "opus", "sonnet"]. Empty = all of them.
@@ -483,7 +487,7 @@ CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy":
            "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
            "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
-LIMITS = {"run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
+LIMITS = {"orchestrator.count": (0, 5), "run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
           "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "maintenance.minutes": (5, 1440), "maintenance.max_cost_usd": (0, None), "checks.min_coverage": (0, 100), "agents.max_parallel": (1, 50)}
 _NAMES = {str: "text in quotes", int: "a whole number", float: "a number", bool: "true or false", list: "a list of texts", dict: "a [section]"}
 
@@ -582,9 +586,16 @@ def build(data: dict) -> Config:
         raise ConfigError("\n".join(wrong))
     agents = {name: Agent(name=name, **{**spec, "cli": [spec["cli"]] if isinstance(spec["cli"], str) else list(spec["cli"])})
               for name, spec in data["agents"].items()}
-    cfg = Config(data["orchestrator"], data["run"], data["project"], data["sandbox"], data["checks"], agents, maintenance=data["maintenance"])
-    for name in [data["orchestrator"]["agent"], *data["orchestrator"]["fallback"]]:
+    o = dict(data["orchestrator"])
+    cfg = Config(o, data["run"], data["project"], data["sandbox"], data["checks"], agents, maintenance=data["maintenance"])
+    for name in o["fallback"]:
         if name != "auto":
             cfg.find(name)
+    o["others"] = [cfg.find(n) for n in o["others"]]
+    o.update({k: cfg.find(o[k]) for k in ("agent", "lead") if o[k] not in ("auto", "none")})
+    if len(o["others"]) > LIMITS["orchestrator.count"][1] - 1:
+        raise ConfigError(f"orchestrator.others can have up to {LIMITS['orchestrator.count'][1] - 1} names: there are {LIMITS['orchestrator.count'][1]} orchestrators at most, with the first one")
+    if o["lead"] not in ("auto", "none", o["agent"], *o["others"]):
+        raise ConfigError(f"orchestrator.lead should be \"none\", \"auto\" or one of the orchestrators ({', '.join([o['agent'], *o['others']])}), not {o['lead']!r}")
     cfg.limit(cfg.run["only"])
     return cfg

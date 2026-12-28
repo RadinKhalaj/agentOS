@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from . import system
+from .leads import called
 
 # The groups you can choose from. What agents do step by step only turns up when you search for it.
 GROUPS = {
@@ -77,6 +78,7 @@ def search(folder: Path, words: str = "", run: str = "", group: str = "") -> dic
             continue
         names = {t["id"]: t["title"] for t in s["tasks"]}
         roles = {m["id"]: m["role"] for m in s.get("team") or []}
+        roles |= {i: (name := called(s, i))[:1].upper() + name[1:] for i in ("orchestrator", *(x["id"] for x in s.get("leads") or []))}
         found = []
         for e in _events(path, s, must):
             kind = e.get("kind")
@@ -90,7 +92,7 @@ def search(folder: Path, words: str = "", run: str = "", group: str = "") -> dic
             if len(hits) >= MOST:
                 more = True
                 break
-            who = lambda i: {"orchestrator": "Orchestrator", "you": "You", "everyone": "everyone"}.get(i) or roles.get(i, i)
+            who = lambda i: {"you": "You", "everyone": "everyone"}.get(i) or roles.get(i, i)
             hits.append({"run": path.name, "goal": title(s["goal"]), "n": e.get("n", 0), "t": e.get("t", 0), "kind": e["kind"], "task": e.get("task", ""), "title": task,
                          "text": _around(e["text"], want), "by": e.get("by", ""), "agent": e.get("agent", ""),
                          **({"from": who(e.get("sender", "")), "to": [who(i) for i in e.get("to", [])]} if e["kind"] == "msg" else {})})

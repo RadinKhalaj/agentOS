@@ -27,7 +27,7 @@ from .push import Push
 from .share import People, Share
 
 UI = Path(__file__).with_name("ui.html")
-BOARD = {f"/{x}": (Path(__file__).with_name(x), kind) for x, kind in (("board.js", "text/javascript"), ("event.js", "text/javascript"), ("board.css", "text/css"))}
+BOARD = {f"/{x}": (Path(__file__).with_name(x), kind) for x, kind in (("board.js", "text/javascript"), ("leads.js", "text/javascript"), ("event.js", "text/javascript"), ("board.css", "text/css"))}
 # The phone app: a page of its own (docs/, on GitHub Pages), so that no host ever serves the page where a teammate enters an API key.
 # It shows our page inside it, and works for us from there. No other site may do either.
 APP = os.environ.get("AGENTOS_APP", "https://radinkhalaj.github.io/agentOS/")
@@ -419,8 +419,8 @@ class Dashboard:
             self.changed()
         elif op == "save":  # the team of the run on the screen, or the one being put together for the next
             s = json.loads(self.store.snapshot)
-            team, lead = (self.lobby["team"], self.lobby["leader"]) if self.lobby and self.lobby["team"] else (s["team"], s.get("lead"))
-            packs.save(packs.of_team(name, team, lead))
+            team, crew = (self.lobby["team"], self.lobby["crew"]) if self.lobby and self.lobby["team"] else (s["team"], s)
+            packs.save(packs.of_team(name, team, crew.get("lead"), crew=crew))
             self.changed()
         elif op == "export":
             p, left = (packs.mine()[name], []) if name else packs.of_config(self.root.name, self.root)
