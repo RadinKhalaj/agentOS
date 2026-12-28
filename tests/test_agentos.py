@@ -1071,11 +1071,11 @@ class LeadsTests(Base):
         self.assertEqual((p["lead"]["area"], p["leads"][0]["area"], p["head"], [m["led_by"] for m in p["team"]]), ("Screens", "Backend", "none", [["Screens"], ["Backend"]]))
         self.assertEqual(packs.parse(packs.dump(p)), p)
         packs.save(p)
-        shutil.rmtree(runs_dir(self.root))
         self.replies(plan=[self.split(task("a", "SH: echo 2 > a2.txt"), task("b", "SH: echo 2 > b2.txt"), a=[self.A], b=[self.B])])
         code, out = self.cli("run", "--yes", "--no-open", "--team", "duo", "again")
         self.assertEqual(code, 0, out)
-        s = Store.peek(next(runs_dir(self.root).glob("*")))
+        self.assertEqual(len(list(runs_dir(self.root).glob("*"))), 2)
+        s = Store.peek(O.latest_run(self.root))
         self.assertEqual((s["many"], s["head"], s["leads"][0]["area"], [m["leads"] for m in s["team"][:2]]), (2, "none", "Backend", [[self.A], [self.B]]))
         for old, new, why in (('led_by = ["Backend"]', 'led_by = ["Moon"]', "led_by"), ('head = "none"', 'head = "Moon"', "head should"), ('area = "Screens"', 'area = "Backend"', "different names")):
             with self.assertRaisesRegex(packs.PackError, why):

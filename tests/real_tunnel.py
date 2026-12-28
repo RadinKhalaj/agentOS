@@ -39,6 +39,20 @@ def ask_cloudflare(host):
     return next((a["data"] for a in d.get("Answer", []) if a["type"] == 1), "")
 
 
+def facts(host):
+    """What tells a name that isn't there from a tunnel that isn't."""
+    for where in ([], ["@1.1.1.1"], ["@8.8.8.8"], *([f"@{s}"] for s in dig("NS", "trycloudflare.com")[:2])):
+        print("$ dig", host, *where, "\n" + subprocess.run(["dig", "+noall", "+comments", "+answer", "+authority", "+time=5", "+tries=1", host, *where], capture_output=True, text=True).stdout.strip())
+    usual = socket.getaddrinfo
+    try:  # every name there leads to the same machines, so the page can be had without one
+        with mock.patch("socket.getaddrinfo", lambda h, *a, **k: usual("trycloudflare.com" if h == host else h, *a, **k)):
+            r = urllib.request.urlopen(urllib.request.Request(f"https://{host}/", headers={"User-Agent": "agentos"}), timeout=10)
+        print("without asking for the name:", r.status, b"AgentOS" in r.read())
+    except (urllib.error.URLError, OSError) as e:
+        print("without asking for the name:", e)
+    print("cloudflared", subprocess.run(["cloudflared", "--version"], capture_output=True, text=True).stdout.strip())
+
+
 def load(address):
     """The page behind a new address, or nothing if it can't be reached within a minute and a half."""
     host, usual, why, start = address.split("/")[2], socket.getaddrinfo, "its name has no address", time.time()
@@ -53,6 +67,7 @@ def load(address):
             why = e
         time.sleep(2)
     print(f"the tunnel is up but the page can't be reached: {why}")
+    facts(host)
 
 
 try:
