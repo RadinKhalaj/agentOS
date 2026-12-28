@@ -83,7 +83,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 650; line-height: 1.3; }
 .on { display: block; font-size: 12px; color: var(--soft); }
 .now { display: block; font: 11.5px/1.5 var(--mono); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 17px; }
-#lead .name { font-size: 16px; }
+.round.boss { width: 280px; } .round.boss .name { font-size: 16px; }
 #links { position: absolute; left: 0; top: 0; pointer-events: none; }
 #links path { fill: none; stroke: var(--chat); stroke-width: 1.5; opacity: .6; } #links .flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 16; opacity: 1; }
 .chat > .dial { color: var(--chat); --tone: var(--chat); } .chat > .dial .face { stroke: currentColor; } .chat > .now { color: var(--ink); font: 13px/1.4 system-ui, sans-serif; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
@@ -99,7 +99,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .stop.work::after { border-color: var(--work); background: var(--work); } .stop.check::after { border-color: var(--check); background: var(--check); }
 .stop.merge::after { border-color: var(--good); } .stop.bad::after { border-color: var(--bad); background: var(--bad); }
 .stop b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; }
-.stop i { font-style: normal; color: var(--soft); } .stop:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.stop i { display: block; font-style: normal; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .stop:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .stop.crit b { border-bottom: 2px solid var(--work); padding-bottom: 1px; } .stop.end { flex: 0 0 auto; padding-right: 0; cursor: default; } .stop.end::before { width: 14px; } .stop.end::after { border-radius: 3px; }
 
 /* A closer look at one player. */
@@ -109,17 +109,17 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 #look header { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 16px 18px 12px; }
 #look h2 { margin: 0; font-size: 18px; line-height: 1.25; } #look .sub { color: var(--soft); }
 #look .sub { grid-column: 1; } #look header .btn:not(#close) { margin-top: 8px; color: var(--ink); }
-#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .many #tools { flex-direction: row; }
-#edit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .many #tools { flex-direction: row; } .many #tools .btn { padding: 4px 10px; font-size: 13px; }
+#edit { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 18px 0; border-bottom: 1px solid var(--line); overflow: auto; }
 #edit label { display: grid; gap: 3px; font-size: 12.5px; color: var(--soft); } .wide { grid-column: 1 / -1; }
 #edit :is(input, select, textarea) { width: 100%; color: var(--ink); font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
-#edit textarea { resize: vertical; min-height: 62px; } #edit .acts { display: flex; gap: 8px; align-items: center; } #edit .acts .btn:last-child { margin-left: auto; color: var(--bad); }
-#more { overflow: auto; max-height: 48%; flex: none; border-bottom: 1px solid var(--line); padding: 0 18px; }
+#edit textarea { resize: vertical; min-height: 62px; } #edit .acts { display: flex; gap: 8px; align-items: center; position: sticky; bottom: 0; padding: 2px 0 14px; background: var(--panel); } #edit .acts .btn:last-child { margin-left: auto; color: var(--bad); }
+#more { flex: 0 4 auto; overflow: auto; max-height: 48%; border-bottom: 1px solid var(--line); padding: 0 18px; } #more:not(:empty) { min-height: 44px; }
 #more details { border-top: 1px solid var(--line); padding: 9px 0; } #more details:first-child { border: 0; }
 #more summary { cursor: pointer; font-weight: 600; } #more summary i { font-style: normal; font-weight: 400; color: var(--tone, var(--soft)); }
 #more p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); } #more ul { margin: 4px 0 6px; padding-left: 18px; } #more li b { font-weight: 600; }
 .tick.talk { --tone: var(--chat); } .good { --tone: var(--good); } .bad { --tone: var(--bad); } .work { --tone: var(--work); } .check { --tone: var(--check); } .merge { --tone: var(--good); }
-#log { flex: 1; min-height: 0; overflow: auto; padding: 10px 18px 18px; font: 12.5px/1.5 var(--mono); }
+#log { flex: 1 1 110px; min-height: 64px; overflow: auto; padding: 10px 18px 18px; font: 12.5px/1.5 var(--mono); }
 .ev { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; padding: 2px 0; } .ev time { color: var(--soft); } .ev div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.tool div { color: var(--soft); } .ev.text div { font: 13.5px/1.5 system-ui, sans-serif; }
 .ev:is(.test, .review, .verify) div { color: var(--check); } .ev:is(.warn, .revise) div { color: var(--work); } .ev.out div { color: var(--soft); max-height: 190px; overflow: auto; border-left: 2px solid var(--line); padding-left: 9px; } .ev.error div { color: var(--bad); } .ev.done div { color: var(--good); }
@@ -139,6 +139,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .said.you { align-self: flex-end; max-width: 86%; background: var(--raise); padding: 8px 13px; border-radius: 14px 14px 4px 14px; max-height: 260px; overflow: auto; }
 .said ul { margin: 8px 0; padding: 0; list-style: none; white-space: normal; } .said li { padding: 6px 0; border-top: 1px solid var(--line); } .said li span { color: var(--soft); display: block; font-size: 13px; }
 .said .btn { margin: 4px 8px 4px 0; }
+.past { display: flex; align-items: center; gap: 12px; margin: 6px 0; font-size: 12.5px; color: var(--soft); } .past::before, .past::after { content: ""; flex: 1; border-top: 1px solid var(--line); } .onward { margin: 0; color: var(--soft); font-size: 13.5px; }
 .tick { font-size: 13px; color: var(--soft); border: 0; background: none; padding: 0 0 0 16px; text-align: left; position: relative; overflow-wrap: anywhere; }
 .tick::before { content: ""; position: absolute; left: 2px; top: .55em; width: 7px; height: 7px; border-radius: 50%; background: var(--tone, var(--line)); }
 button.tick:hover { color: var(--ink); }
@@ -157,7 +158,10 @@ button.tick:hover { color: var(--ink); }
 /* A question only you can answer stays in view until you do. */
 #asks { max-height: 60%; overflow: auto; flex: none; border-top: 1px solid var(--line); background: var(--raise); } #asks:empty { display: none; }
 #asks > div { padding: 12px 18px; } #asks > div + div { border-top: 1px solid var(--line); } #asks p { margin: 2px 0 8px; } #asks .btn { margin: 0 8px 0 0; } #asks .btn:not(.go) { background: var(--panel); } #asks textarea { width: 100%; margin: 8px 0; min-height: 58px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
-#asks summary { cursor: pointer; margin-bottom: 8px; color: var(--soft); } .diff { margin: 0 0 10px; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 0; font: 12px/1.55 var(--mono); } .diff div { padding: 0 10px; white-space: pre; width: max-content; min-width: 100%; }
+#asks summary { cursor: pointer; margin-bottom: 8px; color: var(--soft); } #asks > div:focus { outline: 2px solid var(--work); outline-offset: -2px; }
+.whom { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; } .whom b { flex: 1; min-width: 0; font-size: 15.5px; } .whom select { flex: 0 1 auto; min-width: 0; max-width: 55%; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 5px 8px; }
+.another input { width: 100%; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } .another small { display: block; margin-top: 9px; color: var(--soft); font-size: 12.5px; font-variant-numeric: tabular-nums; } .another details p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.another .acts { position: sticky; bottom: 0; margin: -8px -18px -12px; padding: 8px 18px 12px; background: linear-gradient(transparent, var(--raise) 8px); }  /* however long the rest is */ .diff { margin: 0 0 10px; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 0; font: 12px/1.55 var(--mono); } .diff div { padding: 0 10px; white-space: pre; width: max-content; min-width: 100%; }
 .diff .add { background: color-mix(in srgb, var(--good) 16%, transparent); } .diff .del { background: color-mix(in srgb, var(--bad) 14%, transparent); } .diff .at { color: var(--soft); }
 /* The project's versions, newest first. */
 #versions { width: min(760px, calc(100vw - 32px)); } #versions .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -171,7 +175,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 @media (max-width: 900px) {
   body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; gap: 8px 10px; } header > h1 { flex-basis: 55%; } #cost { display: none; }
   #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
-  #stage { flex: 0 1 45dvh; overflow: hidden; grid-template-rows: minmax(0, 1fr) auto auto; } #tools { position: static; flex-direction: row; padding: 0 10px 8px; background: var(--floor); } #tools:not(:has(button:not([hidden]))) { display: none; } #tools .btn { padding: 4px 10px; font-size: 13px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .player:not(#lead) { width: 122px; } .player:not(#lead) .now { display: none; } #look { position: fixed; z-index: 9; }
+  #stage { flex: 0 1 45dvh; overflow: hidden; grid-template-rows: minmax(0, 1fr) auto auto; } #tools { position: static; flex-direction: row; padding: 0 10px 8px; background: var(--floor); } #tools:not(:has(button:not([hidden]))) { display: none; } #tools .btn { padding: 4px 10px; font-size: 13px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .round:not(#lead) { width: 122px; } .round:not(#lead) .now { display: none; } #look { position: fixed; z-index: 9; }
 }
 @media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }  /* an iPhone zooms in on anything smaller */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
@@ -189,15 +193,19 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <div id="tip" role="status" hidden></div>
 <div id="stage">
   <div id="hall"><svg id="wires" aria-hidden="true"></svg><svg id="links" aria-hidden="true"></svg>
+    <div id="rank" hidden><span id="ranksays"></span><button class="btn" id="rankset" aria-haspopup="dialog">Choose</button></div><div id="ownhead" hidden>Led by the lead orchestrator itself</div>
     <div id="welcome" hidden><h2>What are we building?</h2><p>Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.</p></div>
+    <p id="how" hidden></p>
     <div id="players"></div></div>
-  <div id="tools"><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="headsnow" aria-haspopup="dialog" hidden>Orchestrators</button><button class="btn" id="history" hidden>Versions</button></div>
+  <div id="tools"><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="headsnow" aria-haspopup="dialog" hidden>Orchestrators</button><button class="btn" id="history" hidden>Versions</button><button class="btn" id="tidy" title="Put everyone back in their place" hidden>Tidy up</button></div>
   <div id="rail" hidden></div>
   <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><div class="sub"><button class="btn" id="askabout">Ask the orchestrator about this</button> <button class="btn" id="introduce">Have them talk it over</button><button class="btn" id="uses" aria-haspopup="dialog">Which agents may be used</button></div></header>
-    <form id="edit" hidden><label class="wide" id="rolebox"><span id="rolesays">Role</span><input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
+    <form id="edit" hidden><fieldset class="wide chips" id="ewho" hidden><legend id="ewhosays"></legend><div></div><p id="ewhonote"></p></fieldset>
+      <fieldset class="wide chips" id="elines" hidden><legend>Talks directly with, besides the lead orchestrator</legend><div></div></fieldset>
+      <label class="wide check" id="eheadbox" hidden><input type="checkbox" id="ehead"> Leads the other orchestrators and has the last word</label>
+      <label class="wide" id="rolebox"><span id="rolesays">Role</span><input id="erole" required maxlength="80" autocomplete="off" placeholder="Mobile developer"></label>
       <label>Runs on<select id="emodel"></select></label><label>Thinks<select id="eeffort"><option value="">as usual</option><option value="low">quickly</option><option value="medium">normally</option><option value="high">hard</option></select></label>
       <label class="wide">Brief<textarea id="ebrief" placeholder="What to focus on, what to avoid"></textarea></label>
-      <fieldset class="wide" id="ewho" hidden><legend id="ewhosays"></legend><div></div></fieldset><label class="wide check" id="eheadbox" hidden><input type="checkbox" id="ehead"> Leads the other orchestrators and has the last word</label>
       <div class="acts wide"><button class="btn go" id="esave">Save changes</button><button class="btn" type="button" id="eremove">Remove from the team</button></div></form>
     <div id="more"></div><div id="log"></div></aside>
   <section id="board" aria-label="Dashboard" hidden><div id="boardtop"><div id="boardtabs" role="tablist" aria-label="Views"></div><button class="btn" id="boardclose">Close</button></div><div id="boardmain" role="tabpanel"></div></section>
@@ -230,12 +238,14 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <dialog id="using" aria-labelledby="usingtitle"><form method="dialog"><h2 id="usingtitle">Agents that may be used</h2><p>Only these get work: as team members, stand-ins, second reviewers and testers. It stays like this for this project, and you can change it at any time.</p>
   <label id="useforbox" hidden>For<select id="usefor"></select></label><div id="uselist"></div><p id="usenote" role="alert"></p><div class="acts"><button class="btn go" id="usesave">Save</button><button class="btn" type="button" id="useall">Tick all</button><button class="btn last" id="usecancel">Cancel</button></div></form></dialog>
 <dialog id="heads" aria-labelledby="headstitle"><form method="dialog"><h2 id="headstitle">Orchestrators</h2><fieldset id="howmany"></fieldset><p id="headssay"></p>
-  <div id="headrows"></div><button class="btn" type="button" id="headadd"></button>
   <div id="headbox"><label for="headwho">Who leads the others</label><select id="headwho"></select><p id="headsays"></p></div>
+  <div id="headrows"></div><button class="btn" type="button" id="headadd"></button>
   <p id="headsnote" role="alert"></p><div class="acts"><button class="btn go" id="headsave">Save</button><button class="btn last">Cancel</button></div></form></dialog>
+<dialog id="assign" aria-labelledby="assignhead"><h2 id="assignhead"></h2><p id="assignsays"></p><div class="acts" id="assignacts"></div></dialog>
 <dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
 <script src="board.js"></script>
 <script src="leads.js"></script>
+<script src="stage.js"></script>
 <script src="event.js"></script>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
@@ -243,9 +253,9 @@ const kept = (where, name, value) => { try { const s = window[where + "Storage"]
 let token = kept("session", "agentos-key:" + invite) || invite
 const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", deciding: "work", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", deciding: "needs you", merging: "merging" }
-const doing = t => t.status === "merging" && S.queue?.indexOf(t.id) > 0 ? "in line to merge" : DOING[t.status]
-const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped" }
-let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, asked = [], greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", leaving = false, skew = 0, due = null, me = kept("local", "agentos-name") || ""
+const doing = t => t.status === "merging" && S.queue?.indexOf(t.id) > 0 ? "in line to merge" : t.status === "pending" && hoped().some(m => m.id === t.owner) ? "waits for a yes" : DOING[t.status]
+const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped", answered: "answered" }
+let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, asked = [], greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", repo = "", leaving = false, skew = 0, due = null, me = kept("local", "agentos-name") || ""
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null && k !== false)); return e }
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -257,6 +267,7 @@ const clock = () => Date.now() / 1000 + skew  // the host's: a teammate's comput
 const now = () => S.ended || clock()
 const task = id => S.tasks.find(t => t.id === id) || (S.integration?.id === id ? S.integration : null)
 const crew = () => S.team.filter(m => !m.gone)
+const toDecide = () => live && connected && may("approve") && !S.ended ? S.asks || [] : []  // what waits for whoever is at this window
 // Who can be hired, and whether the team can be changed right now.
 const models = () => lobby ? lobby.models : Object.fromEntries(Object.entries(S.agents).filter(([, a]) => a.state !== "offline").map(([n, a]) => [n, a.model]).concat(Object.entries(S.more || {})))
 const label = n => { const m = models()[n]; return m && m !== n ? `${n} (${m})` : n }
@@ -279,119 +290,28 @@ async function api(path, body) {
   return r.json()
 }
 const tell = text => { set($("notetext"), text); if (!$("note").open) $("note").showModal() }  // a browser may not show alert() inside the phone app
-const post = (kind, text = "") => api("/api/" + kind, { text }).catch(e => tell("That didn't reach the orchestrator: " + e.message))
+const post = (kind, text = "") => api("/api/" + kind, { text }).then(() => true, e => { tell("That didn't reach the orchestrator: " + e.message); return false })
+/** For buttons that count once. If it doesn't arrive, they can be pressed again. */
+const once = async (buttons, kind, text) => { for (const b of buttons) b.disabled = true; if (!await post(kind, text)) for (const b of buttons) b.disabled = false }
 
-/* ---- the stage ---- */
-const BARS = 44, BUCKET = 3  // a dial shows the last couple of minutes. Like on a clock, every moment has its own place, so marks stay where they are
-function player(id) {
-  let b = document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)
-  if (b) return b
-  b = el("button", "player"); b.dataset.id = id; if (id === "lead") b.id = "lead"; if (isLead(who_(id)) || id.startsWith("+")) b.classList.add("boss")
-  const s = svg("svg", { viewBox: "-50 -50 100 100" }); s.append(svg("circle", { class: "face", r: 33 }), svg("path", { class: "rest" }), svg("path", { class: "beat" }))
-  const dial = el("span", "dial", s, el("span", ""))
-  b.append(dial, el("span", "name"), el("span", "on"), el("span", "now")); b.onclick = () => id[0] === "+" ? headsOpen(+id.slice(1)) : open(id)
-  $("players").append(b); return b
-}
-function beats(b, id) {
-  const n = new Array(BARS).fill(0), at = t => Math.floor(t / BUCKET), t0 = at(now())
-  for (let i = events.length - 1; i >= 0; i--) { const k = at(events[i].t); if (t0 - k >= BARS) break; if (by(events[i]) === id) n[k % BARS]++ }
-  let on = "", off = ""
-  n.forEach((c, i) => { const a = -Math.PI / 2 + i / BARS * 2 * Math.PI, x = Math.cos(a), y = Math.sin(a), r = 38 + Math.min(12, c ? 3 + c * 2.2 : 0)
-    if (c) on += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}L${(x * r).toFixed(1)} ${(y * r).toFixed(1)}`; else off += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}l0 .01` })
-  b.querySelector(".beat").setAttribute("d", on); b.querySelector(".rest").setAttribute("d", off)
-}
-function places(n, W, H) {
-  if (W < 640) {  // narrow: small, in rows of up to three, orchestrator underneath
-    const per = n === 4 ? 2 : 3, rows = Math.ceil(n / per), row = 128, top = n ? rows * row + 12 : 196  // with nobody yet, the welcome is above it
-    return { h: Math.max(H, top + 156), d: 62, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, r * row + 12] } }
-  }
-  const two = n > 5, h = Math.max(H, two ? 640 : 500), lead = [W / 2, h - 236], out = two ? Math.ceil(n * .56) : n
-  const arc = (i, k, rx, ry, wide) => { const a = Math.PI / 2 + (k === 1 ? 0 : (.5 - i / (k - 1)) * wide); return [W / 2 + rx * Math.cos(a), lead[1] - ry * Math.sin(a)] }
-  const rx = Math.min(W / 2 - 100, 560), ry = lead[1] - 18
-  return { h, d: two ? 78 : 104, lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * .8)) : arc(i - out, n - out, rx * .66, ry * .42, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
-}
-function stage() {
-  const team = seated(), row = lineup(), open_ = vacant(), k = row.length + open_, lots = k > 1
-  const hall = $("hall"), W = hall.clientWidth, P = lots ? placesFor(team, k, W, hall.clientHeight) : places(team.length, W, hall.clientHeight), wires = $("wires"), sits = id => lots ? P.lead(row.indexOf(id)) : P.lead
-  $("players").style.height = P.h + "px"; wires.setAttribute("width", W); wires.setAttribute("height", P.h)
-  document.body.classList.toggle("many", lots)
-  const wholeCheck = S.status === "running" && S.tasks.length && S.tasks.every(t => !active(t) && t.status !== "pending")
-  for (const id of row) {
-    const lead = player(seat(id)), [x, y] = sits(id), own = S.tasks.filter(t => bossOf(t) === id), top = lots && id === headOf() ? 18 : 0, leadTasks = own.filter(t => ["testing", "reviewing"].includes(t.status)), on = modelOf(id)
-    const thinking = S.status === "planning" && id === LEAD || leadTasks.length || waiting && (!asked.length || asked.includes(id))
-    const last = events.findLast(e => e.lead && (e.kind === "tool" || e.kind === "text") && by(e) === seat(id)), talk = several() && talks().find(k => k.members.includes(id)), spoke = talk && talk.messages.findLast(x => x.from === id)
-    lead.style.cssText = `left:${x}px;top:${y - top}px;--d:${(P.big || 138) + top}px;width:${P.wide || 280}px`
-    lead.className = "player boss " + (S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" ? "work" : talk ? "chat" : thinking || S.status === "running" ? "check" : "")
-    const [big, small] = S.status === "running" ? wholeCheck ? ["", id === chair() ? "testing it all together" : "looking at its part"] : talk ? ["", "talking"] : leadTasks.length ? [leadTasks.length, leadTasks.every(t => t.status === "testing") ? "in testing" : "in review"] : talks().length && !S.tasks.some(active) && !several() ? [new Set(talks().flatMap(k => k.members)).size, "talking"] : [own.filter(active).length, "at work"] : ["", several() && S.status === "planning" && id !== LEAD ? "waiting" : SAYS[S.status]]
-    face(lead, big, small, titled(id), on ? `${on}${!lots ? S.agents[on] ? ", " + S.agents[on].model : "" : top && leadOf(id).area ? ", also " + leadOf(id).area : ""}` : lots ? "open: the first one chooses" : "", talk ? spoke ? line(spoke.text, 72) : "" : last && !S.ended ? line(last.text, 80) : "")
-    lead.title = several() && leadOf(id).instructions || ""; beats(lead, seat(id))
-  }
-  for (let i = 0; i < open_; i++) { const b = player("+" + (row.length + i)), [x, y] = P.lead(row.length + i); b.style.cssText = `left:${x}px;top:${y}px;--d:${P.big}px;width:${P.wide}px`; b.className = "player boss vacant"; face(b, "", "choose", `${capital(NTH[row.length + i + 1])} orchestrator`, "or the first one does") }
-  const ids = new Set([...row.map(seat), ...team.map(m => m.id), ...[...Array(open_).keys()].map(i => "+" + (row.length + i))])
-  document.querySelectorAll(".player").forEach(p => ids.has(p.dataset.id) || p.remove())
-  let wire = 0
-  team.forEach((m, i) => {
-    const [x, y] = P.at(i), mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), b = player(m.id), next = mine.filter(t => t.status === "pending")
-    const doneAll = mine.length && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
-    const tone = t ? TONE[t.status] : broke ? "bad" : doneAll ? "good" : ""
-    b.style.cssText = `left:${x}px;top:${y}px;--d:${P.d}px`; b.className = "player " + tone
-    const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id)
-    const s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
-    face(b, s ? span(now() - s.start) : doneAll ? "✓" : "", t ? doing(t) : broke ? "stuck" : doneAll ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free", m.role, model + (a && a.state !== "ready" ? `, ${a.state}` : ""),
-      t ? t.status === "running" ? line(events.findLast(e => e.task === t.id && by(e) === m.id)?.text || t.title, 60) : t.title : next.length && next[0].depends_on.length ? "after " + next[0].depends_on.join(", ") : next.length ? "next: " + next[0].title : "")
-    if (talk) { b.className = "player chat"; face(b, "", "talking", m.role, model, spoke ? line(spoke.text, 110) : "about: " + line(talk.topic, 60)) }
-    b.title = m.instructions; beats(b, m.id)
-    // From under the agent's name to whoever leads it, whose dial covers the end.
-    for (const boss of ledBy(m)) {
-    const at = sits(boss), from = [x, y + b.offsetHeight + 5], to = [at[0], at[1] + (P.big || 138) / 2], bend = lots ? [from[0], (from[1] + to[1]) / 2 + 20] : [(from[0] + to[0]) / 2 + (from[0] - to[0]) * .2, Math.max((from[1] + to[1]) / 2 + 24, from[1])]
-    const d = `M${from}Q${bend} ${to}`, back = (sentBack[m.id] || 0) > Date.now()
-    let g = wires.children[wire++]; if (g?.tagName === "circle") { wires.replaceChildren(); g = null } if (!g) { g = svg("g", {}); g.append(svg("path", {}), svg("path", {})); wires.append(g) }
-    const cls = talk || t && bossOf(t) !== boss ? "" : back ? "back" : t ? tone : doneAll ? "fin" : ""
-    g.children[0].setAttribute("d", d); g.children[1].setAttribute("d", d); g.children[0].setAttribute("class", cls); g.children[1].setAttribute("class", "flow " + cls)
-    }
-  })
-  // Whoever is talking is joined up, dial to dial.
-  const links = $("links"), at = id => { const i = team.findIndex(m => m.id === id); return row.includes(id) ? [...sits(id), P.big || 138] : i < 0 ? null : [...P.at(i), P.d] }, arcs = []
-  links.setAttribute("width", W); links.setAttribute("height", P.h)
-  for (const k of talks()) { const who = k.members.map(at).filter(Boolean).sort((a, b) => a[0] - b[0]); who.slice(1).forEach((b, i) => { const a = who[i], y = Math.min(a[2], b[2]) / 2, r = y * .72
-    // Level: over the top. Otherwise up from the lower dial and in at the side of the higher one, clear of its name.
-    const [lo, hi] = a[1] > b[1] ? [a, b] : [b, a], side = Math.sign(lo[0] - hi[0]) || 1
-    arcs.push(lo[1] - hi[1] < 40 ? `M${a[0] + r * .7} ${a[1] + y - r * .7}Q${(a[0] + b[0]) / 2} ${Math.max(4, hi[1] - 20)} ${b[0] - r * .7} ${b[1] + y - r * .7}` : `M${lo[0]} ${lo[1] + y - r}Q${lo[0]} ${hi[1] + y} ${hi[0] + side * r} ${hi[1] + y}`) }) }
-  if (links.dataset.d !== arcs.join()) { links.dataset.d = arcs.join(); links.replaceChildren(...arcs.flatMap(d => [svg("path", { d }), svg("path", { d, class: "flow" })])) }
-  // Whoever leads the others is joined to each of them.
-  if (lots && headOf() && row.length > 1) for (const id of row.filter(i => i !== headOf())) {
-    const a = sits(headOf()), b = sits(id), side = Math.sign(b[0] - a[0]), y = a[1] + P.big / 2, d = Math.abs(a[1] - b[1]) > 5 || Math.abs(row.indexOf(id) - row.indexOf(headOf())) > 1 && W >= 640 ? `M${a[0]} ${y + P.big * .3}Q${(a[0] + b[0]) / 2} ${b[1] + P.big / 2 + 40} ${b[0]} ${b[1] + P.big / 2}` : `M${a[0]} ${y}H${b[0] - side * P.big * .36}`
-    let g = wires.children[wire++]; if (g?.tagName !== "g") { const n = svg("g"); n.append(svg("path"), svg("path")); g ? g.replaceWith(n) : wires.append(n); g = n }
-    for (const p of g.children) p.setAttribute("d", d); g.children[0].setAttribute("class", "rank"); g.children[1].setAttribute("class", "flow")
-  }
-  while (wires.children.length > (wire || 7)) wires.lastChild.remove()
-  // Nobody hired yet: empty seats.
-  wires.classList.toggle("busy", S.status === "planning")
-  if (!team.length && wires.children.length !== 7 || wires.dataset.at !== W + "," + P.h) { wires.dataset.at = W + "," + P.h; if (!team.length) wires.replaceChildren(...[...Array(7).keys()].map(i => {
-    const low = sits(LEAD)[1], a = Math.PI * (.93 - i * .86 / 6), R = Math.min(W / 2 - 60, 520), c = svg("circle", { r: 24, cx: W / 2 + R * Math.cos(a), cy: low + 40 - (low - 20) * Math.sin(a) * (W < 640 ? .5 : 1) }); return c })) }
-  document.querySelectorAll(".player").forEach(p => p.setAttribute("aria-expanded", p.dataset.id === look))
-}
-function face(b, big, small, name, on, doing) {
-  const c = b.querySelector(".dial > span"), key = big + "|" + small
-  if (c.dataset.key !== key) { c.dataset.key = key; c.replaceChildren(String(big), el("small", "", small)) }
-  set(b.querySelector(".name"), name); set(b.querySelector(".on"), on); set(b.querySelector(".now"), doing || "")
-}
 function rail() {
   $("rail").hidden = !S.tasks.length
-  $("rail").replaceChildren(...S.tasks.map(t => {
+  const stop = t => {
     const tests = t.tests?.paths.length ? `, ${t.tests.cases.length} test${t.tests.cases.length === 1 ? "" : "s"}` : ""
     const b = el("button", "stop " + shade(t), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
     if (!S.ended && S.critical?.length > 1 && S.critical.includes(t.id)) { b.classList.add("crit"); b.title = "On the longest chain of work that depends on each other, so it decides when everything is done" }
-    b.onclick = () => open(t.owner, t.id); return b
-  }), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")))
+    const i = b.lastChild; i.title = i.textContent; b.onclick = () => open(t.owner, t.id); return b
+  }
+  const legs = several() ? lineup().map(id => [id, S.tasks.filter(t => bossOf(t) === id)]).filter(([, own]) => own.length) : []
+  $("rail").replaceChildren(...legs.length ? legs.map(([id, own]) => { const d = el("div", "leg", el("span", "", titled(id)), ...own.map(stop)); d.style.cssText = `flex: ${own.length} 0 ${own.length * 118}px; max-width: ${own.length * 220}px`; return d }) : S.tasks.map(stop), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")))
 }
 
 /* ---- a closer look ---- */
-function open(id, tid = "") { if (look !== id) $("edit").dataset.for = ""; look = look === id && !tid ? null : id; openTask = tid; logged = 0; $("log").replaceChildren(); drawn = ""; draw(); if (look) $("close").focus({ preventScroll: true }) }
+function open(id, tid = "") { if (!tid && question(S.asks?.find(a => a.member === id)?.id)) return; if (look !== id) $("edit").dataset.for = ""; look = look === id && !tid ? null : id; openTask = tid; logged = 0; $("log").replaceChildren(); drawn = ""; draw(); if (look) $("close").focus({ preventScroll: true }) }
 function shut() { const id = look || "lead"; look = null; drawn = ""; draw(); document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)?.focus() }
 function closer() {
   const boss = !!look && isLead(who_(look)) && heads().includes(who_(look)), id = who_(look), many = several(), m = boss ? null : S.team.find(m => m.id === look), adding = look === "+"; if (look && !boss && !adding && !m) look = null
-  if (adding && !editable()) look = null
+  if (adding && !editable() || m?.asked && m.asked !== "open") look = null
   $("look").hidden = !look; if (!look) return
   // Fill the form when it opens, not on every update, or it would undo what's being typed.
   const mine = id === LEAD ? { ...(lobby ? lobby.leader : S.lead), agent: S.orchestrator } : boss ? { ...leadOf(id), agent: modelOf(id) } : m
@@ -405,7 +325,7 @@ function closer() {
   form.hidden = !able; if (!able) form.dataset.for = ""
   $("esave").textContent = adding ? "Add to the team" : "Save changes"; $("eremove").hidden = boss ? id === LEAD : adding || crew().length < 2 && S.status !== "idle"; set($("eremove"), boss ? "Remove this orchestrator" : "Remove from the team"); $("log").hidden = adding || S.status === "idle"
   set($("who"), adding ? "Add an agent" : m ? m.role : titled(id))
-  set($("what"), adding ? `${many ? "Whoever leads them" : "The orchestrator"} finds work for them and checks everything they do.` : m ? [m.agent, m.effort && m.effort + " effort", many ? `${ledBy(m).length > 1 ? "shared by" : "led by"} the ${listed(ledBy(m).map(called))}` : "takes orders only from the orchestrator"].filter(Boolean).join(", ") : many ? leadSays(id) : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything.${limit().length ? ` May only use ${limit().join(", ")}.` : ""}`)
+  set($("what"), adding ? `${many ? "Whoever leads them" : "The orchestrator"} finds work for them and checks everything they do.` : m?.asked ? `${m.agent}. ${wish(S.asks.find(a => a.member === m.id))}` : m ? [m.agent, m.effort && m.effort + " effort", many ? `${ledBy(m).length > 1 ? "shared by" : "led by"} the ${listed(ledBy(m).map(called))}` : "takes orders only from the orchestrator"].filter(Boolean).join(", ") : many ? leadSays(id) : `${S.orchestrator || "not chosen yet"}: designs the team, tests and reviews everything.${limit().length ? ` May only use ${limit().join(", ")}.` : ""}`)
   $("uses").hidden = !boss || !able
   $("introduce").hidden = !m || m.gone || !canTalk(); $("askabout").hidden = !m || !live || S.status === "idle"
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
@@ -425,18 +345,26 @@ function closer() {
 }
 /** What an orchestrator does, where there are several. */
 function leadSays(id) {
-  const x = leadOf(id), only = x.only?.length ? x.only : limit()
-  return `${modelOf(id) || "Model still open"}: ${id === LEAD ? "makes the plan, " : ""}${x.area ? `leads ${x.area}, ` : ""}${id === headOf() ? "leads the others and has the last word." : "tests and reviews the work in its part."}${only.length ? ` Its agents may only run on ${only.join(", ")}.` : ""}`
+  const x = leadOf(id), only = x.only?.length ? x.only : limit(), top = headOf(), also = direct(id)
+  return `${modelOf(id) || "Model still open"}: ${id === LEAD ? "makes the plan, " : ""}${id === top ? "leads the other orchestrators and has the last word." : `leads ${x.area || "a part of the project"}, tests and reviews the work there.`}${top && id !== top ? ` Talks to the lead orchestrator${also.length ? `, and directly to the ${listed(also.map(called))}` : ""}.` : ""}${only.length ? ` Its agents may only run on ${only.join(", ")}.` : ""}`
 }
-/** In the panel: who leads this agent, or which agents this one leads. */
+/** In the panel: who leads this agent, or which agents this one leads. And, below a lead orchestrator, whom else this one talks with. */
 function under(boss, id, m) {
-  const box = $("ewho"), more = several() && (boss ? crew().length > 0 : true); box.hidden = !more; $("eheadbox").hidden = !(boss && several()); $("ehead").checked = boss && id === headOf(); $("ehead").dataset.was = $("ehead").checked ? 1 : ""
-  if (!more) return box.lastChild.replaceChildren()
-  set($("ewhosays"), boss ? "Its agents. One that others lead too is shared" : lobby ? "Led by. Leave it open and the plan decides" : "Led by. More than one share it")
-  const has = boss ? m => (m.leads || (lobby ? [] : [LEAD])).includes(id) : i => m ? lobby ? !!m.leads?.includes(i) : ledBy(m).includes(i) : !lobby && i === chair()
-  box.lastChild.replaceChildren(...(boss ? crew() : heads()).map(x => { const c = el("input"), also = boss && ledBy(x).filter(i => i !== id && (!lobby || x.leads)); c.type = "checkbox"; c.value = boss ? x.id : x; c.checked = has(x)
-    return el("label", "check", c, ` ${boss ? x.role : titled(x)}`, also?.length ? el("i", "", `${ledBy(x).includes(id) && c.checked ? "also " : ""}led by the ${listed(also.map(called))}`) : null) }))
-  box.dataset.was = ticked()
+  const box = $("ewho"), top = headOf(), many = several(), more = many && (!boss || crew().length > 0), lines = $("elines"), others = boss && many && top && id !== top ? heads().filter(i => i !== id && i !== top) : []
+  const chip = (value, text, on, title = "") => { const c = el("input"), l = el("label", "", c, text); c.type = "checkbox"; c.value = value; c.checked = on; c.dataset.was = on ? 1 : ""; l.title = title; return l }
+  $("eheadbox").hidden = !(boss && many); $("ehead").checked = boss && id === top; $("ehead").dataset.was = $("ehead").checked ? 1 : ""
+  lines.hidden = !others.length; lines.querySelector("div").replaceChildren(...others.map(i => chip(i, titled(i), direct(id).includes(i))))
+  box.hidden = !more; if (!more) return box.querySelector("div").replaceChildren()
+  const free = workers().sort((a, b) => crewOf(a).length - crewOf(b).length)[0]  // whoever has the fewest gets the next one, unless you say so
+  set($("ewhosays"), boss ? "Its agents" : "Led by")
+  box.querySelector("div").replaceChildren(...boss ? crew().map(x => { const led = certain(x) ? ledBy(x) : []; return chip(x.id, x.role, led.includes(id), led.length ? `Led by the ${listed(led.map(called))}` : "The plan decides who leads it") })
+    : [...new Set([...workers(), ...heads()])].map(i => chip(i, titled(i), m ? certain(m) && ledBy(m).includes(i) : newFor ? i === newFor : !lobby && i === free)))
+  box.dataset.was = ticked(); box.onchange = () => set($("ewhonote"), ledNote(boss, id)); box.onchange()
+}
+function ledNote(boss, id) {
+  const n = ticked().split(",").filter(Boolean).length
+  if (boss) return id === headOf() ? n ? "These get their work straight from the lead orchestrator." : "None of its own: it leads the other orchestrators, and they lead the agents." : "An agent that others lead too is shared."
+  return n > 1 ? "Shared: each of them gives it work, and checks that." : n ? "" : lobby ? "Left open, the plan decides." : "Somebody has to lead it."
 }
 const ticked = () => [...$("ewho").querySelectorAll("input:checked")].map(c => c.value).join()
 function log() {
@@ -456,11 +384,12 @@ const canTalk = () => running() && crew().length > 1
 function letter(e) {
   const body = el("p", "", e.text), names = e.files, long = e.text.length > 340 || e.text.split("\n").length > 6, kids = [body]
   if (long) { body.className = "cut"; const b = el("button", "all", "Show all"); b.onclick = () => { b.textContent = body.classList.toggle("cut") ? "Show all" : "Show less" }; kids.push(b) }
-  const d = el("div", "mail" + (e.talk ? " talk" : ""), el("div", "head", el("span", "", el("b", "", e.sender === "you" ? person(e.by || "") : name(e.sender)), " to " + e.to.map(name).join(", ")), el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 5))), ...kids, clips(names))
+  const d = el("div", "mail" + (e.talk ? " talk" : ""), el("div", "head", el("span", "", el("b", "", e.sender === "you" ? person(e.by || "") : e.says ? capital(e.says) : name(e.sender)), " to " + e.to.map(name).join(", ")), el("time", "", new Date(e.t * 1000).toTimeString().slice(0, 5))), ...kids, clips(names))
   d.dataset.who = [e.sender, ...e.to].join(" "); return d
 }
 function mail() {
   const box = $("mail"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, add = [], only = $("only")
+  if (!mailed && S.goal) for (const r of S.earlier || []) { let t = r.t; for (const x of past(r)) add.push(letter({ sender: x.you ? "you" : LEAD, says: x.name, by: x.by, to: [x.you ? LEAD : "you"], text: x.text, files: x.files, t: t = x.t || t })); add.push(over_(r)) }
   if (!mailed && S.goal) add.push(letter({ sender: "you", by: S.by || "", to: ["orchestrator"], ...goal(), t: S.created }))
   for (const e of events.slice(mailed)) {
     if (e.kind === "msg") add.push(letter(e))
@@ -469,9 +398,9 @@ function mail() {
   }
   if (S.goal) mailed = events.length || (add.length ? .5 : 0)
   box.append(...add); while (box.childElementCount > 1000) box.firstChild.remove()
-  const who = ["", ...heads(), ...S.team.map(m => m.id)]
+  const who = ["", ...heads(), ...S.team.filter(m => !m.asked).map(m => m.id)]
   if (only.dataset.for !== who.map(name).join()) { const v = only.value; only.dataset.for = who.map(name).join(); only.replaceChildren(...who.map(w => new Option(w ? name(w) : "all messages", w))); only.value = who.includes(v) ? v : "" }
-  for (const d of box.children) d.hidden = !!only.value && !d.dataset.who.split(" ").some(w => w === only.value || w === "everyone")
+  for (const d of box.children) d.hidden = !!only.value && !d.dataset.who?.split(" ").some(w => w === only.value || w === "everyone")
   if (add.length && stick) box.scrollTop = box.scrollHeight
 }
 function showAll(on) {
@@ -482,8 +411,11 @@ function showAll(on) {
 /* ---- the conversation ---- */
 const clips = names => names?.length ? el("div", "clips", ...names.map(n => el("span", "", el("b", "", n)))) : null
 // What the first message said, and what was attached to it. The rest of that line is for the agents.
-const goal = () => { const [text, list] = S.goal.split("\n\nLater request from the user:")[0].split(/\n\nAttached files\. Open them\.[^\n]*:\n(?=- \.agentos\/files\/)/); return { text, files: (list || "").split("\n").filter(Boolean).map(l => l.slice(l.lastIndexOf("/") + 1)) } }
+const goal = (from = S.goal) => { const [text, list] = from.split("\n\nLater request from the user:")[0].split(/\n\nAttached files\. Open them\.[^\n]*:\n(?=- \.agentos\/files\/)/); return { text, files: (list || "").split("\n").filter(Boolean).map(l => l.slice(l.lastIndexOf("/") + 1)) } }
 const spoke = (by, text, files) => { const d = said("you", text, clips(files)); if (!mine(by)) d.prepend(el("b", "", person(by))); return d }
+/** What was asked, said and done in an earlier run, for either list. */
+const past = r => [{ you: true, by: r.by || "", ...goal(r.goal), t: r.t }, ...r.chat.map(c => ({ ...c, you: c.who === "you", by: c.by || "", text: c.text.replace(ADDRESSED, "") })), ...r.result ? [{ text: r.result, name: r.name }] : []]
+const over_ = r => el("div", "past", capital(SAYS[r.status] || r.status) + (r.landed ? `, ${r.landed}` : ""))
 const said = (who, ...kids) => el("div", "said " + (who === "you" ? "you" : "them"), who !== "you" && el("b", "", titled(who)), ...kids)
 // "@backend: why?" says whom it is for. Without that it's for the lead orchestrator, or for all of them if they are equals.
 const ADDRESSED = /^(?:@[\w-]+[:,]?\s*)+/
@@ -494,10 +426,12 @@ function people() {
   return several() ? lineup().flatMap(id => [el("li", "boss", titled(id), el("span", "", [modelOf(id), id === headOf() && leadOf(id).area].filter(Boolean).join(", "))), ...crewOf(id).map(m => one(m, id))]) : crew().map(m => one(m))
 }
 function plan() {
-  const go = el("button", "btn go", "Start the team"); go.onclick = () => { go.disabled = true; post("approve") }
+  const go = el("button", "btn go", "Start the team"); go.onclick = () => { once([go], "approve"); follow() }
   return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)), several() && el("p", "", "Before the work starts, the orchestrators go through how their parts fit together."),
-    el("div", "ask", go, "or tell me what to change. Click an agent to edit it.", holdAll()))
+    el("div", "ask", go, "or tell me what to change. " + (several() ? "Click anyone to change them, or drag an agent into another orchestrator's box." : "Click an agent to edit it."), holdAll()))
 }
+/** To the end, and from there on along with whatever comes. */
+const follow = () => { for (const id of ["feed", "mail"]) $(id).scrollTop = $(id).scrollHeight }
 function contest() { const b = el("button", "btn contest", "At a hackathon? Set it up first"); b.onclick = () => boardOpen("hackathon"); return el("div", "", b) }
 function says(t, text) {
   text = line(text); if (!t) return text[0].toUpperCase() + text.slice(1)
@@ -505,7 +439,7 @@ function says(t, text) {
 }
 function feed() {
   const box = $("feed"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, add = []
-  if (!greeted && S.goal) add.push(spoke(S.by || "", goal().text, goal().files))
+  if (!greeted && S.goal) add.push(...(S.earlier || []).flatMap(r => [...past(r).map(x => { if (x.you) return spoke(x.by, x.text, x.files); const d = said("orchestrator", x.text); set(d.querySelector("b"), capital(x.name || LEAD)); return d }), over_(r)]), spoke(S.by || "", goal().text, goal().files))
   if (!greeted && lobby && !S.goal) add.push(said("orchestrator", `Hi. I'll lead the work in ${lobby.repo}. Describe what you want: what it does, who it's for, how long we have. I'll come back with a team and a plan before anything starts.`, contest()))
   for (const e of events.slice(fed)) {
     if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(you ? spoke(e.by || "", named_(e.text.slice(5)).length ? `To ${listed(named_(e.text.slice(5)).map(i => several() && isLead(i) ? "the " + called(i) : name(i)))}: ${e.text.slice(5).replace(ADDRESSED, "")}` : e.text.slice(5), e.files) : said(e.boss || LEAD, e.text.slice(14))); waiting = you; if (you) asked = sentTo(e.text.slice(5)).flatMap(i => i === "all" ? heads() : i) }
@@ -522,6 +456,7 @@ function feed() {
   }
   fed = events.length; greeted = true
   box.append(...add); while (box.childElementCount > 800) box.firstChild.remove()
+  const next = box.querySelector(".onward"), on_ = lobby && S.goal && S.ended; if (!on_) next?.remove(); else if (!next || add.length) box.append(next || el("p", "onward", "Say what's next whenever you like. The orchestrator picks the team for it, and everyone hears the whole story before they start."))
   for (const b of box.querySelectorAll(".contest")) b.hidden = !!due || $("ends").disabled
   const asks = [...box.querySelectorAll(".ask")]; asks.forEach((a, i) => a.hidden = !(live && may("approve") && S.status === "approval" && i === asks.length - 1))
   if (S.status === "approval") { const list = [...box.querySelectorAll(".team")].at(-1), new_ = people(); if (list && list.textContent !== new_.map(x => x.textContent).join("")) list.replaceChildren(...new_) }
@@ -529,16 +464,37 @@ function feed() {
 }
 
 /* ---- what only you can decide ---- */
+/** Takes you to a question, if there is one with this id that you can answer. */
+function question(id) {
+  const d = [...$("asks").children].find(d => d.dataset.id === id); if (!d) return false
+  d.scrollIntoView({ block: "nearest" }); d.tabIndex = -1; d.focus({ preventScroll: true }); return true
+}
+/** Who wants another agent and why, for those who can only watch. */
+const wish = a => a ? `The ${called(a.boss)} asks for this agent${a.why ? ": " + a.why : "."}` : ""
+/** What happens if nobody answers, and when. */
+const until_ = a => a.turn ? `The ${called(a.turn)} is deciding now. If you're quicker, your answer counts.` : a.until ? `If you don't answer, the ${called(a.then)} decides in ${clock_(Math.max(0, Math.ceil(a.until - clock())))}. Everything else goes on meanwhile.` : "Only this work waits for your answer. Everything else goes on."
+/** Another agent, which an orchestrator can't add by itself. */
+function another(a) {
+  const m = S.team.find(m => m.id === a.member) || {}, only = leadOf(a.boss).only || [], on = el("select"), word = el("input"), yes = el("button", "btn go", "Add it"), no = el("button", "btn", "Don't add it"), own = S.tasks.filter(t => t.owner === m.id), takes = a.takes.map(task).filter(Boolean)
+  const reply = ok => once([yes, no], "answer", JSON.stringify({ id: a.id, ok, text: word.value.trim(), model: on.value }))
+  on.replaceChildren(...[...new Set([m.agent, ...Object.keys(models()).filter(n => allows(n) && (!only.length || only.includes(n)))])].map(n => new Option(n, n))); on.ariaLabel = "What it runs on"
+  word.placeholder = word.ariaLabel = "Anything to tell them? (optional)"; word.maxLength = 4000; yes.onclick = () => reply(true); no.onclick = () => reply(false); word.onkeydown = e => { if (e.key === "Enter") e.preventDefault() }
+  const work = el("details", "", el("summary", "", `What it would do: ${listed([...own.map(t => t.title), ...takes.map(t => `${t.title} (now with the ${name(t.owner)})`)])}`), ...own.map(t => el("p", "", el("b", "", t.title), "\n" + t.prompt)), m.instructions && el("p", "", el("b", "", "Its brief"), "\n" + m.instructions))
+  return el("div", "another", el("b", "", `The ${called(a.boss)} asks for another agent`), el("div", "whom", el("b", "", m.role), on), a.why && el("p", "", a.why), work, word, el("div", "acts", yes, no, el("small", "until")))
+}
 function asks() {
-  const box = $("asks"), able = live && connected && may("approve") && !S.ended, list = able ? S.asks || [] : [], key = list.map(a => a.id).join()
-  if (box.dataset.for === key) return  // or it would undo what's being typed
+  const box = $("asks"), list = toDecide(), key = list.map(a => a.id).join()
+  document.body.classList.toggle("asking", list.length > 0)
+  if (box.dataset.for !== key) questions(box, list, key)  // only then, or it would undo what's being typed
+  for (const a of list) { const e = a.kind === "agent" && [...box.children].find(d => d.dataset.id === a.id)?.querySelector(".until"); if (e) set(e, until_(a)) }
+}
+function questions(box, list, key) {
   box.dataset.for = key
-  const feed = $("feed"), stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60
-  if (stick) requestAnimationFrame(() => feed.scrollTop = feed.scrollHeight)
   box.replaceChildren(...list.map(a => {
     const old = [...box.children].find(d => d.dataset.id === a.id); if (old) return old
+    if (a.kind === "agent") { const d = another(a); d.dataset.id = a.id; return d }
     const t = task(a.task), yes = el("button", "btn go", "Merge it"), no = el("button", "btn", a.hold ? "Ask for changes" : "Resolve it differently"), how = el("textarea"), send = el("button", "btn", "Send it back")
-    const reply = (ok, text = "") => { yes.disabled = no.disabled = send.disabled = true; post("answer", JSON.stringify({ id: a.id, ok, text })) }
+    const reply = (ok, text = "") => once([yes, no, send], "answer", JSON.stringify({ id: a.id, ok, text }))
     how.placeholder = a.hold ? "What should change?" : "What should it keep, and what should change?"; how.setAttribute("aria-label", how.placeholder); how.hidden = send.hidden = true
     yes.onclick = () => reply(true); send.onclick = () => reply(false, how.value); no.onclick = () => { no.hidden = true; how.hidden = send.hidden = false; how.focus() }
     const diff = el("details", "", el("summary", "", a.hold ? `What it changes: ${a.files.length} file${a.files.length === 1 ? "" : "s"}` : "How it was resolved"), el("div", "diff", ...a.diff.split("\n").filter(l => l && !/^(--- a\/|--- .*\(both|index |new file|deleted file|\\ No newline|\+\+\+ \/dev|--- \/dev|similarity|rename )/.test(l)).filter((l, i, all) => !l.startsWith("diff --git") || !all[i + 1]?.startsWith("+++ ")).map(l => /^(\+\+\+ |diff --git)/.test(l) ? el("div", "file", l.replace(/^\+\+\+ (b\/)?/, "").replace(/^diff --git a\/.* b\//, "")) : el("div", l[0] === "+" ? "add" : l[0] === "-" ? "del" : l[0] === "@" ? "at" : "", l))))
@@ -587,10 +543,11 @@ function versions() {
 
 function draw() {
   if (!S) return
+  if (lobby && S.status === "idle") Object.assign(S, { orchestrator: lobby.lead, team: lobby.team, lead: lobby.crew.lead, leads: lobby.crew.leads, head: lobby.crew.head, lines: lobby.crew.lines })
   asks(); versions(); boardDraw()
   $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, and this page keeps trying. If sharing was stopped, ask for a new link.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
   set($("goal"), S.goal ? line(goal().text, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = goal().text
-  document.title = (S.status === "approval" ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS")
+  document.title = (S.status === "approval" || toDecide().length ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS")
   $("pretend").hidden = !(S.simulated || lobby?.simulated)
   const idle = S.status === "idle", listening = live && connected && may("chat") && (!S.ended || !!lobby)
   stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
@@ -603,11 +560,10 @@ function draw() {
   $("share").hidden = !share; set($("share"), !share || share.mode === "off" ? "Share" : share.error ? "Share again" : "Shared"); sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
-  $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; $("welcome").hidden = !idle || lobby?.team.length
+  $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; 
   $("text").disabled = $("send").disabled = $("clip").disabled = !listening
   $("text").placeholder = role === "watch" ? "You're watching" : !may("chat") ? `${host} hasn't given you permission to write` : !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
-  set($("welcome").querySelector("p"), vacant() || several() ? "Tell the first orchestrator. It divides the work, and each of the others leads its own part, checks it and answers you about it." : "Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.")
-  set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? "Led by" : running() && several() ? "Goes to" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
+  set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? lobby.crew.many === 1 || !lobby.crew.leads.length && !lobby.crew.many ? "Led by" : "Planned by" : running() && several() ? "Goes to" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
   const from = $("from"), more = several(), first = more && headOf(), able = ["", ...more ? first ? ["all", ...heads().filter(i => i !== first)] : heads() : [], ...crew().map(m => m.id)], says = w => w === "all" || !w && more && !first ? "all orchestrators" : w && !isLead(w) ? name(w) : "the " + called(w || first || LEAD)
   from.hidden = !(more ? running() : canAsk()); from.setAttribute("aria-label", more ? "Who it goes to" : "Who replies")
   if (from.dataset.for !== able.map(says).join()) { const v = from.value; from.dataset.for = able.map(says).join(); from.replaceChildren(...able.map(w => new Option(says(w), w))); from.value = able.includes(v) ? v : "" }
@@ -619,12 +575,12 @@ function draw() {
   $("use").hidden = !lobby || !may("team"); set($("use"), limit().length ? "only " + limit().join(", ") : "any agent")
   const crews = $("crews"), saved = JSON.stringify(lobby?.templates || []); crews.hidden = !lobby || !lobby.templates?.length || !may("team") || !!S.goal && !idle
   if (crews.dataset.for !== saved) { crews.dataset.for = saved; crews.replaceChildren(new Option("start with a team", ""), ...(lobby?.templates || []).map(t => { const o = new Option(`${t.name} (${t.size})`, t.id); o.title = t.about; return o }), new Option("no team", "-")) }
-  if (lobby && idle) Object.assign(S, { orchestrator: lobby.lead, team: lobby.team, lead: lobby.crew.lead, leads: lobby.crew.leads, head: lobby.crew.head })
-  $("all").hidden = idle; $("add").hidden = !editable()
+  $("welcome").hidden = !idle || several() || !!lobby?.team.length
+  document.body.classList.toggle("over", !!lobby && !idle); $("all").hidden = idle; $("add").hidden = !editable()
   feed(); mail()
   $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? (several() ? "The first orchestrator" : "Orchestrator") + " is designing the team" : several() && asked.filter(isLead).length > 1 ? "The orchestrators are thinking" : (several() && isLead(asked[0]) ? titled(asked[0]) : "Orchestrator") + " is thinking")
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
-  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.leads, S.head, S.lead, S.orchestrator, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), look, openTask, live, S.status, connected])
+  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.leads, S.head, S.lines, S.lead, S.orchestrator, !lobby, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), look, openTask, live, S.status, connected])
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
   stage(); log()
 }
@@ -632,7 +588,7 @@ async function poll() {
   try {
     const turn = shareturn, d = await api("/api/state?since=" + events.length)
     if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; asked = []; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
-    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
+    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; repo = d.repo || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
     if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = $("clip").disabled = true; return }
@@ -696,11 +652,15 @@ $("askabout").onclick = () => { $("text").value = `About the ${$("who").textCont
 $("welcome").prepend(document.querySelector(".mark").cloneNode(true))
 $("all").onclick = () => showAll($("mail").hidden); $("only").onchange = () => { mail(); $("mail").scrollTop = $("mail").scrollHeight }
 $("introduce").onclick = () => { $("text").value = `Have the ${$("who").textContent} talk it over with whoever they need to: `; $("text").focus() }
-$("add").onclick = () => { open("+"); $("erole").focus() }
+$("add").onclick = () => hire()
+// Both lists stay at their end if they were there, also when something else needs the room.
+for (const id of ["feed", "mail"]) { const box = $(id); let low = true
+  box.addEventListener("scroll", () => low = box.scrollHeight - box.scrollTop - box.clientHeight < 60, { passive: true }); new ResizeObserver(() => { if (low) box.scrollTop = box.scrollHeight }).observe(box) }
 $("edit").onsubmit = async e => { e.preventDefault(); const adding = look === "+"
   const boss = !adding && heads().includes(who_(look)), id = who_(look), who = $("ewho").hidden || ticked() === $("ewho").dataset.was && !adding ? null : ticked().split(",").filter(Boolean), top = $("ehead")
   if (who && !boss && !lobby && !who.length) return tell("Somebody has to lead this agent. Tick at least one orchestrator.")
   if (boss && !$("eheadbox").hidden && top.checked !== !!top.dataset.was) await post("team", JSON.stringify({ op: "head", id: top.checked ? id : "none" }))
+  if (boss) for (const c of $("elines").hidden ? [] : $("elines").querySelectorAll("input")) if (c.checked !== !!c.dataset.was) await post("team", JSON.stringify({ op: "line", ids: [id, c.value], on: c.checked }))
   await post("team", JSON.stringify({ op: adding ? "add" : "change", id: adding ? undefined : id, ...boss ? several() ? { area: $("erole").value, crew: who } : {} : { role: $("erole").value, leads: who }, model: $("emodel").value, effort: $("eeffort").value, instructions: $("ebrief").value })); shut() }
 $("eremove").onclick = async () => { await post("team", JSON.stringify({ op: "remove", id: look })); shut() }
 $("size").onchange = e => post("size", e.target.value)
@@ -727,7 +687,7 @@ $("say").onsubmit = async e => { e.preventDefault(); const text = $("text").valu
   const to = $("from").hidden ? "" : $("from").value
   $("send").disabled = true
   try { await Promise.all(going.map(f => f.done)); const files = going.filter(f => sending.includes(f)).map(f => f.name); if (!text && !files.length) return
-    await api("/api/message", { text: to ? `@${to}: ${text || "Look at the attached files."}` : text, files }); sending = sending.filter(f => !going.includes(f)); tray(); $("text").value = ""; if (!several() || !isLead($("from").value) && $("from").value !== "all") $("from").value = ""; waiting = true } catch (err) { tell("Not sent: " + err.message) } finally { $("send").disabled = false; draw() } }
+    await api("/api/message", { text: to ? `@${to}: ${text || "Look at the attached files."}` : text, files }); sending = sending.filter(f => !going.includes(f)); tray(); follow(); $("text").value = ""; if (!several() || !isLead($("from").value) && $("from").value !== "all") $("from").value = ""; waiting = true } catch (err) { tell("Not sent: " + err.message) } finally { $("send").disabled = false; draw() } }
 
 /* ---- attaching files ---- */
 let sending = []  // chosen for the next message
@@ -785,7 +745,7 @@ const arrive = async () => {
   if (me) return enter()
   $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; kept("local", "agentos-name", me); enter() }
 }
-boardStart(); headsStart()
+boardStart(); headsStart(); stageStart()
 arrive()
 </script>
 </html>

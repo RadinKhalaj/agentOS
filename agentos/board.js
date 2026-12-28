@@ -60,7 +60,7 @@ function bell() {
   $("news").dataset.for = key
   $("news").replaceChildren(...news.length ? news.slice(-100).reverse().map(e => {
     const b = el("button", (LEVEL[e.tell[0]] || "") + (e.n > board.old ? " new" : ""), el("b", "", e.tell[1]), el("time", "", at_(e.t)), body(e) && el("span", "", line(body(e), 260)))
-    b.onclick = () => { ring(false); const t = task(e.task); if (t && !(S.asks || []).some(a => a.task === e.task)) { boardShut(); open(t.owner || "lead", t.id) } }; return b
+    b.onclick = () => { ring(false); if (e.ask && question(e.ask)) return; const t = task(e.task); if (t && !(S.asks || []).some(a => a.task === e.task)) { boardShut(); open(t.owner || "lead", t.id) } }; return b
   }) : [el("p", "", "Nothing yet. You'll find it here when something needs you, fails or is finished.")])
 }
 const canRing = () => "Notification" in window && Notification.permission === "granted"

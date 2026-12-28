@@ -5,22 +5,35 @@ means it tests and reviews what is built there, gets what fails to pass, and ans
 can be shared. How many there are, what runs them and who leads whom is up to you. What you leave open, the first one decides: it is
 the one who plans.
 
-One of them can be the lead orchestrator. It can change everything, settles what the others can't agree on, and has the last word on
-what lands. Without one they are equals: each decides about its own part, and nothing lands before all of them say theirs is ready.
+One of them can be the lead orchestrator. It leads the others and no agents, unless you give it some: it talks to them, they talk to it,
+and each of them to its own agents. It settles what doesn't fit together, and has the last word on what lands. Two of the others talk to
+each other directly only if it or you say so (`lines`). Without a lead they are equals: everyone talks to everyone, each decides about its
+own part, and nothing lands before all of them say theirs is ready.
 
-They talk to each other before the work starts, whenever something in one part matters to another, and before the end."""
+They talk before the work starts, whenever something in one part matters to another, and before the end."""
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 
 from . import prompts as P
 from .faults import RunFailed
-from .talks import LEAD, OPEN
+from .talks import ALL, LEAD, OPEN
 
 MOST = 5  # at once, with the first one
 AUTO, NOBODY = "auto", "none"  # who leads the others, besides one of them: the first one decides, or nobody does
 ORDER = ("", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+
+
+@dataclass(frozen=True)
+class Note:
+    """What comes with something that one orchestrator says to another."""
+    sender: str
+    asked: str = ""  # who wanted it, if the lead orchestrator only passes it on
+    hops: int = 1  # how many times it went from one to the next, so that it ends somewhere
+    wish: str = ""  # the user's own words, if this comes from them
+    by: str = ""  # the teammate who said them
 
 
 def active(leads) -> list[dict]:
@@ -36,6 +49,27 @@ def head(s: dict) -> str:
     """Who leads the other orchestrators. Empty if they are equals."""
     ids, h = everyone(s), s.get("head", AUTO)
     return LEAD if len(ids) == 1 else "" if h == NOBODY else h if h in ids else LEAD
+
+
+def linked(s: dict, a: str, b: str) -> bool:
+    """Whether two orchestrators talk to each other directly. If one leads the others, everything goes through that one, except between
+    those who have a line of their own."""
+    h = head(s)
+    return not h or h in (a, b) or sorted((a, b), key=number) in (s.get("lines") or ())
+
+
+def edit_lines(s: dict, ids, on: bool = True) -> bool:
+    """Orchestrators may talk to each other directly from now on, or not any more. False if that was so already. Raises ValueError."""
+    ids, h = [*dict.fromkeys(ids)], head(s)
+    if len(ids) < 2 or any(i not in everyone(s) for i in ids):
+        raise ValueError(f"name two orchestrators: {', '.join(everyone(s))}")
+    if not h:
+        raise ValueError("nobody leads the others, so they all talk to each other directly anyway")
+    if not (pairs := [sorted((a, b), key=number) for n, a in enumerate(ids) for b in ids[n + 1:] if h not in (a, b)]):
+        raise ValueError("the lead orchestrator talks to all of them directly anyway")
+    had = s.get("lines") or []
+    s["lines"] = [*had, *(p for p in pairs if p not in had)] if on else [p for p in had if p not in pairs]
+    return s["lines"] != had
 
 
 def number(who: str) -> int:
@@ -136,6 +170,7 @@ def edit_leads(s: dict, e: dict, models) -> dict:
             raise ValueError(f"there is no orchestrator called {e.get('id')!r}")
         if e.get("op") == "remove":
             x["gone"] = True
+            s["lines"] = [p for p in s.get("lines") or () if x["id"] not in p]
             if s.get("head") == x["id"]:
                 s["head"] = AUTO
             return x
@@ -150,7 +185,7 @@ def edit_leads(s: dict, e: dict, models) -> dict:
 def choose(o: dict, models) -> dict:
     """Who orchestrates, as the settings say: how a run starts, and what the window shows before one. `o` is the [orchestrator] section,
     which describes the first one, and `many` = 0 leaves it to that one how many there are."""
-    c: dict = {"lead": o, "leads": [], "head": AUTO, "many": o.get("count", 0)}
+    c: dict = {"lead": o, "leads": [], "head": AUTO, "many": o.get("count", 0), "lines": []}
     names = o.get("others") or []
     for name in names[:MOST - 1]:  # one that isn't here on this computer stays open
         edit_leads(c, {"op": "add", "model": name if name in models else ""}, models)
@@ -160,15 +195,23 @@ def choose(o: dict, models) -> dict:
         c["head"] = who
     else:
         c["head"] = everyone(c)[[o["agent"], *names].index(who)]
+    seats(c)
     return c
+
+
+def seats(c: dict) -> None:
+    """Whom the user wants but says nothing about is there too, without a model or a part. The plan fills that in."""
+    while c["many"] > len(everyone(c)):
+        c["leads"].append(new_lead(c["leads"], "", "", "user"))
 
 
 def arrange(c: dict, team: list[dict], e: dict, models) -> None:
     """Before a run: the user's edit to who orchestrates. `c` is from `choose`, `team` the agents they chose already. Besides what `edit_leads`
-    takes there are {"op": "many", "id": "3"}, {"op": "head", "id": ...}, {"op": "set", "many", "head", "rows"} for all of it at once, and `crew`: the ids of the agents an orchestrator leads."""
+    takes there are {"op": "many", "id": "3"}, {"op": "head", "id": ...}, {"op": "line", "ids": [two of them], "on"}, {"op": "set", "many", "head",
+    "rows"} for all of it at once, and `crew`: the ids of the agents an orchestrator leads."""
     op, who = e.get("op"), str(e.get("id"))
     if op == "set":
-        new = {"lead": {**c["lead"]}, "leads": [{**x} for x in c["leads"]], "head": AUTO, "many": 0}
+        new = {"lead": {**c["lead"]}, "leads": [{**x} for x in c["leads"]], "head": AUTO, "many": 0, "lines": [*c.get("lines", ())]}
         rows = e["rows"]
         edit_lead(new["lead"], {"op": "change", "model": rows[0]["model"], "area": rows[0]["area"]}, models)
         new["leads"] = [x for x in new["leads"] if x["id"] in {r["id"] for r in rows}]
@@ -190,22 +233,31 @@ def arrange(c: dict, team: list[dict], e: dict, models) -> None:
             x["gone"] = True
     elif op == "head":
         edit_head(c, who)
+    elif op == "line":
+        edit_lines(c, e["ids"], e.get("on") is not False)
     elif who == LEAD and op != "add":
         edit_lead(c["lead"], e, models, c["leads"])
     else:
         x = edit_leads(c, e, models)
         who = x["id"]
         c["many"] = max(c["many"], len(everyone(c))) if op == "add" else c["many"] - 1 if op == "remove" and c["many"] > 1 else c["many"]
-    c["leads"], have = active(c["leads"]), everyone(c)
+    c["leads"] = active(c["leads"])
+    seats(c)
+    if not c["many"]:  # it's open how many there are, so nobody is there about whom they said nothing
+        c["leads"] = [x for x in c["leads"] if x["agent"] or x["area"] or x["instructions"] or x["only"] or x["id"] == c["head"] or any(x["id"] in (m.get("leads") or ()) for m in team)
+                      or x["id"] == who and op in ("add", "change")]
+    have = everyone(c)
     if c["head"] not in (AUTO, NOBODY, *have):
         c["head"] = AUTO
+    c["lines"] = [p for p in c.get("lines") or () if {*p} <= {*have}]
     for m in team:
         under = {*(m.get("leads") or ())}
         if isinstance(e.get("crew"), list):
             under = under | {who} if m["id"] in e["crew"] else under - {who}
         m["leads"] = [i for i in have if i in under and c["many"] != 1]
+        m["fixed"] = True
         if not m["leads"]:
-            del m["leads"]  # the plan says so then
+            del m["leads"], m["fixed"]  # the plan says so then
 
 
 def edit_head(s: dict, who: str) -> str:
@@ -229,6 +281,7 @@ class Leads:
         self.s.setdefault("leads", [])
         self.s.setdefault("many", 1)  # a run from before there could be several. 0 = the first one decides
         self.s.setdefault("head", AUTO)
+        self.s.setdefault("lines", [])  # who talks to each other directly although one leads them all
         self.swaps: dict[str, asyncio.Event] = {}  # set when the user puts another model in an orchestrator's place
 
     # ---- who leads what ----------------------------------------------------------------------------
@@ -248,6 +301,22 @@ class Leads:
 
     def others(self, who: str) -> list[str]:
         return [i for i in self.leads() if i != who]
+
+    def reach(self, who: str) -> list[str]:
+        """Whom an orchestrator talks to directly."""
+        return [i for i in self.others(who) if linked(self.s, who, i)]
+
+    def workers(self) -> list[str]:
+        """Who has agents. The lead orchestrator has the others instead, and gets agents only from the user."""
+        return self.others(self.head()) or self.leads()
+
+    def hands(self, who: str) -> bool:
+        """Whether an orchestrator gives work to agents itself. A lead orchestrator does only if the user put some under it."""
+        return not self.several() or who != self.head() or bool(self.crew_of(who))
+
+    def spare(self) -> str:
+        """Who takes on what nobody has: the first one, or if that isn't one of the workers, whoever has the fewest agents."""
+        return min(self.workers(), key=lambda i: len(self.crew_of(i))) if self.several() and self.head() else LEAD
 
     def lead(self, who: str = LEAD) -> dict:
         """An orchestrator's settings. The first one stands in for one that is gone."""
@@ -293,7 +362,7 @@ class Leads:
 
     def led_by(self, m: dict) -> list[str]:
         """Who leads an agent. More than one if they share it."""
-        return [i for i in self.leads() if i in (m.get("leads") or ())] or [LEAD]
+        return [i for i in self.leads() if i in (m.get("leads") or ())] or self.workers()[:1]
 
     def crew_of(self, who: str) -> list[dict]:
         return [m for m in self.crew() if who in self.led_by(m)]
@@ -308,11 +377,13 @@ class Leads:
         return {n for n in set().union(*sets) if n in self.agents and (not self.s["only"] or n in self.s["only"])} if sets and all(sets) else set()
 
     def put_under(self, m: dict, leads, quiet: bool = False) -> None:
-        """Say who leads an agent. The work it still has goes to one of them."""
-        leads = [i for i in self.leads() if i in leads] or [self.chair()]
+        """Say who leads an agent. The work it still has goes to one of them. What the user said about it counts from then on, so whoever calls this
+        for the user marks it as `fixed`."""
+        leads = [i for i in self.leads() if i in leads] or [self.spare()]
         if leads == self.led_by(m):
             return
         m["leads"] = leads
+        m.pop("home", "")
         for t in self.s["tasks"]:
             if t["owner"] == m["id"] and t["status"] in OPEN and self.boss(t) not in leads:
                 t["lead"] = leads[0]
@@ -320,10 +391,11 @@ class Leads:
             self.log("team", f"{m['role']} is {'shared by' if len(leads) > 1 else 'led by'} {listed(f'the {self.called(i)}' for i in leads)} now")
 
     def leads_over(self, who: str, ids) -> None:
-        """From now on an orchestrator leads exactly these agents. Whoever else leads them still does."""
+        """The user wants an orchestrator to lead exactly these agents from now on. Whoever else leads them still does."""
         for m in self.crew():
             if (m["id"] in ids) != (who in self.led_by(m)):
                 self.put_under(m, [i for i in self.led_by(m) if i != who] + ([who] if m["id"] in ids else []))
+                m["fixed"] = True
 
     async def let_go(self, m: dict, who: str) -> None:
         """One of those who share an agent doesn't need it any more. The others keep it."""
@@ -338,11 +410,11 @@ class Leads:
     def place(self, t: dict, m: dict, who: str) -> None:
         """Whose part a new task is: that of whom it says, if they lead the agent who does it. Where nobody said who leads an agent,
         it's whoever has work for them."""
-        who = who if who in self.leads() else self.chair()
+        who = who if who in self.leads() else self.spare()
         if m.get("leads") and not m.get("placed"):
             t["lead"] = who if who in self.led_by(m) else self.led_by(m)[0]
             return
-        had = m.get("leads") or ([LEAD] if self.s["status"] != "planning" and m in self.crew() else [])
+        had = m.get("leads") or (self.led_by(m) if self.s["status"] != "planning" and m in self.crew() else [])
         m.update(leads=[i for i in self.leads() if i in (*had, who)], placed=True)
         t["lead"] = who
 
@@ -361,18 +433,22 @@ class Leads:
                  "crew": [(m["id"], [self.called(o) for o in self.led_by(m) if o != i]) for m in self.crew_of(i)], "only": sorted(self.own([i]))}
                 for i in self.leads() for x in [self.lead(i)]]
 
-    def between(self, most: int = 6) -> list[str]:
-        """What they said to each other last, outside of conversations: what came out of those is in the conventions."""
-        have, out = self.leads(), []
+    def between(self, who: str) -> list[str]:
+        """What they said to each other last, outside of conversations: what came out of those is in the conventions. If one leads the others,
+        each knows only what it said or heard itself."""
+        have, out, known = self.leads(), [], (self.s["plan"] or {}).get("conventions")
         for e in reversed(self.store.events):
-            if e["kind"] == "msg" and not e.get("talk") and e.get("sender") in have and any(i in have for i in e.get("to", ())):
-                out.append(f"The {self.called(e['sender'])} to the {listed(self.called(i) for i in e['to'])}: {' '.join(e['text'].split())[:500]}")
-                if len(out) == most:
+            if e["kind"] == "msg" and not e.get("talk") and e.get("sender") in have and e["text"] != known and (to := [i for i in e.get("to", ()) if i in have]) and (not self.head() or who in (e["sender"], *to)):
+                out.append(f"The {self.called(e['sender'])} to the {listed(map(self.called, to))}: {' '.join(e['text'].split())[:500]}")
+                if len(out) == (10 if who == self.head() else 6):
                     break
         return out[::-1]
 
     def among(self, who: str) -> str:
-        return P.among(who, self.parts(), self.between(), self.head(), self.chair()) if self.several() and self.s["status"] != "planning" else ""
+        if not self.several() or self.s["status"] == "planning":
+            return ""
+        pairs = [f"the {self.called(a)} and the {self.called(b)}" for a, b in self.s["lines"] if a in self.leads() and b in self.leads() and self.head() not in (a, b)]
+        return P.among(who, self.parts(), self.between(who), self.head(), self.chair(), [self.called(i) for i in self.reach(who) if i != self.head()], pairs)
 
     def introduce(self, leads) -> None:
         """Whoever acts for all tells others what is theirs."""
@@ -380,6 +456,16 @@ class Leads:
             x = self.lead(i)
             crew = [m["role"] + (f" (shared with the {listed(self.called(o) for o in also)})" if (also := [o for o in self.led_by(m) if o != i]) else "") for m in self.crew_of(i)]
             self.message(self.chair(), [i], P.yours(x.get("area", ""), x["instructions"] if i != LEAD else "", crew))
+
+    def brief_everyone(self, text: str) -> None:
+        """Whoever acts for all tells the others, and each tells its own agents."""
+        chair = self.chair()
+        if not self.several():
+            return self.message(chair, [ALL], text)
+        self.message(chair, self.others(chair), text)
+        for i in self.leads():
+            if crew := [m["id"] for m in self.crew() if self.led_by(m)[0] == i]:
+                self.message(i, crew, text)
 
     # ---- how many there are ------------------------------------------------------------------------
 
@@ -415,15 +501,23 @@ class Leads:
             x.update({k: v for k, v in said.items() if v and (update or not x[k])})
         return leads, names
 
-    def fill(self, many: int) -> None:
+    def fill(self, many: int, free: bool = False) -> None:
         """After planning: there are as many orchestrators as the user wants, or as the first one asked for, and each has something to do.
-        Only the lead orchestrator can do without a part of its own."""
+        `free` if it was up to the first one whether one of them leads the others: two are always equals then."""
         s = self.s
         idle = lambda: [i for i in self.leads() if not any(self.boss(t) == i for t in s["tasks"])]
+
+        def two() -> None:
+            if free and max(many, len(self.leads())) == 2:
+                s["head"] = NOBODY
+        two()
+        self.hand_down()
         if not many:
             s["leads"] = [x for x in s["leads"] if x.get("gone") or x["by"] == "user" or x["id"] == self.head() or x["id"] not in idle()]
         while many > len(self.leads()):
             s["leads"].append(new_lead(s["leads"], "", ""))
+        two()
+        self.hand_down()
         for i in idle():
             if i != self.head():
                 self.halve(i)
@@ -431,26 +525,42 @@ class Leads:
             x["agent"] = x["agent"] or self.someone()
         self.settle()
 
-    def settle(self) -> None:
-        """Write down who leads whom. With one orchestrator there is nothing to write down."""
+    def hand_down(self) -> list[dict]:
+        """The lead orchestrator leads the others. The agents it has go to them, with their work, unless the user put them there. Returns those."""
+        h, moved = self.head(), []
+        for m in self.crew() if h and self.several() else ():
+            if h in self.led_by(m) and not m.get("fixed"):
+                m["leads"] = [i for i in self.led_by(m) if i != h] or [self.spare()]
+                moved.append(m)
+                for t in self.s["tasks"]:
+                    if t["owner"] == m["id"] and t["status"] in OPEN and self.boss(t) == h:
+                        t["lead"] = m["leads"][0]
+        return moved
+
+    def settle(self, first: bool = False) -> None:
+        """Write down who leads whom. With one orchestrator there is nothing to write down. `first` if there was only one until now: what there
+        is stays with it, and they are equals until someone says otherwise."""
+        if first and self.s["head"] == AUTO:
+            self.s["head"] = NOBODY
         for x in [*self.s["team"], *(t for t in self.s["tasks"] if t["status"] in OPEN)]:
             x.pop("placed", None)
             if not self.several():
-                x.pop("leads", None)
-                x.pop("lead", None)
+                for k in ("lead",) if "owner" in x else ("leads", "fixed", "home"):
+                    x.pop(k, None)
             elif "owner" in x:
-                x["lead"] = self.boss(x)
+                x["lead"] = LEAD if first else self.boss(x)
             else:
-                x["leads"] = self.led_by(x)
+                x["leads"] = [LEAD] if first else [i for i in self.leads() if i in (x.get("leads") or ())] or [self.spare()]
 
     def halve(self, who: str) -> None:
-        """Give an orchestrator without work half of what the busiest one has: some of its agents, or if it has only one, that one is shared."""
-        most = max(([t for t in self.s["tasks"] if t["status"] in OPEN and self.boss(t) == i] for i in self.others(who)), key=len, default=[])
+        """Give an orchestrator without work half of what the busiest one has: some of its agents, or if it has only one, that one is shared.
+        It's shared too if the user said who leads them."""
+        most = max(([t for t in self.s["tasks"] if t["status"] in OPEN and self.boss(t) == i and not self.waits(t)] for i in self.others(who)), key=len, default=[])
         if not most:
             return
         was, crew = self.boss(most[0]), [*dict.fromkeys(t["owner"] for t in most)]
-        if len(crew) > 1:
-            for m in map(self.member, (next(t for t in most if t["owner"] == i) for i in crew[(len(crew) + 1) // 2:])):
+        if free := [i for i in crew if not self.member({"owner": i}).get("fixed")][-(len(crew) // 2):] if len(crew) > 1 else []:
+            for m in (self.member({"owner": i}) for i in free):
                 m["leads"] = [i for i in self.leads() if i in (*(o for o in self.led_by(m) if o != was), who)]
                 for t in most:
                     if t["owner"] == m["id"]:
@@ -463,20 +573,22 @@ class Leads:
 
     async def add_lead(self, e: dict, by: str = "") -> None:
         """The user wants another orchestrator."""
+        alone = not self.several()
         x = edit_leads(self.s, e, self.pickable())
         self.use(x["agent"])
         self.s["many"] = len(self.leads())  # they decide how many there are from now on
         self.log("team", f"{by or 'you'} added another orchestrator{', for ' + x['area'] if x['area'] else ''}{', on ' + x['agent'] if x['agent'] else ''}", by=by)
-        self.settle()
+        self.settle(alone)
         if e.get("crew"):
             self.leads_over(x["id"], e["crew"])
+        self.hand_down()
         self.store.save()
         if not self.s["plan"]:
             return
-        await self.steer(P.joined(x, [m["id"] for m in self.crew_of(x["id"])]), quiet=True)
+        await self.steer(P.joined(x, [m["id"] for m in self.crew_of(x["id"])], bool(self.head())), quiet=True)
         if x["id"] not in self.leads():
             return  # gone again meanwhile
-        if not any(self.boss(t) == x["id"] for t in self.s["tasks"] if t["status"] in OPEN) and x["id"] != self.head():
+        if x["id"] != self.head() and not any(self.boss(t) == x["id"] for t in self.s["tasks"] if t["status"] in OPEN):
             self.halve(x["id"])
         x = self.lead(x["id"])
         x["agent"] = x["agent"] or self.someone()
@@ -484,14 +596,17 @@ class Leads:
         self.store.save()
 
     def drop_lead(self, e: dict, says: str, by: str = "") -> None:
-        """One orchestrator fewer. Its agents and their work go to whoever else leads them, or to the one who acts for all."""
-        name = self.called(e["id"])
+        """One orchestrator fewer. Its agents and their work go to whoever else leads them, or to one of the others. If it was the lead
+        orchestrator, the rest are equals from now on."""
+        name, led = self.called(e["id"]), self.head() == e["id"]
         x = edit_leads(self.s, {**e, "op": "remove"}, self.pickable())
+        if led:
+            self.s["head"] = NOBODY
         self.s["many"] = len(self.leads())
         self.log("team", f"{says}: the {name}", by=by)
-        for m in self.crew():
+        for m in [*self.crew(), *self.wanted()]:
             if x["id"] in (m.get("leads") or ()):
-                m["leads"] = [i for i in m["leads"] if i != x["id"]] or [self.chair()]
+                m["leads"] = [i for i in m["leads"] if i != x["id"]] or [self.spare()]
         for t in self.s["tasks"]:
             if t.get("lead") == x["id"] and t["status"] in OPEN:
                 t["lead"] = self.led_by(self.member(t))[0]
@@ -500,12 +615,28 @@ class Leads:
         self.store.save()
 
     def put_ahead(self, who: str, by: str = "") -> None:
-        """The user says who leads the others, or that nobody does."""
+        """Who leads the others, or that nobody does. Whoever does it hands its agents to them, and gets them back when it doesn't any more."""
+        had = self.head()
         edit_head(self.s, who)
+        self.s["headless"] = who == AUTO
+        for m in self.crew() if self.several() else ():
+            if (home := m.get("home")) and home == had != self.head() and home in self.leads():
+                self.put_under(m, [home], quiet=True)
+        moved = self.hand_down()
+        for m in moved:
+            m["home"] = self.head()
         self.log("team", f"{by or 'you'} " + (f"made this one the lead orchestrator: {self.lead(who).get('area') or 'the ' + nth(who) + ' one'}, on {self.runs_on(who) or self.lead(who)['agent'] or 'an open model'}"
                                               if who in self.leads() else "said that the orchestrators are equals, and decide together" if who == NOBODY else
-                                              "left it to the first orchestrator whether one leads the others"), by=by)
+                                              "left it to the first orchestrator whether one leads the others")
+                 + "".join(f". {m['role']} is led by the {listed(map(self.called, self.led_by(m)))} now" for m in moved), by=by)
         self.store.save()
+
+    def connect(self, ids, on: bool = True, says: str = "", by: str = "") -> None:
+        """Two of the others talk to each other directly from now on, or through the lead orchestrator again."""
+        if edit_lines(self.s, ids, on):
+            who = listed(f"the {self.called(i)}" for i in dict.fromkeys(ids))
+            self.log("team", f"{says or by or 'you'} {'let' if on else 'had'} {who} talk {'to each other directly from now on' if on else 'through the lead orchestrator again'}", by=by)
+            self.store.save()
 
     # ---- between them ------------------------------------------------------------------------------
 
@@ -515,18 +646,52 @@ class Leads:
         self.side.add(job)
         job.add_done_callback(self.side.discard)
 
-    def tell(self, who: str, words) -> None:
-        """What one orchestrator wants others to know. Each looks at what it means for its own part, and answers."""
+    def send(self, who: str, to, text: str, talk: str = "") -> None:
+        """Say something to anyone. If one orchestrator leads the others, it takes the way everything takes then: agents hear it from an orchestrator
+        of their own, and orchestrators who don't talk to each other directly hear it from the lead one."""
+        says: dict[str, list[str]] = {who: []}
+        crew = {m["id"]: self.led_by(m) for m in self.crew()} if self.head() and self.several() and who in self.leads() else {}
+
+        def say(a: str, b: str) -> None:
+            if b != a and b not in says.setdefault(a, []):
+                says[a].append(b)
+        for i in to:
+            near = who if who in crew.get(i, [who]) else crew[i][0]  # who tells them
+            for b in (near, i) if i in crew else (i,):
+                a = near if b == i and i in crew else who
+                if crew and b in self.leads() and b not in (a, *self.reach(a)):
+                    say(a, self.head())
+                    a = self.head()
+                say(a, b)
+        for a, those in says.items():
+            if those:
+                self.message(a, those, text, talk=talk)
+
+    def tell(self, who: str, words, note: Note | None = None) -> None:
+        """What one orchestrator wants others to know. Each looks at what it means for its own part, and answers. What is for someone it doesn't
+        talk to directly goes to the lead orchestrator, who passes it on."""
         for w in words or ():
             to, what = str(w["to"]), str(w["what"]).strip()
+            if what and to in self.leads() and to not in (who, *self.reach(who)):
+                to, what = self.head(), f"For the {self.called(to)}: {what}"
             if what and to != who and to in self.leads():
                 self.message(who, [to], what)
-                self.aside(self.hear(to, who, what))
+                self.aside(self.hear(to, what, note or Note(who)))
 
-    async def hear(self, who: str, sender: str, what: str) -> None:
+    async def hear(self, who: str, what: str, note: Note) -> None:
         async with self.one_at_a_time:
-            if d := await self.consider(who, what, True, "", sender=sender):
-                await self.act(who, d, what, True, "", sender=sender)
+            await self._steer({who: what}, True, note.by, note)
+
+    async def hand_out(self, words) -> None:
+        """Every task has finished or stopped, and the lead orchestrator says what is still missing in which part. Each of the others adds the work
+        for its own."""
+        who, says = self.head(), {}
+        for w in words:
+            if (to := str(w["to"])) in self.others(who) and (what := str(w["what"]).strip()):
+                self.message(who, [to], what)
+                says[to] = f"{says[to]}\n\n{what}" if to in says else what
+        async with self.one_at_a_time:
+            await self._steer({i: P.missing(what) for i, what in says.items()}, True, "", Note(who, hops=9))
 
     async def reports(self, verified: str) -> tuple[str, dict[str, str]]:
         """Before the whole is decided on, the others say how their parts are. Returns that, and what those say who aren't ready."""

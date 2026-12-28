@@ -32,8 +32,10 @@ from .panes import NAMES as MULTIPLEXERS, Panes, PanesError
 from .gate import check_commit, pushed
 from .lend import Lender, Link, Refused
 from .memory import Memory, Record
-from .leads import AUTO, MOST, NOBODY, active, arrange, called, choose, everyone, find_lead, head, listed
-from .orchestrator import LEAD, Orchestrator, Store, edit_team, latest_run, new_state, ready_to_resume, runs_dir, unfinished
+from .hiring import requests
+from .leads import AUTO, MOST, NOBODY, active, arrange, called, choose, everyone, find_lead, head, linked, listed
+from .orchestrator import LEAD, YOU, Orchestrator, Store, edit_team, go_on, latest_run, new_state, ready_to_resume, runs_dir, talked, unfinished
+from .prompts import span
 from .server import Dashboard
 
 COLORS = {"dim": "2", "bold": "1", "red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36"}
@@ -100,7 +102,8 @@ def print_message(ev: dict) -> None:
     print(paint(stamp, "dim"), paint(f"{plain(ev.get('by') or ev['sender'])} to {', '.join(ev['to'])}:", "bold"), plain(ev["text"]), flush=True)
 
 
-def print_event(ev: dict, verbose: bool) -> None:
+def print_event(ev: dict, verbose: bool, here: bool = False) -> None:
+    """`here` is the terminal of the run, where a question can be answered."""
     if ev["kind"] in ("text", "tool", "out") and not verbose:
         return
     if ev["kind"] == "msg":
@@ -112,18 +115,48 @@ def print_event(ev: dict, verbose: bool) -> None:
         text = plain(ev["by"]) + text.removeprefix("you")
     if ev["kind"] not in ("result", "plan", "chat", "error"):
         text = text if len(text) < 600 else text[:600] + "…"
-    if ev["kind"] == "ask":
-        text += " Type yes or no, or see the changes in the window."
+    if ev["kind"] == "ask" and here:
+        text += how_to_answer(ev)
     who = "/".join(filter(None, [ev["task"], ev["agent"]]))
     stamp = time.strftime("%H:%M:%S", time.localtime(ev["t"]))
     print(paint(stamp, "dim"), (paint(who, "bold") + " " if who else "") + paint(text, *STYLE.get(ev["kind"], ("dim",))),
           flush=True)
 
 
+def how_to_answer(ev: dict) -> str:
+    """To a question in the run's terminal. About another agent there's only so much time, and with --yes none."""
+    if "wait" not in ev:
+        return " Type yes or no, or see the changes in the window."
+    if ev["wait"] == 0:
+        return ""
+    late = f" If you don't within {span(ev['wait'])}, the {ev['then']} decides." if ev["wait"] else ""
+    return ("" if ev["text"].endswith((".", "!", "?")) else ".") + " Type yes or no." + late
+
+
+def questions(s: dict, line: str) -> list[dict]:
+    """The open questions that a line in the run's terminal answers: "yes" could mean each of them, "yes ID" that one."""
+    said, _, which = line.lower().partition(" ")
+    return [a for a in s.get("asks") or () if which.strip() in ("", about(a).lower())] if said in ("y", "yes", "n", "no") else []
+
+
+def about(ask: dict) -> str:
+    return ask.get("member") or ask["task"]
+
+
+def which_one(s: dict, asks: list[dict]) -> str:
+    """Nobody should say yes to something else than they mean."""
+    rows = []
+    for a in asks:
+        x = next(x for x in (s["team"] if "member" in a else s["tasks"]) if x["id"] == about(a))
+        rows.append(f"  {paint(about(a).ljust(18), 'bold')} " + plain(f"add the {x['role']} that the {called(s, a['boss'])} asks for?" if "member" in a else f"merge {x['title']}?"))
+    return f"There are {len(asks)} open questions. Say which one you mean, like this: yes {about(asks[0])}\n" + "\n".join(rows)
+
+
 def orchestrators(s: dict) -> list[tuple[str, str, str, str]]:
-    """Of a run: the id, name, model and part of each. The part only where the name doesn't say it."""
+    """Of a run: the id, name, model and part of each. The part only where the name doesn't say it, which is for a lead orchestrator with agents."""
+    own = lambda i: i == head(s) and any(i in (m.get("leads") or ()) for m in s["team"] if not m.get("gone"))
     rows = [(LEAD, s.get("lead") or {}, s["orchestrator"]), *((x["id"], x, x["on"] or x["agent"]) for x in active(s.get("leads")))]
-    return [(i, name[:1].upper() + name[1:], on or "?", x.get("area", "") if i == head(s) else "") for i, x, on in rows for name in [called(s, i)]]
+    return [(i, name[:1].upper() + name[1:], on or "?", x.get("area", "") if own(i) else "") for i, x, on in rows for name in [called(s, i)]]
 
 
 def print_plan(s: dict) -> None:
@@ -200,16 +233,22 @@ def show_share(start, mode: str) -> None:
                   f"To be sure it's this computer, compare the certificate's SHA-256: {got['fingerprint']}")
 
 
-async def window(root: Path, cfg: config.Config, args, before: Store | None = None) -> int:
-    """`agentos` with no goal: a window where you tell the orchestrator what to build, run after run."""
+async def window(root: Path, cfg: config.Config, args, before: Store | None = None, goal: str = "", says: str = "The last run here was cut off. Picking it up where it was") -> int:
+    """A window where you tell the orchestrator what to build, and then what's next, run after run. It starts with the run `before` if there is one to
+    go on with, or with the `goal` if one was given in the terminal, where more can be said too then."""
     loop, inbox, me = asyncio.get_running_loop(), asyncio.Queue(), asyncio.current_task()
     if not cfg.installed():
         raise Fail(nobody(cfg))
     crew = who_leads(cfg, args)  # stays from one run to the next
+    last = before or last_run(root)  # what is said next goes on from there
+    typed = SimpleNamespace(to=lambda line: None) if stays(args) and (goal or before) else None
+    if typed:
+        threading.Thread(target=read_lines, args=(loop, lambda line: typed.to(line)), daemon=True).start()
     idle = {"id": "", "status": "idle", "goal": "", "created": time.time(), "deadline": None, "ended": None, "team": [],
             "tasks": [], "plan": None, "orchestrator": first(cfg), "integration": None, "cost": 0, "tokens": 0,
             "agents": {}, "chat": [], "result": "", "landed": "", "error": "", "base_branch": g.branch_name(root)}
-    dash = Dashboard(SimpleNamespace(events=[], snapshot=json.dumps(idle)), cfg.run["port"], host=host_name(root), again=root / ".agentos" / "live.json")
+    shown = last if last and "lines" in last.state and not goal else SimpleNamespace(events=[], snapshot=json.dumps(idle))
+    dash = Dashboard(shown, cfg.run["port"], host=host_name(root), again=root / ".agentos" / "live.json")
     dash.project = project(root)
     dash.at(root)
     dash.changed = lambda: loop.call_soon_threadsafe(inbox.put_nowait, ("reload", "", ""))
@@ -217,10 +256,10 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
     code = said = None
     try:
         if before:
-            print(f"The last run here was cut off. Picking it up where it was: {dash.url}")
+            print(f"{says}: {dash.url}")
             if not args.no_open:
                 webbrowser.open(dash.url)
-            code = await drive(root, cfg, before, args, dash)
+            code = await drive(root, cfg, before, args, dash, typed)
             if args.quit:
                 return code
         while True:
@@ -232,15 +271,17 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 start_with(args.team, cfg, lobby)
                 args.team = ""
             dash.send = lambda kind, text, by="": loop.call_soon_threadsafe(inbox.put_nowait, (kind, text, by))
+            if typed:
+                typed.to = lambda line: line.strip().lower() not in ("", "y", "yes", "n", "no") and inbox.put_nowait(("message", line.strip(), ""))
             if code is None:  # only now is it ready to take a click
                 code = 0
-                print(f"Open {paint(dash.url, 'bold')} and tell the orchestrator what to build. Ctrl-C to quit.")
+                print(f"Dashboard: {paint(dash.url, 'bold')}" if goal else f"Open {paint(dash.url, 'bold')} and tell the orchestrator what to build. Ctrl-C to quit.")
                 if args.share:
                     await asyncio.to_thread(show_share, dash.share.start, args.share)
                 if not args.no_open:
                     webbrowser.open(dash.url)
             else:
-                print("Ready for the next one. Ctrl-C to quit.")
+                print(f"Say what's next{', here or' if typed else ''} in the window, and it goes on from here. Ctrl-C to quit.")
 
             def heard():  # `agentos only`, in another terminal
                 if (config.settings(root).get("only_at") or 0) > cfg.only_at:
@@ -249,7 +290,8 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 remind(root, dash.store, said)
             said = hackathon.passed(hackathon.event(root)) if said is None else said
             while True:
-                kind, text, by = await coming(inbox, heard)
+                kind, text, by = await coming(inbox, heard) if not goal else ("message", goal, "")
+                goal = ""
                 if kind == "message":
                     heard()
                     break
@@ -288,7 +330,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 elif kind == "team":
                     try:
                         e = json.loads(text)
-                        if e.get("op") in ("many", "head", "set") or e.get("kind") == LEAD or e.get("id") in everyone(crew):
+                        if e.get("op") in ("many", "head", "set", "line") or e.get("kind") == LEAD or e.get("id") in everyone(crew):
                             arrange(crew, lobby["team"], e, lobby["models"])
                             for x in (cfg.orchestrator, *crew["leads"]):
                                 for n in (x["agent"], *x.get("only", ())):
@@ -304,7 +346,14 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             ensure_idle(root)
             state = fresh(root, text, args, lobby)
             state["by"] = by  # whose idea it was, if a teammate wrote it
-            code = await drive(root, cfg, Store(runs_dir(root) / state["id"], state), args, dash)
+            if last:
+                go_on(state, stands(last))
+            now = Store(runs_dir(root) / state["id"], state)
+            code = await drive(root, cfg, now, args, dash, typed)
+            if last and state["status"] == "answered":
+                dash.store = last = only_asked(root, last, now)
+            else:
+                last = now
             said = state.get("marks")
             cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if k in ("effort", "instructions") or k == "agent" and v})  # it stays as they left it
             if args.quit:
@@ -313,6 +362,50 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
         return code or 0
     finally:
         dash.close()
+
+
+def stays(args) -> bool:
+    """Whether someone sits at this terminal who can say what's next when a run is over."""
+    return not args.yes and bool(sys.stdin) and sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def stands(last: Store) -> dict:
+    """How a run is now. It can have landed since, from another terminal."""
+    try:
+        return {**last.state, **Store.peek(last.path)}
+    except (OSError, ValueError):
+        return last.state
+
+
+def last_run(root: Path) -> Store | None:
+    """The last run here that is over, for whoever goes on from it."""
+    for path in sorted((p for p in runs_dir(root).glob("*") if (p / "state.json").exists()), reverse=True)[:20]:
+        try:
+            s = Store.peek(path)
+            if s.get("ended") and "team" in s and s["status"] != "answered" and s.get("kind") != "maintenance":
+                store = Store(path, s)
+                store.close()
+                return store
+        except (OSError, ValueError, TypeError):
+            continue
+    return None
+
+
+def only_asked(root: Path, last: Store, now: Store) -> Store:
+    """They only asked something, so that belongs to the conversation of the run before, and isn't a run of its own."""
+    store, s = Store.open(last.path), now.state
+    text, names = files.split(s["goal"])
+    chat = [{"t": s["created"], "who": YOU, "text": text, "by": s.get("by", ""), **({"files": names} if names else {})}, *s["chat"]]
+    store.state["chat"] += chat
+    for c in chat:
+        store.event("chat", f"{c['who']}: {c['text']}", by=c["by"], boss=LEAD, **({"files": c["files"]} if c.get("files") else {}))
+    for k in ("cost", "tokens"):
+        store.state[k] += s[k]
+    store.save()
+    store.close()
+    Memory(root).more(store.state["id"], talked(store.state))
+    shutil.rmtree(now.path, ignore_errors=True)
+    return store
 
 
 def remind(root: Path, store, said: list) -> None:
@@ -375,13 +468,13 @@ def start_with(name: str, cfg: config.Config, lobby: dict) -> None:
     p = packs.find(name) if name else {}
     lobby["team"] = []
     crew = lobby["crew"]
-    was = lobby.setdefault("was", copy.deepcopy({"lead": {k: cfg.orchestrator.get(k, "") for k in ("effort", "instructions", "area")}, **{k: crew[k] for k in ("leads", "head", "many")}}))
+    was = lobby.setdefault("was", copy.deepcopy({"lead": {k: cfg.orchestrator.get(k, "") for k in ("effort", "instructions", "area")}, **{k: crew[k] for k in ("leads", "head", "many", "lines")}}))
     cfg.orchestrator.update(was["lead"])
-    crew.update({k: copy.deepcopy(was[k]) for k in ("leads", "head", "many")})
+    crew.update({k: copy.deepcopy(was[k]) for k in ("leads", "head", "many", "lines")})
     if not p:
         return
     if p.get("leads"):
-        crew.update(leads=[], head=AUTO, many=0)
+        crew.update(leads=[], head=AUTO, many=0, lines=[])
         for e in packs.leads(p, cfg):
             arrange(crew, [], e, cfg.choices())
     for e in packs.staff(p, cfg):
@@ -394,7 +487,7 @@ def connect_machines(dash: Dashboard, cfg: config.Config, args) -> None:
         dash.reach([*cfg.run["machines"], *(args.on or [])], lambda text: print(paint(text, "blue"), flush=True))
 
 
-async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashboard | None = None) -> int:
+async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashboard | None = None, typed=None) -> int:
     loop = asyncio.get_running_loop()
     s = store.state
 
@@ -408,11 +501,12 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
 
     def on_event(ev):
         nonlocal panes
-        print_event(ev, args.verbose)
-        if panes and s["status"] == "running" and len(panes.open) < len(s["team"]):
+        print_event(ev, args.verbose, here=True)
+        crew = [m for m in s["team"] if not m.get("gone")]
+        if panes and s["status"] == "running" and {m["id"] for m in crew} - {*panes.open}:
             try:
                 first = not panes.open
-                panes.sync(s["team"])
+                panes.sync(crew)
                 if first:
                     print(f"A pane per agent: {paint(panes.hint, 'bold')}")
             except PanesError as e:
@@ -459,12 +553,17 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
             orch.submit("approve")
         elif s["status"] == "approval" and line.lower() in ("n", "no", "q", "quit"):
             orch.submit("stop")
-        elif s.get("asks") and line.lower() in ("y", "yes", "n", "no"):
-            orch.submit("answer", json.dumps({"id": s["asks"][0]["id"], "ok": line.lower()[0] == "y"}))
+        elif those := questions(s, line):
+            if len(those) > 1:
+                print(which_one(s, those), flush=True)
+            else:
+                orch.submit("answer", json.dumps({"id": those[0]["id"], "ok": line.lower()[0] == "y"}))
         elif line and line.lower() not in ("y", "yes"):  # a "y" typed ahead isn't a message
             orch.submit("message", line)
 
-    if own_window and sys.stdin and sys.stdin.isatty():
+    if typed:
+        typed.to = on_line
+    elif own_window and sys.stdin and sys.stdin.isatty():
         threading.Thread(target=read_lines, args=(loop, on_line), daemon=True).start()
     if s["status"] == "approval" and not args.yes:  # resumed before it was approved
         print_plan(s)
@@ -501,8 +600,9 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
             await asyncio.sleep(1.5)  # one last poll, so the dashboard shows how it ended
             dash.close()
         store.close()
-    summary(s, orch)
-    return 0 if s["status"] == "done" else 1
+    if s["status"] != "answered":
+        summary(s, orch)
+    return 0 if s["status"] in ("done", "answered") else 1
 
 
 def summary(s: dict, orch: Orchestrator | None = None) -> None:
@@ -651,6 +751,8 @@ def cmd_run(args) -> int:
         print(paint("The last run here was cut off. To go on with it, stop this one and use `agentos` without a goal.", "yellow"))
     if not cfg.staff():
         raise Fail(nobody(cfg))
+    if stays(args):
+        return asyncio.run(window(root, cfg, args, goal=goal))
     state = fresh(root, goal, args, before_run(cfg, args))
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
 
@@ -665,7 +767,7 @@ def before_run(cfg: config.Config, args) -> dict:
 
 def begin(root: Path, goal: str, time_: float | None, lobby: dict) -> dict:
     c = copy.deepcopy(lobby["crew"])
-    return new_state(root, goal, time_, lobby["team"], lobby["size"], c["leads"], c["many"], c["head"])
+    return new_state(root, goal, time_, lobby["team"], lobby["size"], c["leads"], c["many"], c["head"], c["lines"])
 
 
 def fresh(root: Path, goal: str, args, lobby: dict) -> dict:
@@ -735,6 +837,8 @@ def cmd_resume(args) -> int:
     cfg = load_config(root, args)
     if s.get("kind") == "maintenance":
         cfg.run["land"] = "manual"
+    elif stays(args):
+        return asyncio.run(window(root, cfg, args, store, says="Going on"))
     return asyncio.run(drive(root, cfg, store, args))
 
 
@@ -799,7 +903,20 @@ def cmd_status(args) -> int:
     for t in s["tasks"]:
         print(f"  {t['status'].ljust(10)} {t.get('owner', t['agent']).ljust(14)} {t['id']}  {paint(plain(t['error'])[:120], 'yellow')}")
     print(spend(s))
+    print_requests(s)
     return 0
+
+
+def print_requests(s: dict) -> None:
+    """The agents that orchestrators ask for, and how to answer. Nobody can once the run is over."""
+    if s.get("ended") or not (open_ := requests(s)):
+        return
+    print("\nAsked for, and waiting for a yes or no:")
+    for a in open_:
+        m = next(m for m in s["team"] if m["id"] == a["member"])
+        late = f". The {called(s, a['turn'])} is deciding now" if a["turn"] else f". The {called(s, a['then'])} decides at {time.strftime('%H:%M:%S', time.localtime(a['until']))} if nobody has by then" if a["until"] else ""
+        print(f"{paint(m['id'].ljust(18), 'yellow')} {plain(m['role'])} {paint('on ' + m['agent'] + ', for the ' + plain(called(s, a['boss'])), 'dim')}  {plain(a['why'])}{paint(late, 'dim')}")
+    print("Answer with `agentos team approve ID` or `agentos team decline ID`. You can add a few words to either.")
 
 
 def cmd_checks(args) -> int:
@@ -866,7 +983,7 @@ def cmd_panes(args) -> int:
     if not live_info(root):
         raise Fail("no active run in this repo")
     path = latest_run(root)
-    team = Store.peek(path)["team"]
+    team = [m for m in Store.peek(path)["team"] if not m.get("gone")]
     if not team:
         raise Fail("the orchestrator hasn't designed the team yet")
     try:
@@ -880,28 +997,44 @@ def cmd_panes(args) -> int:
 
 def cmd_team(args) -> int:
     root = repo()
+    if args.op in ("approve", "decline"):
+        return cmd_send("answer", json.dumps(team_answer(Store.peek(pick_run(root, None)), args)))
     if args.op:
         return cmd_send("team", json.dumps(team_edit(Store.peek(pick_run(root, None)), args)))
     s = Store.peek(pick_run(root, None))
     several = len(everyone(s)) > 1
     for i, name, on, area in orchestrators(s):
         does = "designs, tests and reviews" if not several else f"{plain(name)}{', for ' + plain(area) if area else ''}"
-        print(f"{paint(i.ljust(18), 'yellow')} {does} {paint('on ' + on, 'dim')}")
+        line = [called(s, o) for o in everyone(s) if o != i and head(s) and head(s) not in (i, o) and linked(s, i, o)]
+        print(f"{paint(i.ljust(18), 'yellow')} {does} {paint('on ' + on + (f', talks directly to the {plain(listed(line))}' if line else ''), 'dim')}")
     for m in s.get("team", []):
         if not m.get("gone"):
             todo = [t["title"] for t in s["tasks"] if t["owner"] == m["id"] and t["status"] != "done"]
             under = f", led by the {listed(called(s, i) for i in m.get('leads') or [LEAD])}" if several else ""
             print(f"{paint(m['id'].ljust(18), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + plain(under), 'dim')}"
                   f"{'  ' + plain('; '.join(todo)) if todo else ''}")
+    print_requests(s)
     return 0
 
 
+def team_answer(s: dict, args) -> dict:
+    """What `agentos team approve/decline` says about an agent that an orchestrator asks for."""
+    open_, words = {a["member"]: a["id"] for a in requests(s)}, [*args.who]
+    if not open_:
+        raise Fail("nobody is asking for another agent right now")
+    who = words.pop(0) if words else next(iter(open_)) if len(open_) == 1 else ""
+    if who not in open_:
+        raise Fail(f"say which one: {', '.join(open_)}. For example: agentos team {args.op} {next(iter(open_))}")
+    return {"id": open_[who], "ok": args.op == "approve", "text": " ".join(words), "model": args.model or ""}
+
+
 def team_edit(s: dict, args) -> dict:
-    """What `agentos team add/set/remove/lead` asks for, about an agent or an orchestrator."""
+    """What `agentos team add/set/remove/lead/connect/disconnect` asks for, about an agent or an orchestrator."""
     who, op = " ".join(args.who), {"set": "change"}.get(args.op, args.op)
     if not who:
         raise Fail({"add": 'say what their role is, e.g. agentos team add "Mobile developer", or: agentos team add orchestrator',
-                    "lead": "say which orchestrator leads the others, or none, or auto. `agentos team` lists them"}.get(args.op, f"say who, e.g. agentos team {args.op} ID. `agentos team` lists them"))
+                    "lead": "say which orchestrator leads the others, or none, or auto. `agentos team` lists them",
+                    **dict.fromkeys(("connect", "disconnect"), "say which two orchestrators, e.g. agentos team connect backend app")}.get(args.op, f"say who, e.g. agentos team {args.op} ID. `agentos team` lists them"))
     crew = [m["id"] for m in s.get("team", []) if not m.get("gone")]
 
     def one(name: str) -> str:
@@ -911,6 +1044,11 @@ def team_edit(s: dict, args) -> dict:
     split = lambda text: [w.strip() for w in text.split(",") if w.strip()]
     if op == "lead":
         return {"op": "head", "id": who if who in (AUTO, NOBODY) else one(who)}
+    if op in ("connect", "disconnect"):
+        ids = [*dict.fromkeys(one(n) for w in args.who for n in split(w))]
+        if len(ids) < 2:
+            raise Fail(f"say which two orchestrators, e.g. agentos team {op} backend app. `agentos team` lists them")
+        return {"op": "line", "ids": ids, "on": op == "connect"}
     e = {"op": op, "model": args.model, "effort": args.effort, "instructions": args.brief}
     lead = LEAD if op == "add" and who.lower() == LEAD else "" if op == "add" or who in crew else find_lead(s, who)
     if not lead:
@@ -1186,8 +1324,8 @@ def cmd_simulate(args) -> int:
     cfg = load_config(root, args)
     print(f"This is a simulation: the agents are pretend and cost nothing. Their project is in {root}")
     goal = " ".join(args.goal).strip()
-    if not goal:
-        return asyncio.run(window(root, cfg, args))
+    if not goal or stays(args):
+        return asyncio.run(window(root, cfg, args, goal=goal))
     state = begin(root, goal, args.time, before_run(cfg, args))
     state["simulated"] = True
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
@@ -1588,7 +1726,7 @@ def cmd_memory(args) -> int:
         if lines:
             print(paint(title, "bold") + "\n  " + "\n  ".join(lines) + "\n")
     if not (memory.decisions or memory.people or memory.runs or memory.lessons):
-        print("Nothing is remembered about this project yet. That starts when a run has merged something.")
+        print("Nothing is remembered about this project yet. That starts when its first run is over.")
     return 0
 
 
@@ -1944,9 +2082,11 @@ def main() -> None:
     sp.add_argument("text", nargs="*")
     sp.add_argument("--to", default="", metavar="WHO", help="all, or who: an orchestrator by its part, id or number, or an agent by its id. Several with commas")
     sp.add_argument("-f", "--file", action="append", help="attach a file, such as a picture or a PDF. Can be repeated")
-    sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID, add orchestrator, lead ID")
-    sp.add_argument("op", nargs="?", choices=("add", "set", "remove", "lead"))
-    sp.add_argument("who", nargs="*", help="the new agent's role, or an existing one's id. \"orchestrator\" for one that leads. For lead: which orchestrator leads the others, none, or auto")
+    sp = sub.add_parser("team", help="show the team, or change it: add ROLE, set ID, remove ID, add orchestrator, lead ID, connect ID ID, approve ID, decline ID")
+    sp.add_argument("op", nargs="?", choices=("add", "set", "remove", "lead", "connect", "disconnect", "approve", "decline"))
+    sp.add_argument("who", nargs="*", help="the new agent's role, or an existing one's id. \"orchestrator\" for one that leads. For lead: which orchestrator leads the others, none, or auto. "
+                    "For connect: two orchestrators who talk to each other directly from now on, not only through the lead orchestrator. "
+                    "For approve or decline: an agent that an orchestrator asks for, and a few words if you like")
     sp.add_argument("-m", "--model", help="which agent does the work: opus, astra, grok, ...")
     sp.add_argument("-e", "--effort", choices=("low", "medium", "high"))
     sp.add_argument("-b", "--brief", help="standing instructions for this agent")

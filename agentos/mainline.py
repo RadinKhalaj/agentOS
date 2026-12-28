@@ -16,6 +16,7 @@ from pathlib import Path
 from . import audit, system
 from . import gitops as g
 from . import prompts as P
+from .hiring import requests
 from .talks import OPEN
 
 UNDONE = "undone: the project went back to an earlier version"
@@ -376,9 +377,11 @@ class Mainline:
         return WANTED[1], text or "They didn't say what. Look at it again with the goal in mind, and say in your note what you changed.", []
 
     def answer(self, text: str, by: str = "") -> None:
-        """{"id", "ok", "text"}, from the window or the terminal."""
+        """{"id", "ok", "text"}, from the window or the terminal. About another agent there can be a "model" for it too."""
         try:
             d = json.loads(text)
+            if a := next((a for a in requests(self.s) if a["id"] == d.get("id")), None):
+                return self.answer_request(a, d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by, str(d.get("model") or ""))
             asked = self.answers.get(str(d.get("id")))
             if asked and not asked.done():  # else someone was quicker
                 asked.set_result((d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by))
@@ -470,8 +473,7 @@ class Mainline:
             finally:
                 self.paused = False
             if undone:
-                bosses = [self.head()] if self.head() else dict.fromkeys(map(self.boss, undone))
-                await self._steer(dict.fromkeys(bosses, f"I took the project back to the version \"{to['title']}\", which undid: {', '.join(t['title'] for t in undone)}. The status of these tasks says so, "
+                await self._steer(dict.fromkeys(map(self.boss, undone), f"I took the project back to the version \"{to['title']}\", which undid: {', '.join(t['title'] for t in undone)}. The status of these tasks says so, "
                                   "and what depends on them is blocked. Add new tasks for whatever the goal still needs, in a way that avoids what went wrong. "
                                   "If you can't tell what I had against it, say so and ask."), True, by)
 

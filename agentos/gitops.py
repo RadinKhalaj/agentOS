@@ -265,6 +265,19 @@ def contains(root: Path, ref: str, commit: str) -> bool:
     return git(root, "merge-base", "--is-ancestor", commit, ref, check=False).returncode == 0
 
 
+def has_branch(root: Path, name: str) -> bool:
+    return git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}", check=False).returncode == 0
+
+
+def bring_in(wt: Path, commit: str) -> bool:
+    """Merge a commit into a worktree of ours. If they don't go together, the worktree goes to that commit instead."""
+    if git(wt, "merge", "--no-verify", "--no-edit", "-m", "Bring in what was added meanwhile", commit, check=False).returncode == 0:
+        return True
+    git(wt, "merge", "--abort", check=False)
+    git(wt, "reset", "--hard", commit)
+    return False
+
+
 def carry_over(wt: Path, branch: str, base: str, onto: str) -> list[str]:
     """Move a task's work (one commit on `base`) to an earlier version. Returns files left with conflict markers."""
     work = out(wt, "rev-parse", branch)

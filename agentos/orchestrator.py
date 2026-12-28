@@ -21,7 +21,8 @@ from .adapters import Result, Turn, run_agent
 from .audit import manifest
 from .config import LEADERS, Agent, Config, ConfigError, change, settings
 from .faults import RunFailed
-from .leads import AUTO, MOST, NOBODY, Leads, active, check_edit, edit_lead, edit_leads, listed, named
+from .hiring import Hiring, requests
+from .leads import AUTO, MOST, NOBODY, Leads, Note, active, called, check_edit, edit_lead, edit_leads, head, listed, named
 from .mainline import WANTED, Mainline, enter, listing
 from .memory import Memory, Record, learned, merge, tidy
 from .sandbox import Sandbox, SandboxError, sweep
@@ -76,6 +77,13 @@ class Store:
     def close(self) -> None:
         self._log.close()
 
+    @classmethod
+    def note(cls, path: Path, **changes) -> None:
+        """Change something about a run that is over."""
+        tmp = path / "state.tmp"
+        system.write(tmp, json.dumps({**cls.peek(path), **changes}))
+        system.swap_in(tmp, path / "state.json")
+
     def event(self, kind: str, text: str, task: str = "", agent: str = "", lead: bool = False, **extra) -> dict:
         ev = {"n": len(self.events), "t": round(time.time(), 1), "kind": kind, "task": task,
               "agent": agent, "text": text[:12_000 if kind == "msg" else 4000], "lead": lead, **extra}
@@ -110,6 +118,29 @@ def unfinished(s: dict) -> bool:
     return s.get("status") in ("planning", "approval", "running") and not s.get("ended")
 
 
+def talked(s: dict) -> list[str]:
+    """The conversation with the user in a run, a line for each thing that was said."""
+    you = lambda c: f"{c['by']}, a teammate of the user" if c.get("by") else "The user"
+    return [f"- {you(c) if c['who'] == YOU else 'The ' + called(s, c.get('boss', LEAD))}: {' '.join(c['text'].split())[:600]}" for c in s["chat"]]
+
+
+def carried(s: dict) -> list[dict]:
+    """The work that would be missing from the user's branch if someone went on from there after this run: what it merged, and what it took over itself."""
+    if s["landed"]:
+        return []
+    return [*(s.get("onto") or ()), *([{"run": s["id"], "branch": s["integ"]}] if any(not c["undone"] for c in s.get("commits") or ()) else [])]
+
+
+def go_on(s: dict, last: dict) -> None:
+    """The user says what's next after a run. The new one knows what was said, has the files, and starts from the work that is there, also if it hasn't landed."""
+    chat = [{**{k: c[k] for k in ("t", "who", "by", "files") if c.get(k)}, "text": c["text"][:4000], "name": called(last, c.get("boss", LEAD)) if c["who"] != YOU else ""} for c in last["chat"]]
+    s["earlier"] = [*(last.get("earlier") or ()), {"id": last["id"], "t": last["created"], "goal": last["goal"][:6000], "by": last.get("by", ""), "chat": chat[-40:], "status": last["status"],
+                                                   "result": (last["result"] or last["error"])[:4000], "landed": last["landed"], "name": called(last, head(last) or LEAD)}][-6:]
+    s["after"], s["onto"] = last["id"], carried(last)
+    s["was"] = {"team": [{k: m[k] for k in ("id", "role", "agent", "leads") if k in m} for m in last["team"] if not m.get("gone")], **{k: last.get(k) for k in ("lead", "leads", "head", "orchestrator")}}
+    s["files"] = [*dict.fromkeys([*(last.get("files") or ()), *files.split(s["goal"])[1]])]
+
+
 def ready_to_resume(s: dict) -> None:
     """Give everything that isn't finished another go."""
     for t in s["tasks"]:
@@ -121,15 +152,15 @@ def ready_to_resume(s: dict) -> None:
     s.update(ended=None, error="")
 
 
-def new_state(root: Path, goal: str, minutes: float | None, team=(), size: int = 0, leads=(), many: int = 1, head: str = AUTO) -> dict:
-    """`leads` are the orchestrators the user chose besides the first one, `many` is how many there have to be (0 = the first one decides), and
-    `head` who leads the others."""
+def new_state(root: Path, goal: str, minutes: float | None, team=(), size: int = 0, leads=(), many: int = 1, head: str = AUTO, lines=()) -> dict:
+    """`leads` are the orchestrators the user chose besides the first one, `many` is how many there have to be (0 = the first one decides),
+    `head` who leads the others, and `lines` who talks to each other directly all the same."""
     run_id = new_run_id()
     return {
         "id": run_id, "goal": goal, "status": "planning", "created": time.time(),
         "deadline": time.time() + minutes * 60 if minutes else None, "ended": None,
         "base_branch": g.branch_name(root), "integ": f"agentos/{run_id}/main",
-        "plan": None, "team": [*team], "size": size, "leads": [*leads], "many": many, "head": head, "tasks": [], "orchestrator": "", "integration": None, "talks": [], "approved_sha": "", "checks": [], "round": 0, "cost": 0.0, "tokens": 0,
+        "plan": None, "team": [*team], "size": size, "leads": [*leads], "many": many, "head": head, "lines": [*lines], "tasks": [], "orchestrator": "", "integration": None, "talks": [], "approved_sha": "", "checks": [], "round": 0, "cost": 0.0, "tokens": 0,
         "agents": {}, "chat": [], "approved": False, "result": "", "landed": "", "error": "",
     }
 
@@ -156,7 +187,7 @@ def edit_team(team: list[dict], e: dict, models, leads=()) -> dict:
         while mid in TAKEN or re.fullmatch(rf"{LEAD}-\d+", mid) or any(m["id"] == mid for m in team):
             mid, n = f"{base}-{n}", n + 1
         m = {"id": mid, "role": role, "agent": e.get("model") or next(iter(models)), "effort": e.get("effort") or "",
-             "instructions": str(e.get("instructions") or "")[:4000], "by": "user", **({"leads": under} if under else {})}
+             "instructions": str(e.get("instructions") or "")[:4000], "by": "user", **({"leads": under, "fixed": True} if under else {})}
         team.append(m)
         return m
     m = next((m for m in crew if m["id"] == e.get("id")), None)
@@ -168,9 +199,10 @@ def edit_team(team: list[dict], e: dict, models, leads=()) -> dict:
         m["gone"] = True
     elif e.get("op") == "change":
         m.update({"role": role or m["role"], "agent": e.get("model") or m["agent"], "by": "user",
-                  **{k: str(e[k])[:4000] for k in ("effort", "instructions") if e.get(k) is not None}, **({"leads": under} if under else {})})
-        if under == []:
-            m.pop("leads", None)  # before a run: left to the plan
+                  **{k: str(e[k])[:4000] for k in ("effort", "instructions") if e.get(k) is not None}, **({"leads": under, "fixed": True} if under else {})})
+        if under == []:  # before a run: left to the plan
+            m.pop("leads", None)
+            m.pop("fixed", None)
     else:
         raise ValueError("unknown edit")
     return m
@@ -230,7 +262,7 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-") or "task"
 
 
-class Orchestrator(Leads, Mainline):
+class Orchestrator(Leads, Hiring, Mainline):
     def __init__(self, root: Path, cfg: Config, store: Store, on_event=lambda ev: None, auto_approve=False, helpers=None):
         self.helpers = helpers  # teammates' computers, if the session is shared
         self.root, self.cfg, self.store = root, cfg, store
@@ -256,10 +288,12 @@ class Orchestrator(Leads, Mainline):
         self.s.setdefault("marks", hackathon.passed(self.contest()))  # what has been said about the hackathon's end
         self.s.setdefault("files", files.split(self.s["goal"])[1])  # what people attached
         self.memory, self.record = Memory(root), Record(pretend=bool(self.s.get("simulated")))
+        self.memory.runs = [{**r, "here": r.get("id") in {x["run"] for x in self.s.get("onto") or ()}} for r in self.memory.runs if r.get("id") != self.s["id"]]  # what was done before this one
         self.one_at_a_time = asyncio.Lock()
         self.home = g.worktree_home(root, self.s["id"])
         self.integ_wt = self.home / "main"
         self.warned_cost = False
+        self.wants: dict[str, tuple[str, str, bool]] = {}  # of new members until they are hired: what the model called them, why it wants them, and whether the user asked for them
         self.s.setdefault("size", 0)
         self.s.setdefault("usage", [])
         self.s.setdefault("hold", cfg.run["approve"] == "all" and not auto_approve)  # the user approves every merge
@@ -368,6 +402,9 @@ class Orchestrator(Leads, Mainline):
             if not self.allows(m["agent"], self.led_by(m)):
                 old, m["agent"] = m["agent"], self.cfg.closest(m["agent"], self.able(self.led_by(m)) or self.staff(self.led_by(m)))
                 self.log("team", f"{m['role']} moves from {old} to {m['agent']}")
+        for m in self.wanted():
+            if not self.allows(m["agent"], self.led_by(m)):
+                m["agent"] = self.cfg.closest(m["agent"], self.able(self.led_by(m)) or self.staff(self.led_by(m)))
         for t in self.s["tasks"]:
             if t["status"] in OPEN and not self.allows(t["agent"], self.led_by(self.member(t))):
                 await self.release(t)
@@ -399,12 +436,30 @@ class Orchestrator(Leads, Mainline):
         tell = notices.about("msg", text, self.s, to=to)
         self.on_event(self.store.event("msg", text, task, sender=sender, to=to, talk=talk, by=by, **({"tell": tell} if tell else {})))
 
-    def rules(self) -> str:
-        """The conventions, plus what agents have settled between them since."""
+    def rules(self, before: bool = True) -> str:
+        """The conventions, plus what agents have settled between them since. And, unless they hear it anyway, what happened in this project `before`."""
         settled = self.talks.outcomes()
         decided = merge(self.memory.decisions, self.s["decisions"])
         return self.s["plan"]["conventions"] + (f"\n\nDecided for this project:\n{P.decided(decided)}" if decided else "") + (
-            f"\n\nLearned in earlier runs of this project:\n{P.learned(self.memory.lessons)}" if self.memory.lessons else "") + (f"\n\nSettled since then (this wins where they differ):{settled}" if settled else "") + self.attached()
+            f"\n\nLearned in earlier runs of this project:\n{P.learned(self.memory.lessons)}" if self.memory.lessons else "") + (f"\n\nSettled since then (this wins where they differ):{settled}" if settled else "") + self.attached() + (
+            f"\n\nWhat happened in this project before:\n{self.story(3500)}" if before and self.memory.runs else "")
+
+    def story(self, most: int = 9000) -> str:
+        """What everyone has to know who wasn't there from the start."""
+        return P.story(self.memory.runs, most)
+
+    def remember(self) -> None:
+        """What later runs should know about this one."""
+        s, files_ = self.s, {}
+        if not s["tasks"]:
+            return
+        for c in self.versions():
+            files_[c["task"]] = [*dict.fromkeys([*files_.get(c["task"], ()), *g.git(self.root, "diff", "--name-only", "-z", c["parent"], c["sha"], check=False).stdout.split("\0")])]
+        try:
+            self.memory = Memory(self.root)  # another run may have added to it meanwhile
+            self.memory.keep(s, talked(s), {k: [n for n in v if n] for k, v in files_.items()})
+        except OSError as e:
+            self.log("warn", f"this run won't be remembered for the next one: {e.strerror or e}")
 
     def attached(self) -> str:
         if not self.s["files"]:
@@ -447,10 +502,13 @@ class Orchestrator(Leads, Mainline):
             if e.get("op") == "head":
                 self.put_ahead(str(e.get("id")), by)
                 return True
+            if e.get("op") == "line":
+                self.connect([*map(str, e["ids"])], e.get("on") is not False, by=by)
+                return True
             if e.get("op") == "add" or e.get("id") not in self.leads() or e.get("op") == "remove" and e["id"] != LEAD:
                 return False
             self.lead_changed(e, f"{by or 'you'} changed", by)
-        except (ValueError, TypeError, AttributeError) as err:
+        except (ValueError, TypeError, AttributeError, KeyError) as err:
             self.log("warn", f"the orchestrator wasn't changed: {err}")
         return True
 
@@ -531,7 +589,7 @@ class Orchestrator(Leads, Mainline):
         if need > left + max(3, 0.15 * left):
             s["cuts"].append(time.time())
             self.log("step", f"what is left takes about {need:.0f} more minutes, and there are {left:.0f}. The orchestrator decides what to drop", tell=(notices.INFO, "Time is getting short"))
-            self.aside(self.steer(dict.fromkeys([self.head()] if self.head() else self.leads(), P.late(need, left)), quiet=True))  # equals each cut their own part
+            self.aside(self.steer(dict.fromkeys([i for i in self.leads() if self.crew_of(i)] or [self.chair()], P.late(need, left)), quiet=True))  # each cuts its own part
 
     def over_budget(self) -> bool:
         cap = self.cfg.run["max_cost_usd"]
@@ -695,7 +753,7 @@ class Orchestrator(Leads, Mainline):
                         swapped = True
                         break
                     if r.ok:
-                        return r.data
+                        return {k: v for k, v in r.data.items() if k in schema["properties"]}  # what it wasn't asked for doesn't count
                     errors.append(f"{name}: {r.error[:400]}")
                     if not self.usable(name) or attempt and r.kind != faults.NETWORK:
                         break
@@ -740,7 +798,7 @@ class Orchestrator(Leads, Mainline):
         """Turn the model's new team members into ours. Returns them, and how their ids changed. `who` is the orchestrator who hires them for
         its own part, if it isn't for everyone's. `names` says which orchestrators the model means, where those aren't our ids."""
         have, rename, new = {*TAKEN, *(m["id"] for m in team)}, {}, []
-        team = [m for m in team if not m.get("gone")]
+        team = [m for m in team if not m.get("gone") or m.get("asked") == "open"]
         for r in raw:
             mid = base = slug(str(r["id"]))
             if mid in have and next((m for m in team if m["id"] == mid and m["role"] == r["role"]), None):
@@ -750,6 +808,7 @@ class Orchestrator(Leads, Mainline):
                 mid, n = f"{base}-{n}", n + 1
             have.add(mid)
             rename[r["id"]] = mid
+            self.wants[mid] = str(r["id"]), str(r.get("why") or ""), r.get("user_asked") is True
             model = str(r["model"])
             leads = [(names or {}).get(str(i), str(i)) for i in r.get("leads") or ()] if not who else [who]
             leads = [i for i in self.leads() if i in leads] if self.several() else []
@@ -767,7 +826,7 @@ class Orchestrator(Leads, Mainline):
         """Turn the model's tasks and team into ours, repairing what's safely repairable. `who` is the orchestrator who planned them for its
         own part, and then only its own agents can get them."""
         recruits, renamed = self.recruit(raw_team, self.s["team"], who, names)
-        members = {m["id"]: m for m in [*(self.crew_of(who) if who else self.crew()), *recruits]}
+        members = {m["id"]: m for m in [*(self.crew_of(who) if who else self.crew()), *(m for m in self.wanted() if not who or who in self.led_by(m)), *recruits]}
         if raw and not members:
             raise ValueError("the plan has no team")
         have = {t["id"] for t in self.s["tasks"]} | {"main", "qa", "integration"}  # worktrees that aren't a task's
@@ -875,7 +934,7 @@ class Orchestrator(Leads, Mainline):
 
     def share(self, m: dict) -> None:
         """If a member has nothing to do, give them a waiting task from whoever has the most."""
-        waiting = [t for t in self.s["tasks"] if t["status"] == "pending" and t["id"] not in self.jobs and self.boss(t) in self.led_by(m)]
+        waiting = [t for t in self.s["tasks"] if t["status"] == "pending" and t["id"] not in self.jobs and self.boss(t) in self.led_by(m) and not self.waits(t)]
         if self.load(m) or not waiting:
             return
         t = max(waiting, key=lambda t: self.load(self.member(t)))
@@ -893,6 +952,8 @@ class Orchestrator(Leads, Mainline):
                 return self.drop_lead(e, f"{by or 'you'} took one orchestrator off", by)
             old = next(({**m, "leads": self.led_by(m)} for m in self.crew() if m["id"] == e.get("id")), {})
             m = edit_team(self.s["team"], {**e, "leads": e.get("leads") or None}, self.pickable(), self.s["leads"])
+            if self.several() and not m.get("leads"):
+                m["leads"] = [self.spare()]
             self.use(m["agent"])
         except (ValueError, KeyError, TypeError, AttributeError) as err:
             self.log("warn", f"the team wasn't changed: {err}")
@@ -956,24 +1017,35 @@ class Orchestrator(Leads, Mainline):
         chosen = [m for m in self.s["team"] if m.get("gone") or m.get("by") == "user"]
         size = max(self.s["size"], sum(not m.get("gone") for m in chosen)) if self.s["size"] else 0
         leads, open_ = [x for x in active(self.s["leads"]) if x["by"] == "user"], "orchestrat" in feedback.lower()  # what they say now can change everything about it
-        many = 0 if open_ else self.s["many"]
+        many, top = 0 if open_ else self.s["many"], AUTO if self.s.get("headless") else self.s["head"]
         more, names = many != 1 or bool(leads), {}  # else there is one, and nothing to say about it
+        after = P.onward(not self.s.get("onto")) if self.s.get("after") else ""
         for attempt in range(2):
             schema = P.hiring(P.PLAN, self.staff(), [*self.agents, *self.cfg.extra])
+            if previous or after:
+                schema = P.replying(schema, bool(self.s.get("onto")))
             data = await self.think(P.plan(self.s["goal"], self.models(), self.cfg.run["max_agents"], self.clock(),
                                            self.cfg.project, feedback, previous, chosen, size, self.memory, self.cfg.run["spend"], self.ruled_out(), self.brief(),
-                                           P.sharing(many, MOST, leads, self.s["head"], self.s["lead"].get("area", "")) if more else ""),
+                                           P.sharing(many, MOST, leads, top, self.s["lead"].get("area", "")) if more else "", after, self.talked_about(feedback) if previous else ""),
                                     P.leading(schema, self.staff()) if more else schema, self.integ_wt)
             self.said_only(data.get("allow"), feedback or self.s["goal"], by)
             await self.comply()
+            if (says := str(data.get("reply", "")).strip()) and not data["tasks"]:  # it was a question, or there is nothing to build
+                self.s["status"] = "approval" if previous else "answered"
+                return self.chat("orchestrator", says)
+            if data.get("start_over") and self.s.get("onto"):
+                self.start_over()
             try:
-                old = self.s["tasks"], self.s["team"], self.s["leads"]
+                old = self.s["tasks"], self.s["team"], self.s["leads"], self.s["head"]
                 self.s["tasks"], self.s["team"] = [], [*chosen]
                 if more:
                     self.s["leads"], names = self.appoint(data.get("leads"), leads, (many or MOST) - 1 - len(leads))
                     if open_:  # whom they didn't name again is gone
                         self.s["leads"] = [x for x in self.s["leads"] if x["id"] in names.values()]
-                    chosen = self.s["team"] = [{k: v for k, v in m.items() if k not in ("leads", "placed")} if m.get("placed") else m for m in chosen]
+                    if top == AUTO or open_:
+                        said = str(data.get("head"))
+                        self.s["head"] = NOBODY if said == NOBODY else names.get(said, said if said in self.leads() else LEAD)
+                    chosen = self.s["team"] = [m if m.get("fixed") else {k: v for k, v in m.items() if k not in ("leads", "placed")} for m in chosen]
                 tasks, team = self.adopt(data["tasks"], data["team"], names=names)
                 if not tasks:
                     raise ValueError("the plan has no tasks")
@@ -981,7 +1053,7 @@ class Orchestrator(Leads, Mainline):
                     raise ValueError(f"the user wants exactly {many} orchestrators, counting you, and this has {len(self.leads())}. Name the others in `leads`")
                 break
             except (ValueError, KeyError, TypeError) as e:
-                self.s["tasks"], self.s["team"], self.s["leads"] = old
+                self.s["tasks"], self.s["team"], self.s["leads"], self.s["head"] = old
                 if attempt:
                     raise RunFailed(f"the plan was unusable: {e}") from None
                 feedback = f"{feedback}\nThe plan was rejected: {e}".strip()
@@ -992,14 +1064,15 @@ class Orchestrator(Leads, Mainline):
                 t["hold"] = was["hold"]
         self.s["tasks"], self.s["team"] = tasks, [*chosen, *(m for m in team if m["id"] in used)]
         if more:
-            if not self.s["lead"].get("area"):
+            self.fill(many, top == AUTO and not open_)
+            self.s["headless"] = top == AUTO  # the user left it open, so it is again if they change something about the plan
+            if not self.several():
+                self.s["head"] = top if top in (NOBODY, LEAD) else AUTO
+            elif not self.s["lead"].get("area") and self.crew_of(LEAD):
                 self.s["lead"]["area"] = named(self.s["leads"], LEAD, data.get("own_part"))
-            if self.several() and (self.s["head"] == AUTO or open_):
-                said = str(data.get("head"))
-                self.s["head"] = NOBODY if said == NOBODY else names.get(said, said if said in self.leads() else LEAD)
-            self.fill(many)
             if self.s["many"]:
                 self.s["many"] = len(self.leads())
+            self.link(data.get("lines"), names)
         if size and not previous:  # what the user says while replanning can change the number again
             while len(self.crew()) > size:
                 extra = min((m for m in self.crew() if m.get("by") != "user"), key=self.load)
@@ -1016,6 +1089,8 @@ class Orchestrator(Leads, Mainline):
         self.s["decisions"] = tidy(data["decisions"])
         self.s["critical"] = chains(tasks)[1]
         self.s["status"] = "approval"
+        if says:
+            self.chat("orchestrator", says)
         self.store.save()
         self.log("plan", data["summary"])
 
@@ -1105,7 +1180,7 @@ class Orchestrator(Leads, Mainline):
                 continue
             if any(o["status"] in OPEN for o in map(self.task, t.get("after", ())) if o):
                 continue
-            if any(d["status"] != "done" for d in deps) or len(self.jobs) >= max(self.cfg.run["max_agents"], self.s["size"]):
+            if any(d["status"] != "done" for d in deps) or len(self.jobs) >= max(self.cfg.run["max_agents"], self.s["size"]) or self.waits(t):
                 continue
             if all(self.lost(n) or n in t["tried"] for n in self.staff(self.led_by(self.member(t)))):
                 self.set(t, "failed", t["error"] or "no agent left that can take this")
@@ -1132,16 +1207,19 @@ class Orchestrator(Leads, Mainline):
             history = "\n".join(f"- {x['owner']} on {x['agent']}, {(x['end'] or time.time()) - x['start']:.0f}s" for x in t["spans"])
             try:
                 d = await self.think(P.handover(self.s["goal"], self.rules(), t, self.s["team"], self.s["tasks"],
-                                                self.models(able), reason, detail, history),
+                                                self.models(able), reason, detail, history, self.must_ask(who)),
                                      P.choosing(able, self.heirs(t)), self.home / t["id"], t["id"])
                 if d["finished"] and reason == NOTHING:  # there is nothing to merge, so nothing gets past the checks
                     self.log("review", f"nothing left to do: {d['advice']}", t["id"])
                     self.finish(t)
                     return
                 m = next((m for m in self.heirs(t) if m["id"] == d["owner"]), None)
-                if d["role"].strip() and not self.s["size"]:
-                    new, _ = self.recruit([{"id": d["role"], "role": d["role"].strip(), "model": d["model"], "effort": "default", "instructions": d["brief"]}], self.s["team"], who if self.several() else "")
-                    if new:
+                if (role := d["role"].strip()) and (not self.refused(role) if self.must_ask(who) else not self.s["size"]):
+                    new, _ = self.recruit([{"id": role, "role": role, "model": d["model"], "effort": "default", "instructions": d["brief"]}], self.s["team"], who if self.several() else "")
+                    if new and self.must_ask(who):
+                        m = new[0]
+                        self.request(who, m, f"\"{t['title']}\" isn't passing, and nobody here has the skill it needs.")
+                    elif new:
                         m = new[0]
                         self.s["team"].append(m)
                         self.log("team", f"{m['role']} joins the team, on {m['agent']}: nobody here had the skill this needs", t["id"])
@@ -1157,8 +1235,9 @@ class Orchestrator(Leads, Mainline):
         t["revisions"] = t["conflicts"] = 0
         t["sent"] = 0
         t["fix"] = P.fix(reason, detail) + (f"\n\n# Advice from the orchestrator\n{advice}" if advice else "")
-        self.log("team", f"{'gets a fresh start with' if m['id'] == old[0] else 'goes to'} {m['role']}, on {t['agent']}, because it isn't passing yet", t["id"])
-        self.message(self.boss(t), [m["id"]], f"Please get \"{t['title']}\" to pass. {reason[0].upper() + reason[1:]}.\n\n{advice or detail}", t["id"])
+        if not self.waits(t):
+            self.log("team", f"{'gets a fresh start with' if m['id'] == old[0] else 'goes to'} {m['role']}, on {t['agent']}, because it isn't passing yet", t["id"])
+            self.message(self.boss(t), [m["id"]], f"Please get \"{t['title']}\" to pass. {reason[0].upper() + reason[1:]}.\n\n{advice or detail}", t["id"])
         self.set(t, "pending", reason)
 
     def others_open(self, t: dict) -> list[str]:
@@ -1204,7 +1283,8 @@ class Orchestrator(Leads, Mainline):
         if old := self.memory.person(t["owner"], self.member(t)["role"]):  # they were here in an earlier run
             earlier = [f"## {w['title']} (in an earlier run)\n{w['note']}" for w in old["work"] if w["run"] != self.s["id"]] + earlier
         siblings = [o["title"] for o in self.s["tasks"] if o["id"] in self.jobs and o is not t]
-        return P.worker(self.s["goal"], self.rules(), self.member(t), t, notes, siblings, earlier)
+        done = [f"{o['title']}, by the {self.member(o)['role']}" for o in self.s["tasks"] if o["status"] == "done" and o["owner"] != t["owner"] and o["id"] not in t["depends_on"]]
+        return P.worker(self.s["goal"], self.rules(before=False), self.member(t), t, notes, siblings, earlier, self.story(), [m for m in self.crew() if m["id"] != t["owner"]], done)
 
     def so_far(self, t: dict, most: int = 3000) -> str:
         """The end of what was said and done on a task, for whoever goes on without that memory."""
@@ -1427,7 +1507,7 @@ class Orchestrator(Leads, Mainline):
                 other = await self.second_opinion(t, wt, stat, patch, report)
             who = self.boss(t)
             v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch,
-                                          t["note"], verified, report, self.s["team"], other), P.telling(P.REVIEW, self.others(who)), wt, t["id"])
+                                          t["note"], verified, report, self.s["team"], other), P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
             self.tell(who, v.get("tell"))
             if v["verdict"] == "approve" and ok:
                 self.log("review", f"approved: {v['feedback']}", t["id"])
@@ -1557,19 +1637,6 @@ class Orchestrator(Leads, Mainline):
             self.log("warn", f"cancelled: {why}", t["id"])
             self.keep_partial(t)
 
-    def hire(self, recruits: list[dict], tasks: list[dict], asked: bool = False) -> None:
-        """Take on new members, unless the user fixed the number and didn't ask for this."""
-        for m in recruits:
-            mine = [t for t in tasks if t["owner"] == m["id"]]
-            if self.s["size"] and not asked:
-                for t in mine:
-                    self.give(t, min(self.heirs(t), key=self.load))
-            elif mine or asked:
-                self.s["team"].append(m)
-                self.log("step", f"{m['id']} joins the team: {m['role']}, on {m['agent']}")
-        if self.s["size"]:
-            self.s["size"] = len(self.crew())
-
     def addressed(self, text: str) -> tuple[list[dict], list[str], str]:
         """`@api: why?` is for that member to answer, `@backend: why?` for the orchestrator of that part, and `@all: why?` for all orchestrators.
         Returns the members, the orchestrators, and the message without the names."""
@@ -1596,9 +1663,10 @@ class Orchestrator(Leads, Mainline):
                 asked = [m["id"] for m in who if not self.several() or i in self.led_by(m)]
                 await self.steer(f"I asked {', '.join(asked)}: {question}\nThat needs this change:\n" + "\n".join(lines), quiet=True, who=i)
 
-    async def steer(self, text: str | dict[str, str], quiet: bool = False, by: str = "", who: str = "") -> None:
+    async def steer(self, text: str | dict[str, str], quiet: bool = False, by: str = "", who: str = "", sender: str = "") -> None:
         """Act on a message from the user. If it names nobody, it's for the lead orchestrator, or for all of them if they are equals.
-        `quiet` for one we wrote ourselves, after they edited the team: for `who`, or a text for each."""
+        `quiet` for one we wrote ourselves, after they edited the team: for `who`, or a text for each. `sender` is the orchestrator it comes from,
+        if it's from one."""
         says = text if isinstance(text, dict) else {who or self.chair(): text}
         if not quiet:
             self.chat("you", text, by)
@@ -1609,45 +1677,77 @@ class Orchestrator(Leads, Mainline):
                     return
             says = dict.fromkeys(some or ([self.head()] if self.head() else self.leads()), said if some else text)
         async with self.one_at_a_time:  # so each message is answered knowing what the last one changed
-            await self._steer(says, quiet, by)
+            await self._steer(says, quiet, by, Note(sender, hops=9) if sender else None)
 
     @staticmethod
     def signed(text: str, by: str) -> str:
         return f"{by}, a teammate of the user, says: {text}" if by else text
 
-    async def _steer(self, says: dict[str, str], quiet: bool, by: str) -> None:
+    async def _steer(self, says: dict[str, str], quiet: bool, by: str, note: Note | None = None) -> None:
         self.notice("\n".join(says.values()))
         acting, shared = asyncio.Lock(), not quiet and len(says) > 1  # they think side by side, and then change things one after the other
 
         async def one(who: str, text: str) -> None:
-            if d := await self.consider(who, text, quiet, by, shared):
+            sent = note if note and note.sender != who else None
+            if d := await self.consider(who, text, quiet, by, shared, sent):
                 async with acting:
-                    await self.act(who, d, text, quiet, by, shared)
+                    await self.act(who, d, text, quiet, by, shared, sent)
         await asyncio.gather(*(one(*x) for x in says.items()))
 
-    async def consider(self, who: str, text: str, quiet: bool, by: str, shared: bool = False, sender: str = "") -> dict | None:
-        """What an orchestrator wants to do about a message, which can be from another one, its `sender`. `shared` if others got it too."""
-        others = self.others(who)
-        more = who == self.chair() and not sender and (bool(others) or self.s["many"] != 1 or "orchestrat" in text.lower())  # it can also change who leads what
-        schema = P.hiring(P.STEER, self.staff([who]), [*self.agents, *self.cfg.extra])
+    def how(self, who: str) -> str:
+        """Whether this orchestrator leads the others, or is led by one of them. Empty for equals, and for the only one."""
+        return "" if not self.several() or not self.head() else "leads" if who == self.head() else "led"
+
+    async def consider(self, who: str, text: str, quiet: bool, by: str, shared: bool = False, note: Note | None = None) -> dict | None:
+        """What an orchestrator wants to do about a message. It can be from another one, and then there is a `note` with it. `shared` if others got it too."""
+        how, hands, sender = self.how(who), self.hands(who), note.sender if note else ""
+        more = who == self.chair() and not sender and (self.several() or self.s["many"] != 1 or "orchestrat" in text.lower())  # it can also change who leads what
+        to = self.reach(who) if not sender else [i for i in self.reach(who) if i != sender] if how == "leads" and note.hops < 9 else [sender] if how == "led" and sender == self.head() and note.hops < 2 else []
+        words = not by and bool(note.wish if note else not quiet)  # the user's own, so it can be them who asks for another agent
+        schema = P.hiring(P.STEER if hands else P.heading(P.STEER), self.staff([who]), [*self.agents, *self.cfg.extra])
+        if self.must_ask(who):
+            schema = P.asking(schema, words)
+        if waits := self.undecided() if not quiet and not by else "":
+            schema = P.granting(schema, [a["id"] for a in requests(self.s)])
+        if more:
+            schema = P.leading(schema, self.staff(), self.leads())
+        if how == "leads" and len(self.others(who)) > 1:
+            schema = P.lining(schema, self.others(who))
+        said = "" if quiet else self.talked_about(text)
         try:
             return await self.think(P.steer(self.s["goal"], self.rules(), self.s["team"], self.s["tasks"],
-                                            self.models(self.able([who])), self.signed(text, by),
+                                            self.models(self.able([who])), self.signed(text, by) if not note else text,
                                             self.clock(), self.s["size"], self.ruled_out([who]), self.brief(), who, self.called(sender) if sender else "", shared, more,
-                                            who == self.head(), who == self.chair()),
-                                    P.telling(P.leading(schema, self.staff(), self.leads()) if more else schema, [] if sender else others), self.integ_wt, who=who)
+                                            how == "leads", hands, not self.several(), who == self.chair(), said, how == "led", self.permission(who, words), waits),
+                                    P.telling(schema, to, how), self.integ_wt, who=who)
         except RunFailed as e:
             self.chat(LEAD, f"I couldn't act on that: {e}", boss=who)
             return None
 
-    async def act(self, who: str, d: dict, text: str, quiet: bool, by: str, shared: bool = False, sender: str = "") -> None:
-        """Do what an orchestrator decided. The lead orchestrator can change everything, any other only its own part."""
+    def talked_about(self, text: str, most: int = 12) -> str:
+        """The conversation with the user until now, for whoever answers this. They can mean something that was said before."""
+        lines = talked(self.s)
+        if self.s["chat"] and self.s["chat"][-1]["who"] == YOU and self.s["chat"][-1]["text"].endswith(text):
+            lines.pop()  # that is the message itself
+        return "\n".join(lines[-most:])
+
+    def link(self, raw, names: dict, says: str = "") -> None:
+        """Who talks to each other directly, as an orchestrator decided. What makes no sense is left out."""
+        for x in raw or ():
+            ids = [i for i in dict.fromkeys(names.get(str(i), str(i)) for i in x["who"]) if i in self.leads() and i != self.head()]
+            if self.head() and len(ids) > 1:
+                self.connect(ids, x["open"] is not False, says or f"the {self.called(self.head())}")
+
+    async def act(self, who: str, d: dict, text: str, quiet: bool, by: str, shared: bool = False, note: Note | None = None) -> None:
+        """Do what an orchestrator decided. With several, each only gives work to its own agents and changes its own tasks. The lead orchestrator
+        also changes who leads whom, and who is on the team if the user wants that."""
         if who not in self.leads():
             return  # taken off while it was thinking
-        chair, own = who == self.chair(), "" if who == self.head() else who  # one of several can only change what is its `own`
+        chair, leads, own = who == self.chair(), self.how(who) == "leads", who if self.several() else ""
         mine = lambda t: not own or self.boss(t) == own
-        crew = lambda: self.crew_of(own) if own else self.crew()
+        crew = lambda: self.crew_of(own) if own and not leads else self.crew()
         names, there = {}, self.leads()
+        wish = text if not quiet else note.wish if note else ""  # what the user said that this comes from
         try:
             if not quiet and (chair or not shared):
                 self.said_only(d.get("allow"), text, by, "" if chair else who)
@@ -1658,36 +1758,41 @@ class Orchestrator(Leads, Mainline):
                     if i not in there:
                         self.lead(i)["agent"] = self.lead(i)["agent"] or self.someone()
                         self.log("team", f"there is another orchestrator now: the {self.called(i)}, on {self.lead(i)['agent']}")
-                self.settle()
+                self.settle(len(there) == 1 and self.several())
                 if self.s["many"]:
                     self.s["many"] = len(self.leads())
             if (first := names.get(str(d.get("head")), str(d.get("head") or ""))) in (NOBODY, *self.leads()) and not quiet and self.several() and first != (self.head() or NOBODY):
                 self.put_ahead(first, by)
-            new, recruits = self.adopt(d["tasks"], d["team"], own, names)
+            self.link(d.get("lines"), names)
+            new, recruits = self.adopt(d.get("tasks") or [], d.get("team") or [], "" if {*self.leads()} - {*there} else own, names)
         except (ValueError, KeyError, TypeError) as e:
             self.chat(LEAD, f"I couldn't act on that: {e}", boss=who)
             return
         self.decide(d["decisions"])
-        # New tasks go in first, so the run can't look finished between the two steps.
-        self.hire(recruits, new, asked=not quiet)
+        for x in d.get("requests") or ():
+            if (a := next((a for a in requests(self.s) if a["id"] == x["id"]), None)) and not quiet and not by:
+                self.answer_request(a, x["add"] is True)
         for t in new:
-            t["by"] = by or (self.s.get("by", "") if quiet else "")
+            t["by"] = by or (self.s.get("by", "") if not wish else "")
         self.s["tasks"] += new
-        if new and not quiet and (wish := f"\n\nLater request from the user: {self.signed(text, by)}") not in self.s["goal"]:
-            self.s["goal"] += wish
+        self.hire(recruits, new, bool(wish) and not (by and self.must_ask(who)), who, d.get("assign"))
+        if new and wish and (later := f"\n\nLater request from the user: {self.signed(wish, by)}") not in self.s["goal"]:
+            self.s["goal"] += later
         for x in d.get("led") or ():
             if m := next((m for m in self.crew() if m["id"] == x["member"]), None):
-                self.put_under(m, [names.get(i, i) for i in x["leads"]])
+                self.put_under(m, [i for i in (names.get(i, i) for i in x["leads"]) if not quiet or i != self.head()])  # to lead agents itself is up to the user
         for x in d.get("parts") or ():
             if (t := self.task(x["task"])) and t["status"] in OPEN and (i := names.get(x["lead"], x["lead"])) in self.leads() and i != self.boss(t):
                 self.belongs(t, i)
                 self.log("team", f"belongs to the {self.called(i)} now", t["id"])
-        for a in d["assign"]:
-            t, m = self.task(a["task"]), next((m for m in crew() if m["id"] == a["owner"]), None)
+        for a in d.get("assign") or ():
+            t, m = self.task(a["task"]), next((m for m in (self.crew_of(own) if own else self.crew()) if m["id"] == a["owner"]), None)
             if t and m and mine(t) and t["status"] == "pending" and t["id"] not in self.jobs and t["owner"] != m["id"]:
                 self.give(t, m)
                 t["assigned"] = True
                 self.log("team", f"{m['role']} takes {t['title']}", t["id"])
+            elif t and not m and mine(t) and (r := next((r for r in requests(self.s) if r["member"] == a["owner"] and t["id"] not in r["takes"]), None)) and t["owner"] != a["owner"]:
+                r["takes"].append(t["id"])  # it gets that too, if it comes
         if not quiet:
             for c in [*({"op": "change", **c, "effort": c["effort"].replace("default", "")} for c in d["change"]),
                       *({"op": "remove", "id": i} for i in d["remove"])]:
@@ -1696,9 +1801,9 @@ class Orchestrator(Leads, Mainline):
                         self.lead_changed(c, "changed") if c["op"] == "change" or c["id"] == LEAD else self.drop_lead(c, "no longer needed")
                         continue
                     m = next((m for m in crew() if m["id"] == c["id"]), None)
-                    if own and not m:
+                    if own and not leads and not m:
                         raise ValueError(f"{c['id']} isn't one of the {self.called(who)}'s agents")
-                    if own and c["op"] == "remove" and len(self.led_by(m)) > 1:  # the others keep it
+                    if own and not leads and c["op"] == "remove" and len(self.led_by(m)) > 1:  # the others keep it
                         await self.let_go(m, who)
                         continue
                     m = edit_team(self.s["team"], c, self.staff(self.led_by(m) if m else ()))
@@ -1713,17 +1818,27 @@ class Orchestrator(Leads, Mainline):
             if asked := [m for m in (self.crew_of(who) if shared else self.crew()) if m["id"] in d["ask"]]:
                 self.aside(self.pass_on(asked, text, by))
             for talk in d["talks"]:
-                self.talks.start([names.get(str(m), slug(str(m))) for m in talk["members"]], talk["topic"], who)
+                ids = [names.get(str(m), slug(str(m))) for m in talk["members"]]
+                if far := [i for i in ids if i in self.leads() and i not in (who, *self.reach(who))]:
+                    self.tell(who, [{"to": self.head(), "what": f"I have to settle this with the {listed(map(self.called, far))}: {talk['topic']}"}])
+                else:
+                    self.talks.start(ids, talk["topic"], who)
         for t in filter(None, map(self.task, d.get("ask_first", []))):
-            if not quiet and mine(t) and t["status"] in OPEN and not self.held(t):
+            if not quiet and (mine(t) or leads) and t["status"] in OPEN and not self.held(t):
                 self.hold(json.dumps({"task": t["id"], "on": True}), by)
-        for tid in d["cancel"]:
+        for tid in d.get("cancel") or ():
             if (t := self.task(tid)) and mine(t) and t["status"] in OPEN:
                 await self.cancel(t, DROPPED)
-        self.introduce([i for i in self.leads() if i not in there])
-        self.tell(who, d.get("tell"))
-        if sender:
-            self.message(who, [sender], d["reply"].strip() or "Thanks, noted.")
+        self.introduce(fresh := [i for i in self.leads() if i not in there])
+        for i in fresh:
+            if i != self.head() and not any(self.boss(t) == i for t in self.s["tasks"] if t["status"] in OPEN):  # it sees for itself what its part needs
+                self.aside(self.hear(i, P.begin(self.lead(i).get("area", "")), Note(self.chair(), wish=wish, by=by)))
+        self.tell(who, d.get("tell"), Note(who, note.sender if note and leads else "", (note.hops if note else 0) + 1, wish, by))
+        if note:
+            reply = d["reply"].strip() or "Thanks, noted."
+            self.message(who, [note.sender], reply)
+            if note.asked in self.leads() and note.asked != who:  # the lead orchestrator only passed it on, so the answer goes to whoever asked
+                self.message(note.sender, [note.asked], f"The {self.called(who)} says: {reply}")
         elif d["reply"].strip() or chair or not shared:
             self.chat(LEAD, d["reply"], boss=who)
 
@@ -1757,6 +1872,7 @@ class Orchestrator(Leads, Mainline):
                 if open_tasks:
                     self.log("warn", "time is up: stopping open tasks and wrapping up with what's merged", tell=(notices.BAD, "Time is up"))
                     await asyncio.gather(*(self.cancel(t, "out of time") for t in open_tasks))
+                self.mind_requests()
                 return
             if self.over_budget():
                 if not self.warned_cost:
@@ -1768,6 +1884,7 @@ class Orchestrator(Leads, Mainline):
             else:
                 self.launch()
                 self.pace()
+            self.mind_requests()
             if not self.jobs and not self.side and self.inbox.empty() and not any(
                     t["status"] in OPEN for t in self.s["tasks"]):
                 return
@@ -1900,7 +2017,9 @@ class Orchestrator(Leads, Mainline):
     def recover(self) -> None:
         """Pick up the pieces after a crash or power cut: stray processes, locks, and merges we didn't get to record."""
         s, notes = self.s, self.store.path / "running"
-        s["queue"], s["asks"] = [], []
+        s["queue"], s["asks"] = [], requests(s)
+        for a in s["asks"]:  # nobody could answer meanwhile
+            self.start_clock(a)
         if n := system.reap(notes):
             self.log("warn", f"ended {n} process{'es' * (n != 1)} left over from before")
         system.Group.notes = notes
@@ -1935,20 +2054,25 @@ class Orchestrator(Leads, Mainline):
                 system.commands_elsewhere = self.box.about()
             except SandboxError as e:
                 raise RunFailed(str(e)) from None
-            await self.prepare(self.integ_wt, s["integ"], "HEAD")
-            s["base_sha"] = s.get("base_sha") or g.out(self.integ_wt, "rev-parse", "HEAD")
+            await self.set_out()
             if s["status"] in ("planning", "approval"):
                 if not (s["status"] == "approval" and s["tasks"]):
                     await self.make_plan(by=s.get("by", ""))
+                    if s["status"] == "answered":
+                        self.clear(self.integ_wt)
+                        return g.delete_branch(self.root, s["integ"])
                 await self.approval()
             s["status"] = "running"
             self.store.save()
             fresh = not any(t["started"] for t in s["tasks"]) and not s["talks"]
+            led = self.several() and bool(self.head())
+            if fresh and self.memory.runs:
+                self.brief_everyone(P.briefed(self.story()))
             if fresh and s["plan"]["conventions"]:
-                self.message(self.chair(), [ALL], s["plan"]["conventions"])
+                self.message(self.chair(), self.others(self.chair()) if led else [ALL], s["plan"]["conventions"])
             if fresh and self.several():
                 self.introduce(self.others(self.chair()))
-                s["plan"].setdefault("talks", []).insert(0, {"members": self.leads(), "topic": P.FITTING, "by": self.chair(), "wait": True})
+                s["plan"].setdefault("talks", []).insert(0, {"members": self.leads(), "topic": P.FITTING_LED if led else P.FITTING, "by": self.chair(), "wait": True})
             for talk in s["talks"]:
                 if talk["status"] == "open":  # interrupted when the run was stopped
                     self.talks.spawn(talk)
@@ -1973,6 +2097,34 @@ class Orchestrator(Leads, Mainline):
             s["ended"] = time.time()
             self.note_agents()
             self.store.save()
+            if s["approved"] and s["status"] in ("failed", "stopped"):
+                self.remember()
+
+    def start_over(self) -> None:
+        """The user doesn't want what was merged before and hasn't landed."""
+        self.log("step", f"starting over from {self.s['base_branch']}. What was merged before and hasn't landed stays on {self.s['onto'][-1]['branch']}")
+        self.s["onto"] = []
+        for r in self.memory.runs:
+            r["here"] = False
+        g.git(self.integ_wt, "reset", "--hard", g.out(self.root, "rev-parse", "HEAD"))
+        self.s["base_sha"] = g.out(self.integ_wt, "rev-parse", "HEAD")
+
+    async def set_out(self) -> None:
+        """A run starts from where the user is. If the runs before it merged something that hasn't landed, it goes on from there, together with what the user has added since."""
+        s = self.s
+        have = [x["branch"] for x in s.get("onto") or () if g.has_branch(self.root, x["branch"])]
+        await self.prepare(self.integ_wt, s["integ"], have[-1] if have else "HEAD")
+        if s.get("base_sha"):
+            return
+        if have and g.bring_in(self.integ_wt, g.out(self.root, "rev-parse", "HEAD")):
+            self.log("step", "starting from what was merged before, which hasn't landed yet. It lands together with this run")
+        elif s.get("onto"):
+            s["onto"] = []
+            for r in self.memory.runs:
+                r["here"] = False
+            if have:  # it's at your branch now
+                self.log("warn", f"what was merged before hasn't landed, and it doesn't fit your branch any more. So this run starts from your branch. The other work is still on {have[-1]}")
+        s["base_sha"] = g.out(self.integ_wt, "rev-parse", "HEAD")
 
     async def rounds(self) -> None:
         s, test_fixes = self.s, 0
@@ -1994,11 +2146,15 @@ class Orchestrator(Leads, Mainline):
                 if unready and not self.head() and left > 0 and await self.carry_on(unready):
                     continue
                 self.log("step", f"{self.called(self.chair())} is reviewing the combined result")
+                leads, hands = self.how(self.chair()) == "leads", self.hands(self.chair())
+                schema = P.hiring(P.FINAL if hands else P.heading(P.FINAL), self.staff())
+                if asks := self.permission(self.chair()):
+                    schema = P.asking(schema)
                 d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
                                              self.models(),
                                              verified, self.clock(), left, self.s["size"],
-                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head()))),
-                                     P.hiring(P.FINAL, self.staff()), self.integ_wt)
+                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks),
+                                     P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt)
             except RunFailed as e:
                 self.log("warn", f"not approved, because the final check could not run: {e}")
                 complete = False
@@ -2027,25 +2183,32 @@ class Orchestrator(Leads, Mainline):
                 except (ValueError, g.GitError) as e:
                     self.log("warn", f"nothing was undone: {e}")
                 else:
-                    if not d["tasks"] or left <= 0:
+                    if not d.get("tasks") and not d.get("tell") or left <= 0:
                         continue  # so check what's there now
-            if d["done"] or not d["tasks"] or left <= 0:
+            if d["done"] or not d.get("tasks") and not d.get("tell") or left <= 0:
                 waits = [] if self.head() else [f"the {self.called(i)} says: {why}" for i, why in unready.items()]  # equals all have to agree
                 if ok and d["done"] and waits:
                     s["result"] += "\n\nThis hasn't landed, because not every orchestrator is ready: " + "; ".join(waits)
                 complete = ok and d["done"] and not (cut_short and unfinished) and not waits
                 break
             s["round"] += 1
+            before = len(s["tasks"])
             try:
-                new, recruits = self.adopt(d["tasks"], d["team"])
+                new, recruits = self.adopt(d.get("tasks") or [], d.get("team") or [], self.chair() if leads else "")
+                for t in new:
+                    t["by"] = s.get("by", "")
+                s["tasks"] += new
+                self.hire(recruits, new, who=self.chair())
+                if d.get("tell"):
+                    await self.hand_out(d["tell"])
             except (ValueError, KeyError, TypeError) as e:
                 self.log("warn", f"follow-up plan was unusable: {e}")
                 complete = False
                 break
-            self.hire(recruits, new)
-            for t in new:
-                t["by"] = s.get("by", "")
-            s["tasks"] += new
+            if not (new := s["tasks"][before:]):
+                s["result"] += "\n\nThis hasn't landed, because something is still missing, and nobody could do anything about it."
+                complete = False
+                break
             self.log("step", f"follow-up round {s['round']}: " + ", ".join(t["title"] for t in new))
             self.store.save()
         if complete:
@@ -2057,11 +2220,7 @@ class Orchestrator(Leads, Mainline):
         s["status"] = "done" if complete else "partial"
         self.log("result", s["result"])
         self.store.save()
-        try:
-            self.memory = Memory(self.root)  # another run may have added to it meanwhile
-            self.memory.keep(s)
-        except OSError as e:
-            self.log("warn", f"this run won't be remembered for the next one: {e.strerror or e}")
+        self.remember()
         if complete and self.cfg.run["land"] == "auto":
             try:
                 self.land()
@@ -2121,5 +2280,11 @@ class Orchestrator(Leads, Mainline):
         for wt in (self.integ_wt, self.home / "_check"):
             self.clear(wt)
         g.delete_branch(self.root, s["integ"])
+        for x in s.get("onto") or ():  # work of earlier runs that has come along
+            try:
+                Store.note(self.store.path.parent / x["run"], landed="landed with a later run")
+            except (OSError, ValueError):
+                pass
         self.store.save()
+        self.remember()
         return msg

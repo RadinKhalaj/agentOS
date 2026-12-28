@@ -70,34 +70,70 @@ def people(text: str) -> list[str]:
     return re.findall(r"^- ([a-z0-9-]+): .*\(on [^)]*\)(?:, led by .*)?$", text, re.M)
 
 
-AREAS = {"base": "Interface", "look": "Interface", "logic": "Logic", "data": "Logic"}
+# How the pieces are divided, by how many orchestrators have agents. "" is the guide, if the team is big enough to write one
+PARTS = {1: {"Everything": ("base", "look", "logic", "data", "")}, 2: {"App": ("base", "look", "logic", "data"), "Guide": ("",)},
+         3: {"Interface": ("base", "look"), "Logic": ("logic", "data"), "Guide": ("",)}, 4: {"Interface": ("base",), "Logic": ("logic", "data"), "Design": ("look",), "Guide": ("",)},
+         5: {"Interface": ("base",), "Logic": ("logic",), "Design": ("look",), "Data": ("data",), "Guide": ("",)}}
+SMALL = {2: {"Interface": ("base", "look", ""), "Logic": ("logic", "data")}, 3: {"Interface": ("base",), "Logic": ("logic", "data"), "Design": ("look",)}, 4: {"Interface": ("base",), "Logic": ("logic",), "Design": ("look",), "Data": ("data",)}}
+
+
+def bosses(prompt: str, goal: str, big: bool = False) -> tuple[list[str], str, dict]:
+    """The orchestrators there are going to be, who leads them, and the parts the user named. This one asks for a second if the goal does, or if the team is big."""
+    said, first = between(prompt, "# Orchestrators\n"), "orchestrator"
+    mine = dict(re.findall(r"^- (orchestrator-\d+): (?:its part is (.*?)|you choose its part), ", said, re.M))
+    many = 1 if not said else int(m[1]) if (m := re.search(r"wants exactly (\d+) orchestrators", said)) else int(m[1]) if (m := re.search(r"(?i)\b([2-5]) orchestrators", goal)) else 2 if big else 1
+    ids = [first, *mine, *[i for i in (f"{first}-{n}" for n in range(2, 6)) if i not in mine][:max(0, many - 1 - len(mine))]]
+    head = "none" if "wants no lead orchestrator" in said else m[1] if (m := re.search(r"The user wants (orchestrator-\d+) to be the lead", said)) else first if len(ids) > 2 or "you are the lead orchestrator. That" in said else "none"
+    return ids, head if len(ids) > 1 else "none", mine
 
 
 def shared(prompt: str, team: list[dict], tasks: list[dict], models: list[str], goal: str) -> dict:
-    """Who leads what, if the prompt leaves room for more than one orchestrator. This one asks for a second if the goal does, or if the team is big."""
-    said = between(prompt, "# Orchestrators\n")
-    mine = re.findall(r"^- (orchestrator-\d+): (?:its part is (.*?)|you choose its part), ", said, re.M)
-    many = int(m[1]) if (m := re.search(r"wants exactly (\d+) orchestrators", said)) else int(m[1]) if (m := re.search(r"(?i)\b([2-5]) orchestrators", goal)) else 2 if len({t["owner"] for t in tasks}) >= 6 else 1
-    ids = [i for i, _ in mine] + [f"orchestrator-{n}" for n in range(2, 6) if f"orchestrator-{n}" not in dict(mine)][:max(0, many - 1 - len(mine))]
-    if not ids:
-        return {"leads": [], "head": "none", "own_part": ""}
-    parts = dict(zip([*ids], [dict(mine).get(i) or a for i, a in zip(ids, ["Logic", "Guide", "Checks", "Extras"])]))
-    whose = {t["id"]: ids[0] if AREAS.get(t["id"]) == "Logic" else ids[1] if t["id"] not in AREAS and len(ids) > 1 else "orchestrator" for t in tasks}
-    if len(ids) > 1 and not any(t["id"] not in AREAS for t in tasks):
-        whose["data"] = ids[1]
-    if len(ids) > 2:
-        whose["look"] = ids[2]
-    if len(ids) > 3:
-        whose[tasks[-1]["id"]] = ids[3]
-    for t in tasks:
-        t["lead"] = whose[t["id"]]
+    """Who leads what, if the prompt leaves room for more than one orchestrator."""
+    ids, head, mine = bosses(prompt, goal, len({t["owner"] for t in tasks}) >= 6)
+    if len(ids) == 1:
+        return {"leads": [], "head": "none", "own_part": "", "lines": []}
+    first, who = ids[0], [i for i in ids if i != head]
+    parts = PARTS[len(who)] if any(t["id"].startswith("guide-") for t in tasks) else SMALL.get(len(who), PARTS[len(who)])
+    area = {i: mine.get(i) or a for i, a in zip(who, parts)}
+    for n, t in enumerate(tasks):
+        t["lead"] = next((i for i, pieces in zip(who, parts.values()) if (t["id"] if t["id"] in PIECES else "") in pieces and not t["id"].startswith("next-")), who[n % len(who)])
     for m in team:
-        m["leads"] = [*dict.fromkeys(t["lead"] for t in tasks if t["owner"] == m["id"])] or ["orchestrator"]
-    return {"leads": [{"id": i, "area": parts[i], "model": models[(n + 1) % len(models)], "effort": "default", "instructions": f"Everything about {parts[i].lower()} is yours."} for n, i in enumerate(ids)],
-            "head": "orchestrator" if len(ids) > 1 else "none", "own_part": "Interface"}
+        m["leads"] = [*dict.fromkeys(t["lead"] for t in tasks if t["owner"] == m["id"])] or who[:1]
+    return {"leads": [{"id": i, "area": area.get(i, ""), "model": models[n % len(models)], "effort": "default", "instructions": f"Everything about {area[i].lower()} is yours." if i in area else ""}
+                      for n, i in enumerate(ids) if n], "head": head, "own_part": area.get(first, ""), "lines": []}
+
+
+def next_up(prompt: str, models: list[str]) -> dict:
+    """The user goes on after a run. A question is answered, and for anything else there is a small team, chosen for just that."""
+    goal = " ".join(between(prompt, "# Goal\n").split("\n\nAttached files")[0].split())
+    nothing = {"start_over": False, "summary": "", "talks": [], "conventions": "", "setup": "", "verify": "", "lint": "", "coverage": "", "team": [], "tasks": [], "decisions": [], "leads": [], "head": "none", "own_part": "", "lines": []}
+    told = between(prompt, "## The last time\n", "\n## ")
+    if goal.endswith("?"):
+        asked, who = (between("\n" + told, f"\n{start}: ", "\n") for start in ("The user asked", "Who worked on it"))
+        return {**nothing, "reply": f"I'm a pretend orchestrator, so take this as an example of an answer. What I remember: you asked for \"{asked[:200]}\", and this team built it: {who[:400] or 'nobody any more'}. A real one also looks into the project."}
+    crew, before = people(between(prompt, "# Team members the user chose\n")), re.findall(r"^- ([a-z0-9-]+): (.+?) \(on ([a-z]+)\)", between(prompt, "# Who has worked on this project\n"), re.M)
+    ids, head, _ = bosses(prompt, goal)
+    size, team, own = int(m[1]) if (m := re.search(r"a team of exactly (\d+)", prompt)) else max(2, len(crew), len(ids) - (head != "none")), [], [*crew]
+    fits = "interface-designer" if re.search(r"(?i)colou?r|look|dark|light|style|font|button|page|header|layout|big|small", goal) else "application-engineer"
+    for mid, role, model in [*sorted(before, key=lambda p: p[0] != fits)[:1], ("quality-engineer", "Quality engineer", "swift"), *before[::-1], *((f"helper-{n}", f"Helper {n}", "penny") for n in range(1, 30))]:
+        if len(own) < size and mid not in own:
+            own.append(mid)
+            team.append({"id": mid, "role": role, "model": model if model in models else models[0], "effort": "default", "instructions": "Pretend to work with care."})
+    base = {"depends_on": [], "verify": "", "difficulty": "easy", "minutes": 4, "model": "", "ask_first": False}
+    title = goal[:1].upper() + goal[1:60].rstrip(" .")
+    tasks = [{**base, "id": "next-1", "title": title, "owner": own[0], "prompt": f"Add it to index.html: {goal}", "files": ["index.html"], "commit": title}]
+    tasks += [{**base, "id": f"next-{n}", "title": "Try it out and note what changed" if n == 2 else f"Notes, part {n - 1}", "owner": c, "prompt": f"Write changes/{secrets.token_hex(2)}.md about: {goal}", "depends_on": ["next-1"] if n == 2 else [],
+               "files": ["changes/"], "commit": "Note what changed"} for n, c in enumerate(own[1:], 2)]
+    more = shared(prompt, team, tasks, models, goal) if "\n# Orchestrators\n" in prompt else {}
+    back, new = [role for mid, role, _ in before if mid in own], [m["role"] for m in team if m["id"] not in {b[0] for b in before}]
+    who = " and ".join(filter(None, [f"the {' and the '.join(back)} from before" if back else "", f"the {' and the '.join(new)}, who {'are' if len(new) > 1 else 'is'} new" if new else ""]))
+    return {**nothing, **more, "reply": "", "team": team, "tasks": tasks, "conventions": "What was built stays as it is, apart from what this asks for.",
+            "summary": f"This goes on from the last run, with a team for just this{': ' + who if who else ''}. Everyone hears first what was done here until now. (Pretend, like everything in a simulation.)"}
 
 
 def plan(prompt: str, models: list[str]) -> dict:
+    if "\n# Where this comes from\n" in prompt and "\n# What has to change\n" not in prompt:
+        return next_up(prompt, models)
     goal = between(prompt, "# Goal\n")
     crew = people(between(prompt, "# Team members the user chose\n"))
     size = int(m[1]) if (m := re.search(r"a team of exactly (\d+)", prompt)) else max(3, len(crew))
@@ -121,7 +157,7 @@ def plan(prompt: str, models: list[str]) -> dict:
     more = shared(prompt, team, tasks, models, goal) if "\n# Orchestrators\n" in prompt else {}
     return {**more, "summary": "This is a simulation: the agents are pretend, and so is the project. They build a small page with a form and a list, the way a real team would go about it: "
                        "a skeleton first, then the look, the logic and the sample data at the same time.",
-            "talks": talks, "conventions": "Plain HTML, CSS and JavaScript, no build step. The form has id \"new\", its field \"name\", and entries go into the list with id \"list\".",
+            "reply": "", "start_over": False, "talks": talks, "conventions": "Plain HTML, CSS and JavaScript, no build step. The form has id \"new\", its field \"name\", and entries go into the list with id \"list\".",
             "setup": "", "verify": "", "lint": "", "coverage": "", "team": team, "tasks": tasks,
             "decisions": [{"title": "Frontend", "decision": "Plain HTML, CSS and JavaScript without a build step", "why": "it's a simulation, and it opens in any browser"}]}
 
@@ -130,7 +166,7 @@ def design(prompt: str) -> dict:
     title = between(prompt, "# Under test: ", "\n")
     piece, mark = OF.get(title, ""), secrets.token_hex(3)
     checks = CHECKS.get(piece) or ([("the page finds what the others made", "test -f index.html && test -f style.css && test -f app.js"), ("the script uses the page's list", "grep -q '\"list\"' app.js")]
-                                   if title == "How the pieces work together" else [("there is something in it", "test -s README.md || test -d docs || test -d changes")])
+                                   if title == "How the pieces work together" else [("there is something in it", f"test -s README.md || test -d docs || test -d changes || grep -q '{THEN}' index.html")])
     script = "set -e\n" + "".join(f"{cmd} || {{ echo \"FAILED: {name}\"; exit 1; }}\necho \"ok: {name}\"\n" for name, cmd in checks)
     path = f"tests/{piece or 'more'}_{mark}.sh"
     return {"cases": [{"name": name, "checks": "holds in what was built"} for name, _ in checks], "files": [{"path": path, "content": script}], "command": f"sh {path}", "reason": ""}
@@ -217,6 +253,75 @@ def hackathon(kind: str, prompt: str, schema: dict) -> dict:
             "missing": ["The names of the people on the team", "A video of two minutes"]}
 
 
+def heard(schema: dict) -> list[str]:
+    """The orchestrators this one can tell something."""
+    return schema["properties"].get("tell", {}).get("items", {}).get("properties", {}).get("to", {}).get("enum", [])
+
+
+def part_of(prompt: str) -> str:
+    """The part of the orchestrator who is asked."""
+    return m[1] if (m := re.search(r"^You are the (.+?) orchestrator \(id ", prompt, re.M)) else ""
+
+
+def steer(prompt: str, schema: dict) -> dict:
+    """What an orchestrator does about a message."""
+    sender, message = (m := re.search(r"\n# Message from the ([^\n]*)\n(.*?)(?=\n# |\n\n\(The user wrote this to several|\Z)", prompt, re.S))[1], m[2].strip()
+    crew, others, me = people(between(prompt, "# Your team\n")), heard(schema), part_of(prompt)
+    nothing = {k: "" if schema["properties"][k]["type"] == "string" else [] for k in schema["required"]}
+    own, mark = [i for i in re.findall(r"[a-z0-9-]+", between(prompt, "\nYour agents: ", ".")) if i in crew], secrets.token_hex(2)
+    task = {"id": f"change-{mark}", "title": "Your change", "owner": random.choice(own or crew or ["-"]), "prompt": f"Write changes/{mark}.md about: {message}", "depends_on": [], "files": [f"changes/{mark}.md"],
+            "verify": "", "commit": "Add what was asked for on the way", "difficulty": "easy", "minutes": 3, "model": "", "ask_first": False, "lead": ""}
+    asks, hired = message.rstrip().endswith("?"), schema["properties"].get("team", {}).get("items", {}).get("properties", {})
+    wants = "why" in hired  # it can't just add an agent, but it can ask for one
+
+    def agent(role: str, title: str, about: str, why: str, brief: str) -> dict:
+        new = {"id": f"extra-{mark}", "role": role, "model": next(iter(hired["model"]["enum"]), ""), "effort": "default", "instructions": brief, **{k: v for k, v in (("why", why), ("user_asked", False)) if k in hired}}
+        return {"team": [new], "tasks": [{**task, "title": title, "owner": new["id"], "prompt": f"Write changes/{mark}.md {about}"}]}
+    if message.startswith("You have just joined"):
+        return {**nothing, "reply": f"I {'asked for' if wants else 'brought in'} an agent for my part.",
+                **agent(f"{me} engineer" if me else "Extra engineer", f"First piece of {me.lower() or 'the new part'}", f"for: {me or 'the new part'}", "My part has nobody to work on it yet.", "Pretend to work with care.")}
+    if wants and crew and sender != "user" and TESTER not in prompt:  # once in a run, one of them would like somebody
+        return {**nothing, "reply": "Good to know, thanks. One more thing: nobody here has tried the page without seeing it, so I'd like someone for that.",
+                **agent(TESTER, "Works with a screen reader", "about: how the page sounds to someone who can't see it", "Nobody here knows how the page sounds to someone who can't see it.", "Go through every field and button as a screen reader does. Say what is missing in plain words.")}
+    if ids := schema["properties"].get("requests", {}).get("items", {}).get("properties", {}).get("id", {}).get("enum"):  # the user can answer in the chat, too
+        if said := re.match(r"(?i)\W*(yes|yeah|ok|okay|sure|add|no|nope|don'?t)\b", message):
+            yes = said[1].lower() not in ("no", "nope", "don't", "dont")
+            return {**nothing, "reply": "They're on the team now." if yes else "Then we do it with who we have.", "requests": [{"id": i, "add": yes} for i in ids]}
+    if sender != "user" and sender.startswith("lead "):  # what it passes on from another part is only to know. What comes from the user is work
+        if message.startswith(FROM) and not asks and crew and "tasks" in schema["properties"]:
+            return {**nothing, "reply": "An agent of mine is on it.", "tasks": [{**task, "prompt": f"Write changes/{mark}.md about: {message.removeprefix(FROM)}"}]}
+        return {**nothing, "reply": "Good to know, thanks. That fits what my agents are building."}
+    if sender != "user":
+        if others:
+            return {**nothing, "reply": "Thanks. I passed it on to whoever builds on it.", "tell": [{"to": others[0], "what": f"From the {sender}: {message}"}]}
+        return {**nothing, "reply": "Good to know, thanks. That fits what my agents are building. (Made up, like all of this.)"}
+    if message.startswith("I added another orchestrator, with the id "):
+        new, busy = message.split("the id ")[1].split(".")[0].split()[0], crew[-1:]
+        return {**nothing, "reply": "I made room for the new orchestrator.", "led": [{"member": i, "leads": [new]} for i in busy if " it leads " not in message],
+                "leads": [{"id": new, "area": "" if "its part is" in message else "Extras", "model": "", "effort": "default", "instructions": "" if "Its brief from me" in message else "Look after what nobody else has."}]}
+    if message.startswith("After the conversation"):
+        return nothing
+    if allow := only(message, schema):
+        return {**nothing, "reply": f"From now on only {' and '.join(allow)} get work.", "allow": allow}
+    if "leads" in schema["properties"] and re.search(r"(?i)\b(another|one more|an extra) orchestrator", message):
+        return {**nothing, "reply": "There is another orchestrator now. It brings in whom it needs. (Pretend, like everything here.)",
+                "leads": [{"id": "orchestrator-9", "area": "Extras", "model": schema["properties"]["leads"]["items"]["properties"]["model"]["enum"][-1], "effort": "default", "instructions": "Look after what nobody else has."}]}
+    this = f"This is the {me} orchestrator. " if me else ""
+    if asks or not crew:
+        return {**nothing, "reply": this + "I'm a pretend orchestrator, so I can't really answer that. A real one would look at the project and tell you."}
+    if "tasks" not in schema["properties"]:
+        names = dict(re.findall(r"^- (orchestrator(?:-\d+)?): the (.+?), on ", prompt, re.M))
+        to = next((i for i in others if names.get(i, "").split()[0].lower() in message.lower()), others[0])
+        return {**nothing, "reply": f"{this}Got it. I passed it on to the {names.get(to, to)}. This is a simulation, so one of its agents writes your wish down in a file, and that gets merged the way a real change would.",
+                "tell": [{"to": to, "what": FROM + message}]}
+    if me and "(The user wrote this to several" in prompt and "You also do what is in nobody's part" not in prompt:  # one of them does it
+        return {**nothing, "reply": f"{this}Nothing changes in my part."}
+    return {**nothing, "tasks": [task], "reply": this + "Got it. This is a simulation, so a pretend agent writes your wish down in a file and that gets merged, the way a real change would."}
+
+
+FROM, THEN, TESTER = "The user wants this: ", "Then you asked for: ", "Accessibility tester"
+
+
 def answer(kind: str, prompt: str, schema: dict) -> dict:
     if kind in ("facts", "ideas", "choice", "jury", "todo", "start", "kit"):
         return hackathon(kind, prompt, schema)
@@ -226,48 +331,35 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
     if kind == "tests":
         return design(prompt)
     if kind == "review":
-        others = schema["properties"].get("tell", {}).get("items", {}).get("properties", {}).get("to", {}).get("enum", [])
+        others = heard(schema)
         failed = re.search(r"^`[^`\n]+` FAILED", between(prompt, "# Your tests\n"), re.M)
         tell = [{"to": others[0], "what": "The form trims names now, so your side only ever gets clean ones."}] if others and "\n# Task: App logic" in prompt and not failed else []
         return {**({"tell": tell} if others else {}), "verdict": "revise" if failed else "approve", "talk_with": [], "fixer": "",
                 "feedback": "A name that is only spaces is added as an empty entry. Trim it, and ignore it if nothing is left." if failed else "It does what the task asks, and the tests pass."}
     if kind == "final":
         bad = "FAILED" in between(prompt, "# Checks on the combined result\n")
-        return {"done": not bad, "summary": "The simulation is over. The pretend team planned, built, tested and merged a small page, and it landed as real commits in a project of its own. "
-                "Open index.html there to see it. In a real run, this is where the orchestrator tells you what was built and how to run it.", "fix_tests": "", "fix_check": "", "rollback": "",
-                "lessons": [], "team": [], "tasks": []}
+        return {"done": not bad, "summary": "That's done too. Open index.html in the simulated project: what you asked for is noted there. Say what's next, and it goes on from here with whoever fits." if "\nWhat happened in this project before:\n" in prompt else
+                "The simulation is over. The pretend team planned, built, tested and merged a small page, and it landed as real commits in a project of its own. "
+                "Open index.html there to see it. In a real run, this is where the orchestrator tells you what was built and how to run it. You can go on from here: say what's next.", "fix_tests": "", "fix_check": "", "rollback": "",
+                "lessons": [], "team": [], "tasks": [], "tell": []}
     if kind == "steer":
-        message, crew = re.split(r"\n# Message from [^\n]*\n", prompt, maxsplit=1)[-1].split("\n# ")[0].split("\n\n(The user wrote this to several")[0].strip(), people(between(prompt, "# Your team\n"))
-        nothing = {k: "" if schema["properties"][k]["type"] == "string" else [] for k in schema["required"]}
-        me = m[1] if (m := re.search(r"You are the ([^\n(]*orchestrator) \(id ", prompt)) else ""
-        own = [i for i in re.findall(r"[a-z0-9-]+", between(prompt, "\nYour agents: ", ".")) if i in crew]
-        if "\n# Message from the user\n" not in prompt:
-            return {**nothing, "reply": "Good to know, thanks. That fits what my agents are building. (Made up, like all of this.)"}
-        if message.startswith("I added another orchestrator, with the id "):
-            new, busy = message.split("the id ")[1].split(".")[0].split()[0], crew[-1:]
-            return {**nothing, "reply": "I made room for the new orchestrator.", "led": [{"member": i, "leads": [new]} for i in busy if " it leads " not in message],
-                    "leads": [{"id": new, "area": "" if "its part is" in message else "Extras", "model": "", "effort": "default", "instructions": "" if "Its brief from me" in message else "Look after what nobody else has."}]}
-        if message.startswith("After the conversation"):
-            return nothing
-        if allow := only(message, schema):
-            return {**nothing, "reply": f"From now on only {' and '.join(allow)} get work.", "allow": allow}
-        asks = message.rstrip().endswith("?") or not crew
-        mark = secrets.token_hex(2)
-        task = {"id": f"change-{mark}", "title": "Your change", "owner": random.choice(own or crew or ["-"]), "prompt": f"Write changes/{mark}.md about: {message}", "depends_on": [], "files": [f"changes/{mark}.md"],
-                "verify": "", "commit": "Add what was asked for on the way", "difficulty": "easy", "minutes": 3, "model": "", "ask_first": False}
-        if me and "(The user wrote this to several" in prompt and "You also do what is in nobody's part" not in prompt:
-            asks = True  # one of them does it
-        return {**nothing, "tasks": [] if asks else [task],
-                "reply": (f"This is the {me}. " if me else "") + ("I'm a pretend orchestrator, so I can't really answer that. A real one would look at the project and tell you." if asks else
-                "Got it. This is a simulation, so a pretend agent writes your wish down in a file and that gets merged, the way a real change would.")}
+        return steer(prompt, schema)
+    if kind == "permit":
+        return {"requests": [{"id": i, "add": True, "why": "It can start right away, and nobody else has the time."} for i in re.findall(r"^## (\w+): the ", prompt, re.M)]}
     if kind == "part":
         return {"ready": True, "says": "What is mine is merged and its tests pass. It fits what the others made, as far as a simulation can tell."}
     if kind == "talk" and "You are an orchestrator of" in prompt:
-        said = between(prompt, "# Said so far\n")
-        return {"message": "The script fills the list with the id list and reads the field name. Does the page keep those?" if said == "(nothing yet)" else "Yes, those ids stay as they are. Nothing else crosses between our parts.", "settled": said != "(nothing yet)"}
+        start = between(prompt, "# Said so far\n") == "(nothing yet)"
+        if "\nThe others have answered you" in prompt:
+            return {"message": "The page keeps the ids new, name and list, and the script goes by those. Whoever changes a label says so to me, and I pass it on. Nothing else crosses between your parts.", "settled": True}
+        if "\nYou are talking to the lead" in prompt:
+            area = part_of(prompt)
+            return {"message": "The page has a form with the id new, its field name, and a list with the id list. Who fills the list?" if area == "Interface" else
+                    "The script fills the list with the id list, and reads the field name. The page has to keep those." if area == "Logic" else "I build on what the others make, so I need to know when a name or a label changes.", "settled": False}
+        return {"message": "The script fills the list with the id list and reads the field name. Does the page keep those?" if start else "Yes, those ids stay as they are. Nothing else crosses between our parts.", "settled": not start}
     if kind == "talk":
         return {"message": random.choice(["I only rely on the ids new, name and list. Classes are yours to choose.", "Agreed. I style by element and by those three ids, so nothing depends on class names."]), "settled": True}
-    if kind == "conclude" and "do our parts fit together" in prompt:
+    if kind == "conclude" and ("do our parts fit together" in prompt or "does your part fit the others" in prompt):
         return {"outcome": "The parts fit. The page keeps the ids that the script reads, and nothing else crosses.", "changes": [], "team": [], "tasks": []}
     if kind == "conclude":
         return {"outcome": "Scripts use the ids new, name and list. Class names are only for styling.", "changes": [], "team": [], "tasks": []}
@@ -286,7 +378,7 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
 
 KINDS = (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
          ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("part", "ready"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
-         ("start", "start"), ("kit", "tagline"))
+         ("start", "start"), ("kit", "tagline"), ("permit", "requests"))
 THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "ideas": 3, "jury": 3, "kit": 3}
 
 
@@ -334,11 +426,16 @@ def main() -> None:
             wait(1.5)
             do("Bash", command="ls") if step is steps[0] else None
         goal = between(prompt, "do just your task)\n") or "a small project"
-        file = PIECES[piece][4] if piece in PIECES else m[1] if (m := re.search(r"Write (\S+) (?:for|about):", prompt)) else "NOTES.md"
+        page = re.search(r"^Add it to (index\.html): (.*)$", prompt, re.M)
+        file = PIECES[piece][4] if piece in PIECES else page[1] if page else m[1] if (m := re.search(r"Write (\S+) (?:for|about):", prompt)) else "NOTES.md"
         do("Write", file_path=file)
-        old = Path(file).read_text(encoding="utf-8") if fixing and Path(file).exists() and piece == "other" else ""
+        old = Path(file).read_text(encoding="utf-8") if Path(file).exists() and (page or fixing and piece == "other") else ""
         Path(file).parent.mkdir(parents=True, exist_ok=True)
-        system.write(Path(file), old + content(piece, goal, fixing))
+        if page and "  <form" in old:
+            line = f"  <p>{THEN}{page[2][:200].replace('&', '&amp;').replace('<', '&lt;')}</p>\n"
+            system.write(Path(file), old.replace("  <form", line + "  <form", 1))
+        else:
+            system.write(Path(file), old + content(piece, goal, fixing))
         wait(1)
         text = f"{'Fixed and' if fixing else 'Wrote'} {file}. This was pretend work, so there is nothing to check by hand."
     used += len(prompt) // 4 + len(text) // 4

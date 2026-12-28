@@ -62,7 +62,7 @@ REMOVED = {"run.max_parallel": "it's now run.max_agents: the orchestrator picks 
            "run.review": "every change is now tested and reviewed by the orchestrator before it is merged"}
 
 DEFAULTS = {
-    "orchestrator": {"agent": "auto", "fallback": ["auto"], "effort": "", "instructions": "", "count": 0, "others": [], "lead": "auto"},
+    "orchestrator": {"agent": "auto", "fallback": ["auto"], "effort": "", "instructions": "", "count": 0, "others": [], "lead": "auto", "answer_minutes": 2},
     "run": {
         "only": [],
         "max_agents": 8,
@@ -140,6 +140,8 @@ count = 0               # how many orchestrators share the project, 1 to 5. 0 = 
 others = []             # who else orchestrates, e.g. ["astra", "grok"]. Then it's exactly these and the one above, unless count is higher
 lead = "auto"           # who leads the others, if there are several: one of them by name, "none" = they are equals and decide
                         # together, "auto" = the one above decides
+answer_minutes = 2      # if one that doesn't lead the others needs another agent, it asks you. How long you have to answer until the lead
+                        # orchestrator decides in your place. 0 = it waits for you
 
 [run]
 only = []               # the agents it may use for everything it hands out, e.g. ["astra", "opus", "sonnet"]. Empty = all of them.
@@ -487,7 +489,7 @@ CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy":
            "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
            "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
-LIMITS = {"orchestrator.count": (0, 5), "run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
+LIMITS = {"orchestrator.count": (0, 5), "orchestrator.answer_minutes": (0, 1440), "run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
           "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "maintenance.minutes": (5, 1440), "maintenance.max_cost_usd": (0, None), "checks.min_coverage": (0, 100), "agents.max_parallel": (1, 50)}
 _NAMES = {str: "text in quotes", int: "a whole number", float: "a number", bool: "true or false", list: "a list of texts", dict: "a [section]"}
 
@@ -535,7 +537,7 @@ def problems(over: dict) -> list[str]:
                 elif key not in DEFAULTS[section]:
                     found.append(f"{where}: {_known('setting', key, DEFAULTS[section])}")
                 else:
-                    want = float if where in ("maintenance.max_cost_usd", "maintenance.minutes", "run.max_cost_usd", "run.task_timeout_min", "checks.min_coverage") else type(DEFAULTS[section][key])
+                    want = float if where in ("orchestrator.answer_minutes", "maintenance.max_cost_usd", "maintenance.minutes", "run.max_cost_usd", "run.task_timeout_min", "checks.min_coverage") else type(DEFAULTS[section][key])
                     found.append(_type_problem(where, val, want) or _value_problem(where, where, val))
     return [f for f in found if f]
 

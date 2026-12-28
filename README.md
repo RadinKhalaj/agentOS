@@ -106,9 +106,28 @@ changing anything, and comes back with a team and a plan. It sees your last comm
 and name the files that matter most ("read `docs/spec.md` first").
 
 Nothing is built until you press **Start the team**. Then each agent's dial shows what it's doing right now, a dotted line
-joins whoever is working to the orchestrator, and the line at the bottom fills in as tasks are merged. The picture stands
-still: only its words, numbers, marks and colours change. Click anyone to see their brief, tests and log. You chat with the
-orchestrator, and it directs everyone else. When a job is done, describe the next one in the same window.
+joins whoever is working to the orchestrator, and the line at the bottom fills in as tasks are merged. Click anyone to see
+their brief, tests and log. You chat with the orchestrator, and it directs everyone else.
+
+The picture stands still by itself: only its words, numbers, marks and colours change. You can move everyone in it. Drag an
+agent or an orchestrator where you want it, on a phone after holding it for a moment, or use Shift and the arrow keys. The
+window remembers it for this project, and **Tidy up** puts everyone back.
+
+### When a run is over
+
+Say what's next in the same window: "now add a search", "make the header blue", or something else entirely. The orchestrator
+chooses the team again for each prompt, so a small change gets a small team, and a big one gets more people.
+
+**Everyone hears the whole story first.** Before anyone starts, the orchestrators and all agents are told what happened in this
+project so far: what you asked for and said, who built what and in which files, what was decided and agreed, and how it ended.
+Those who are new get to know it too. You can read it under **Show all messages**.
+
+- **Work that hasn't landed**, because you stopped the last run or something in it was missing, is where the next one starts.
+  Both land together. If you'd rather begin again without it, say so.
+- **Just ask** if you only want to know something: "which database did we take?" You get an answer, and nothing is built.
+- **Come back later.** Close the window, and `agentos` shows the last run the next time and goes on from it.
+
+`agentos run "..."` stays open after a run too: type what's next in the window or right there in the terminal.
 
 ### Your team, your call
 
@@ -249,24 +268,46 @@ One orchestrator is right for most projects, and it's what you get unless you or
 big parts that can be built side by side, several can share it. Each leads its own part: it tests and reviews the work there and
 answers you about it.
 
+![Three orchestrators in a simulation: the lead orchestrator on top, below it the two it leads, and in the box of each the agents it leads](assets/orchestrators.png)
+
+**You see who leads whom.** The lead orchestrator is on top, with a line to each one it leads. Each of those has a box with its
+agents in it. An agent that two of them share stands between their boxes.
+
 Press **orchestrators as needed** under the chat box to choose:
 
 - **How many.** 1 to 5, or **As needed**: the first one looks at the project and decides.
-- **Who.** Pick the model of each and name its part, such as "Backend". What you leave open, the first one chooses.
-- **Who leads the others.** A lead orchestrator can change everything, settles what the others can't agree on and has the last word on
-  what lands. Without one they are equals: each decides about its own part, and nothing lands before all of them say theirs is ready.
+- **Who leads the others.** Choose one, or **nobody, they are equals**, or let the first one decide. A lead orchestrator settles
+  what the others can't agree on, can change everything and has the last word on what lands. Equals decide about their own parts,
+  and nothing lands before all of them say that theirs is ready. Left open, two are equals, and from three on usually one leads.
+- **Who they are.** Pick the model of each and name its part, such as "Backend". What you leave open, the first one chooses.
 
-**Whose agents.** Every agent works for one orchestrator, or for several who share it. The plan decides, or you do: click an agent
-and tick who leads it, or click an orchestrator and tick its agents. **Which agents may be used**, in the same place, can be set
-for each orchestrator's agents.
+**You choose who leads which agent.** Drag an agent into another orchestrator's box, and you're asked who leads it from now on:
+that one, or both. Or click the agent and tick who leads it, or click an orchestrator and tick its agents. **Add an agent** in a box
+gives that orchestrator a new one. What you leave open, the plan decides. A lead orchestrator leads the others and no agents, unless
+you put one under it. **Which agents may be used**, when you click an orchestrator, says what its agents may run on.
 
-**Talking to them.** **Goes to**, under the chat box, sends a message to the lead, to all of them or to a single one. If they are equals,
-it goes to all unless you pick one. Writing `@all` or `@backend` first does the same. Each answers for its own part.
+**Who talks to whom.** With a lead orchestrator, the others talk to it and not to each other. What one has to know from another, it
+passes on. Two of them get a direct line if the lead or you want that: click one and tick the other under **Talks directly with**, or
+tell the lead in the chat. Without a lead, all of them talk to each other. Agents hear from those who lead them. They go
+through how their parts fit together before any work starts, and check at the end that everyone is ready. You can read all of it under
+**Show all messages**.
 
-**Talking to each other.** They go through how their parts fit together before any work starts, tell each other what matters
-while it goes on, and check at the end that everyone is ready. You can read all of it under **Show all messages**.
+**When one needs another agent.** The lead orchestrator adds agents by itself. The others ask, and you decide. A question comes up
+above the chat box: who it would be, why, and what it would do. Change its model or tell them something if you like, then press
+**Add it** or **Don't add it**. Until then the agent stands in the picture with a dashed outline. Only its own work waits, and everything
+else goes on.
 
-You can add, change and remove orchestrators in the middle of a run too, with **Orchestrators** at the top left. In a terminal:
+- **You have two minutes.** If you haven't answered by then, the lead orchestrator decides in your place, so that nothing stands still
+  while you're away. If they are equals, one of the others does. Your answer still counts if it comes first.
+- **After a no**, the work goes to the agents there are, and nobody asks for the same one again.
+- **If you ask for another agent yourself**, it joins right away.
+- **Another time to answer** is one line in the [settings](#configure): `answer_minutes` under `[orchestrator]`. With `0` it waits for
+  you. With `--yes` nobody is asked, and the lead decides at once.
+
+**Talking to them yourself.** **Goes to**, under the chat box, sends a message to the lead, to all of them or to a single one. If they
+are equals, it goes to all unless you pick one. Writing `@all` or `@backend` first does the same. Each answers for its own part.
+
+You can change all of this in the middle of a run too, with **Orchestrators** at the top left. In a terminal:
 
 ```bash
 agentos run -o opus,astra --lead opus "a delivery app with a kitchen screen"
@@ -280,8 +321,16 @@ agentos run --orchestrators 3 "a delivery app with a kitchen screen"
 agentos team add orchestrator -m grok --part "Kitchen screen"
 ```
 
-`agentos team lead backend` makes that one the lead, and `agentos team lead none` makes them equals. `agentos say --to all "..."`
-talks to all of them. Every orchestrator plans, tests and reviews with its own model calls, so more of them cost more.
+| | |
+|---|---|
+| `agentos team` | who leads whom |
+| `agentos team lead backend` | that one leads the others. `none` makes them equals, `auto` leaves it to the first one |
+| `agentos team set ID --led-by backend` | who leads an agent. Two names with a comma share it |
+| `agentos team connect backend app` | these two talk to each other directly. `disconnect` ends that |
+| `agentos team approve` | say yes to another agent that one asked for. `decline` says no. Words after the agent's ID go along |
+| `agentos say --to all "..."` | say something to all of them |
+
+Every orchestrator plans, tests and reviews with its own model calls, so more of them cost more.
 
 ### Your whole hackathon team, in one session
 
@@ -394,9 +443,10 @@ use up all of your time and money. If nobody on the team has the skill, it can h
 
 ### What it remembers
 
-When a run has merged something, AgentOS remembers what was decided and why, who built what, and how it ended. The next run in that
-project starts from there: decisions hold until they are replaced, and the same people come back with their notes. You can also settle
-something yourself by telling the orchestrator. Click the orchestrator to see what was decided.
+AgentOS remembers the last eight runs of a project: what you asked for and said, who built what in which files, and how it ended. It also
+keeps what was decided and why. The next run starts from there. The orchestrator plans with it, and [everyone on the team hears
+it](#when-a-run-is-over) before they start. Decisions hold until they are replaced, and whoever comes back has their notes. You can
+also settle something yourself by telling the orchestrator. Click the orchestrator to see what was decided.
 
 ```bash
 agentos memory
@@ -602,6 +652,7 @@ same file at `~/.config/agentos/config.toml` (Windows: `%APPDATA%\agentos\config
 agent = "openai"                      # or leave it on "auto"
 instructions = "Keep the team small"  # how it should lead
 count = 1                             # how many orchestrators. 0, the default, leaves it to the first one
+answer_minutes = 5                    # how long you have to answer when one asks for another agent. 2 unless you change it
 
 [run]
 max_agents = 8                        # the most the orchestrator may hire
@@ -682,6 +733,8 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `machines.py` | your other computers, over SSH |
 | `orchestrator.py` | the run loop: team, plan, schedule, test, review, merge |
 | `leads.py`, `leads.js` | several orchestrators: who they are, whom they lead and how they talk |
+| `hiring.py` | another agent during a run: who may add one, who has to ask, and what happens if you don't answer |
+| `stage.js` | the picture in the window: who leads whom, and moving everyone |
 | `hackathon.py` | what an event asks for, and its clock |
 | `coach.py` | ideas, judges and the pitch |
 | `rehearse.py`, `viewer.py` | going through the demo, in a real browser |

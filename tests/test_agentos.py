@@ -31,7 +31,8 @@ from agentos import config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
-from agentos import adapters, audit, booth, coach, faults, files, hackathon, health, history, leads, lend, machines, maintain, notices, packs, panes, pulls, push, qr, rehearse, sandbox, server, share, simulate, system, viewer
+from agentos import prompts as P
+from agentos import adapters, audit, booth, coach, faults, files, hackathon, health, hiring, history, leads, lend, machines, maintain, notices, packs, panes, pulls, push, qr, rehearse, sandbox, server, share, simulate, system, viewer
 from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
 from agentos import cli
 from agentos.cli import minutes
@@ -70,7 +71,7 @@ def staffed(tasks, team=None):
 
 
 def plan(*tasks, verify="", setup="", team=None, lint="", coverage="", allow=()):
-    return {"allow": [*allow], "summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
+    return {"allow": [*allow], "reply": "", "summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
@@ -133,12 +134,14 @@ class Base(unittest.TestCase):
         files = sorted(self.fake.glob("call.*"), key=lambda p: int(p.suffix[1:]))
         return [json.loads(text) for p in files if (text := p.read_text(encoding="utf-8"))]  # empty: cut off while starting
 
-    def make(self, auto=True, minutes=None, goal="build a thing", **run):
+    def make(self, auto=True, minutes=None, goal="build a thing", last=None, **run):
         g.ensure_commit(self.root)
         g.add_excludes(self.root)
         cfg = config.load(self.root)
         cfg.run.update(run)
         state = new_state(self.root, goal, minutes)
+        if last:
+            O.go_on(state, last)
         self.store = Store(runs_dir(self.root) / state["id"], state)
         self.stores.append(self.store)
         return Orchestrator(self.root, cfg, self.store, auto_approve=auto)
@@ -785,18 +788,18 @@ class TalkTests(Base):
             ("orchestrator", ["a-dev"]), ("a-dev", ["orchestrator"])])
 
 
-class LeadsTests(Base):
-    """Several orchestrators: who leads what, how they talk to each other, and how you talk to them."""
-    A, B = "orchestrator", "orchestrator-2"
+class Several(Base):
+    """Runs with several orchestrators."""
+    A, B, C = "orchestrator", "orchestrator-2", "orchestrator-3"
     WORK = "sleep 1.5; "
     go_and = EditedTeamTests.go_and
 
     def one(self, i=B, area="Backend", model="astra", **kw):
         return {"id": i, "area": area, "model": model, "effort": "default", "instructions": "the server", **kw}
 
-    def split(self, *tasks, leads=None, head="none", own="Screens", **led):
+    def split(self, *tasks, leads=None, head="none", own="Screens", lines=(), **led):
         """A plan whose tasks belong to orchestrators: split(task(...), ..., a=["orchestrator"], b=["orchestrator-2"]) says who leads each task's agent."""
-        p = {**plan(*tasks), "leads": [self.one()] if leads is None else leads, "head": head, "own_part": own}
+        p = {**plan(*tasks), "leads": [self.one()] if leads is None else leads, "head": head, "own_part": own, "lines": [*lines]}
         for t, m in zip(p["tasks"], p["team"]):
             m["leads"] = led.get(t["id"], [self.A])
             t["lead"] = m["leads"][-1]
@@ -807,15 +810,23 @@ class LeadsTests(Base):
 
     def setUp(self):
         super().setUp()
-        steer = {**STEER, "tell": [], "leads": [], "led": [], "parts": [], "head": ""}
+        steer = {**STEER, "tell": [], "leads": [], "led": [], "parts": [], "head": "", "lines": []}
         self.steer = lambda **kw: {**steer, **kw}
         self.replies(plan=[self.two()], talk=[{"message": "fits", "settled": True}], conclude=[{"outcome": "Ports: 8000.", "changes": [], "team": [], "tasks": []}],
-                     part=[{"ready": True, "says": "all good"}], steer=[steer], review=[{**OK, "tell": []}])
+                     part=[{"ready": True, "says": "all good"}], steer=[steer], review=[{**OK, "tell": []}], final=[{**DONE, "tell": []}])
 
     def make(self, many=0, leads=(), head="auto", **kw):
         orch = super().make(**kw)
         orch.s.update(many=many, leads=[*leads], head=head)
         return orch
+
+    def three(self, lines=(), work=WORK, **kw):
+        """One leads two others, and each of those has an agent."""
+        return self.split(task("b", f"SH: {work}echo 1 > b.txt"), task("c", f"SH: {work}echo 1 > c.txt"), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")],
+                          head=self.A, own="", lines=lines, **{"b": [self.B], "c": [self.C], **kw})
+
+    def schema(self, call):
+        return json.loads(call["args"][call["args"].index("--json-schema") + 1])["properties"]
 
     def prompts(self, text, who=""):
         return [c for c in self.calls() if text in c["prompt"] and (not who or re.search(rf"\(id {who}[,)]", c["prompt"]))]
@@ -825,6 +836,14 @@ class LeadsTests(Base):
 
     def texts(self, kind="team"):
         return [e["text"] for e in self.store.events if e["kind"] == kind]
+
+    def cli(self, *args):
+        p = subprocess.run([sys.executable, "-m", "agentos", *args], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+
+class LeadsTests(Several):
+    """Several orchestrators: how many, who they are, and who leads what."""
 
     def test_the_first_one_chooses_and_each_reviews_its_own_part(self):
         s = self.go(self.make())
@@ -839,19 +858,6 @@ class LeadsTests(Base):
         self.assertIn((self.B, ["b-dev"]), [(m[0], m[1]) for m in self.msgs()])
         self.assertEqual({u["who"] for u in s["usage"]}, {self.A, self.B, "a-dev", "b-dev"})
         self.assertTrue(all(e.get("boss") == self.B for e in self.store.events if e["kind"] == "review" and e["task"] == "b"))
-
-    def test_they_talk_before_the_work_starts(self):
-        self.replies(talk=[{"message": "which port?", "settled": False}, {"message": "8000", "settled": True}],
-                     conclude=[{"outcome": "Ports: 8000.", "changes": [{"member": self.B, "what": "listen on 8000"}], "team": [], "tasks": []}])
-        s = self.go(self.make())
-        self.assertEqual(s["status"], "done", self.texts("warn"))
-        talk = s["talks"][0]
-        self.assertEqual((talk["members"], talk["by"], [m["from"] for m in talk["messages"]]), ([self.A, self.B], self.A, [self.B, self.A, self.B]))
-        self.assertGreater(min(t["spans"][0]["start"] for t in s["tasks"]), talk["messages"][-1]["t"])
-        self.assertTrue(all("Ports: 8000." in c["prompt"] for c in self.prompts("Your task:")))
-        (told,) = self.prompts("this changes in your part: listen on 8000")
-        self.assertIn(f"(id {self.B}", told["prompt"])
-        self.assertIn("You lead this part: Backend. the server", self.msgs()[1][2])
 
     def test_exactly_as_many_as_you_say(self):
         self.replies(plan=[self.split(*(task(i, f"SH: echo 1 > {i}.txt") for i in "abcd"), leads=[], own="")])
@@ -871,7 +877,8 @@ class LeadsTests(Base):
         self.assertIn("it runs on grok", self.calls()[0]["prompt"])
         self.assertIn(f"wants {self.B} to be the lead orchestrator", self.calls()[0]["prompt"])
         (final,) = self.prompts("Every task has finished or stopped. The current directory has the combined")
-        self.assertEqual((final["cli"], "You are the lead orchestrator (id orchestrator-2, for Backend)" in final["prompt"]), ("grok", True))
+        self.assertEqual((final["cli"], "You are the lead orchestrator (id orchestrator-2). You lead the others." in final["prompt"]), ("grok", True))
+        self.assertEqual([m["leads"] for m in s["team"]], [[self.A], [self.A]])
 
     def test_one_is_enough_leaves_no_trace(self):
         self.replies(plan=[self.split(task("a", "SH: echo 1 > a.txt"), leads=[], own="", head=self.A)])
@@ -891,92 +898,31 @@ class LeadsTests(Base):
         self.assertIn("x (shared with the Backend orchestrator)", self.prompts("reviewing one agent's work", self.A)[0]["prompt"])
         self.assertIn("led by orchestrator and orchestrator-2", self.prompts("reviewing one agent's work", self.A)[0]["prompt"])
 
-    def test_you_talk_to_all_or_to_one(self):
-        self.replies(steer=[self.steer(reply="from the first")], **{f"steer-{self.B}": [self.steer(reply="from the backend"), self.steer(reply="")]})
-        s = self.go_and(self.make(), ("message", "@backend: how is it?"), ("message", "all of you: hello"), ("message", "@orchestrator: and you?"))
-        self.assertEqual(s["status"], "done")
-        said = [(c["who"], c.get("boss", self.A), c["text"]) for c in s["chat"]]
-        self.assertEqual([x for x in said if x[0] == self.A], [(self.A, self.B, "from the backend"), (self.A, self.A, "from the first"), (self.A, self.A, "from the first")])
-        self.assertEqual([len(self.prompts("The user has sent you a message", i)) for i in (self.A, self.B)], [2, 2])
-        self.assertTrue(any(e.get("tell") == ["reply", "The Backend orchestrator answered"] or e.get("tell") == ("reply", "The Backend orchestrator answered") for e in self.store.events))
+    def test_a_lead_leads_the_others_and_no_agents(self):
+        p = self.three(b=[self.A])  # the plan says that the first one leads an agent itself
+        p["tasks"][0]["lead"] = self.A
+        self.replies(plan=[p])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["head"], s["lead"].get("area", "")), ("done", self.A, ""), self.texts("warn"))
+        self.assertEqual(([m["leads"] for m in s["team"]], [t["lead"] for t in s["tasks"]]), ([[self.B], [self.C]], [self.B, self.C]))
+        self.assertFalse(self.prompts("reviewing one agent's work", self.A) or self.prompts("Every task has finished or stopped. The lead", self.A))
+        self.assertEqual(len(self.prompts("Every task has finished or stopped. The lead orchestrator is about to decide")), 2)
+        (final,) = self.prompts("Every task has finished or stopped. The current directory has the combined")
+        self.assertIn("You have no agents of your own.", final["prompt"])
+        self.assertFalse({"tasks", "team"} & {*self.schema(final)})
+        # It briefs the others, and they brief their agents.
+        said = self.msgs()
+        self.assertEqual({m[1][0] for m in said if m[0] == self.A} - {self.B, self.C}, set())
+        self.assertIn((self.A, [self.B, self.C], "c"), said)
 
-    def test_with_a_lead_a_message_goes_to_it_unless_you_say_all(self):
+    def test_two_are_equals_unless_you_want_a_lead(self):
         self.replies(plan=[self.two(head=self.A)])
-        s = self.go_and(self.make(), ("message", "faster"), ("message", "@all: hello"))
-        self.assertEqual((s["status"], s["head"]), ("done", self.A))
-        self.assertEqual([len(self.prompts("The user has sent you a message", i)) for i in (self.A, self.B)], [2, 1])
-        self.assertIn("lead orchestrator", self.prompts("Every task has finished or stopped. The current directory has the combined")[0]["prompt"])
-
-    def test_one_tells_another_and_gets_an_answer(self):
-        self.replies(**{f"review-{self.B}": [{**OK, "tell": [{"to": self.A, "what": "the route is /v2"}]}]}, steer=[self.steer(reply="noted, thanks", tell=[{"to": self.B, "what": "x"}])])
-        s = self.go(self.make())
-        self.assertEqual(s["status"], "done")
-        self.assertIn((self.B, [self.A], "the route is /v2"), self.msgs())
-        self.assertIn((self.A, [self.B], "noted, thanks"), self.msgs())
-        (heard,) = self.prompts("# Message from the Backend orchestrator")
-        self.assertEqual((heard["prompt"].count("the route is /v2") > 0, s["chat"]), (True, []))
-
-    def test_only_the_lead_changes_what_belongs_to_others(self):
-        slow = self.split(task("a", "SH: sleep 3; echo 1 > a.txt"), task("b", "SH: sleep 3; echo 1 > b.txt"), a=[self.A], b=[self.B])
-        self.replies(plan=[slow], steer=[self.steer(cancel=["b"])])
-        s = self.go_and(self.make(), ("message", "@first: drop b"), when=lambda s: all(t["spans"] for t in s["tasks"]) and s["tasks"])
-        self.assertEqual([t["status"] for t in s["tasks"]], ["done", "done"])
-        self.setUp()
-        self.replies(plan=[{**slow, "head": self.A}], steer=[self.steer(cancel=["b"])])
-        s = self.go_and(self.make(), ("message", "drop b"), when=lambda s: all(t["spans"] for t in s["tasks"]) and s["tasks"])
-        self.assertEqual([t["status"] for t in s["tasks"]], ["done", "cancelled"])
-
-    def test_equals_land_only_when_all_are_ready(self):
-        more = self.steer(reply="on it", **staffed([task("c", "SH: echo 1 > c.txt", owner="b-dev")], [member("b-dev")]))
-        self.replies(part=[{"ready": False, "says": "c is missing"}, {"ready": True, "says": "now it is"}], **{f"steer-{self.B}": [more]})
-        s = self.go(self.make())
-        self.assertEqual((s["status"], s["round"], s["tasks"][-1]["id"], s["tasks"][-1]["lead"]), ("done", 1, "c", self.B), self.texts("warn"))
-        self.assertTrue((self.root / "c.txt").exists())
-        self.assertEqual(len(self.prompts("Every task has finished or stopped. The current directory has the combined")), 1)
-
-    def test_equals_do_not_land_against_one_who_is_not_ready(self):
-        self.replies(part=[{"ready": False, "says": "it leaks"}])
-        s = self.go(self.make())
-        self.assertEqual((s["status"], s["landed"]), ("partial", ""))
-        self.assertIn("the Backend orchestrator says: it leaks", s["result"])
-
-    def test_adding_changing_and_removing_during_a_run(self):
-        busy = [task(i, f"SH: sleep 2; echo 1 > {i}.txt", owner=f"{i[0]}-dev") for i in ("a1", "a2", "b1", "b2")]
-        self.replies(plan=[{**plan(*busy, team=[member("a-dev"), member("b-dev")])}], steer=[
-            self.steer(leads=[self.one(self.B, "Data", "")], led=[{"member": "b-dev", "leads": [self.B]}]), self.steer()])
-        orch = self.make(many=1)
-        s = self.go_and(orch, {"op": "add", "kind": "orchestrator", "model": "astra", "area": "", "effort": "high"})
-        x = s["leads"][0]
-        self.assertEqual((s["status"], x["area"], x["agent"], x["effort"], s["many"]), ("done", "Data", "astra", "high", 2), self.texts("warn"))
-        self.assertEqual([m.get("leads") for m in s["team"]], [[self.A], [self.B]])
-        self.assertIn("I added another orchestrator", self.prompts("I added another")[0]["prompt"])
-
-    def test_a_removed_ones_work_goes_on(self):
-        s = self.go_and(self.make(), {"op": "change", "id": self.B, "model": "grok"}, {"op": "remove", "id": self.B}, {"op": "remove", "id": self.A})
-        self.assertEqual((s["status"], s["leads"][0]["gone"], s["many"]), ("done", True, 1), self.texts("warn"))
-        self.assertFalse(any("lead" in t for t in s["tasks"]) or any("leads" in m for m in s["team"]))
-        self.assertTrue(any("the team needs an orchestrator" in t for t in self.texts("warn")))
-
-    def test_sharing_an_agent_and_choosing_the_lead_by_hand(self):
-        s = self.go_and(self.make(), {"op": "head", "id": self.B}, {"op": "change", "id": "a-dev", "leads": [self.A, self.B]}, {"op": "change", "id": self.B, "only": ["grok"]},
-                        {"op": "head", "id": "orchestrator-9"}, {"op": "change", "id": "a-dev", "leads": ["who"]})
-        self.assertEqual((s["status"], s["team"][0]["leads"], s["head"], s["leads"][0]["only"], s["team"][1]["agent"]), ("done", [self.A, self.B], self.B, ["grok"], "grok"), self.texts("warn"))
-        self.assertIn("a-dev expert is shared by the Screens orchestrator and the lead orchestrator now", self.texts())
-        self.assertEqual(sum("wasn't changed" in t for t in self.texts("warn")), 2)
-
-    def test_a_task_stays_with_the_agents_of_its_orchestrator(self):
-        p = self.split(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo no > b.txt", verify="grep yes b.txt"), a=[self.A], b=[self.B])
-        self.replies(plan=[p], handover=[{"finished": False, "owner": "a-dev", "model": "grok", "advice": "SH: echo yes > b.txt", "role": "", "brief": ""}])
-        s = self.go(self.make(max_revisions=0))
-        self.assertEqual((s["status"], s["tasks"][1]["owner"], s["tasks"][1]["lead"]), ("done", "b-dev", self.B))
-        (asked,) = self.prompts("One task keeps failing")
-        self.assertIn(f"(id {self.B}", asked["prompt"])
-
-    def test_a_rate_limited_one_is_replaced_by_another_model(self):
-        (self.fake / "codex.fail").write_text("You've hit your usage limit")
-        s = self.go(self.make())
-        self.assertEqual((s["status"], s["leads"][0]["agent"]), ("done", "astra"))
-        self.assertNotIn(s["leads"][0]["on"], ("", "astra"))
+        self.assertEqual(self.go(self.make())["head"], "none")
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[self.split(task("a", "SH: echo 2 > a.txt"), task("b", "SH: echo 2 > b.txt"), a=[self.A], b=[self.B], head="none")])
+        s = self.go(self.make(head=self.A))
+        self.assertEqual((s["status"], s["head"], [m["leads"] for m in s["team"]]), ("done", self.A, [[self.B], [self.B]]), self.texts("warn"))
+        self.assertIn("If there are others, you are the lead orchestrator", self.calls()[-1]["prompt"] + "".join(c["prompt"] for c in self.prompts("Design the team")))
 
     def test_changing_the_number_in_the_plan_feedback(self):
         self.replies(plan=[self.two(), self.split(task("a", "SH: echo 1 > a.txt"), leads=[], own="")])
@@ -1034,18 +980,14 @@ class LeadsTests(Base):
             with self.assertRaisesRegex(config.ConfigError, why):
                 config.load(self.root)
 
-    def cli(self, *args):
-        p = subprocess.run([sys.executable, "-m", "agentos", *args], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
-        return p.returncode, p.stdout + p.stderr
-
     def test_from_the_terminal(self):
         code, out = self.cli("run", "--yes", "--no-open", "-o", "opus,astra", "--lead", "astra", "build it")
         self.assertEqual(code, 0, out)
         s = Store.peek(next(runs_dir(self.root).glob("*")))
         self.assertEqual((s["orchestrator"], s["leads"][0]["agent"], s["many"], s["head"]), ("opus", "astra", 2, self.B))
         out = self.cli("team")[1]
-        self.assertRegex(out, r"orchestrator-2 +Lead orchestrator, for Backend on astra")
-        self.assertRegex(out, r"b-dev .*led by the lead orchestrator")
+        self.assertRegex(out, r"orchestrator-2 +Lead orchestrator on astra")
+        self.assertRegex(out, r"b-dev .*led by the Screens orchestrator")
         for args, why in ((("--lead", "grok"), "isn't one of the orchestrators"), (("--orchestrators", "7"), "say 1 to 5"), (("-o", "opus,astra,grok", "--orchestrators", "2"), "you named 3")):
             code, out = self.cli("run", "--yes", "--no-open", *args, "x")
             self.assertNotEqual(code, 0)
@@ -1087,7 +1029,9 @@ class LeadsTests(Base):
             orch.s["many"] = 0
             s = self.go(orch)
         self.assertEqual((s["status"], s["error"], len(s["leads"])), ("done", "", 2))
-        self.assertEqual({t["lead"] for t in s["tasks"]}, {self.A, self.B, "orchestrator-3"})
+        self.assertEqual((s["head"], {t["lead"] for t in s["tasks"]}), (self.A, {self.B, self.C}))
+        self.assertEqual([(m["role"], m.get("gone")) for m in s["team"] if m["role"] == simulate.TESTER], [(simulate.TESTER, None)])  # one asked for that, and as nobody is there the lead one said yes
+        self.assertTrue([c for c in s["chat"] if c["text"].startswith("I decided: the ")])
         hits = history.search(runs_dir(root), "parts fit")["hits"]
         self.assertTrue(any("orchestrator" in h.get("from", "") for h in hits))
 
@@ -1109,6 +1053,692 @@ class LeadsTests(Base):
         s["head"] = x["id"]
         leads.edit_leads(s, {"op": "remove", "id": x["id"]}, ["opus"])
         self.assertEqual((leads.head(s), leads.new_lead(s["leads"], "", "")["id"]), (self.A, "orchestrator-6"))
+
+
+class LeadTalkTests(Several):
+    """Which of several orchestrators talks to whom, and how you talk to them."""
+
+    def test_they_talk_before_the_work_starts(self):
+        self.replies(talk=[{"message": "which port?", "settled": False}, {"message": "8000", "settled": True}],
+                     conclude=[{"outcome": "Ports: 8000.", "changes": [{"member": self.B, "what": "listen on 8000"}], "team": [], "tasks": []}])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", self.texts("warn"))
+        talk = s["talks"][0]
+        self.assertEqual((talk["members"], talk["by"], [m["from"] for m in talk["messages"]]), ([self.A, self.B], self.A, [self.B, self.A, self.B]))
+        self.assertGreater(min(t["spans"][0]["start"] for t in s["tasks"]), talk["messages"][-1]["t"])
+        self.assertTrue(all("Ports: 8000." in c["prompt"] for c in self.prompts("Your task:")))
+        (told,) = self.prompts("this changes in your part: listen on 8000")
+        self.assertIn(f"(id {self.B}", told["prompt"])
+        self.assertIn("You lead this part: Backend. the server", self.msgs()[1][2])
+
+    def test_you_talk_to_all_or_to_one(self):
+        self.replies(steer=[self.steer(reply="from the first")], **{f"steer-{self.B}": [self.steer(reply="from the backend"), self.steer(reply="")]})
+        s = self.go_and(self.make(), ("message", "@backend: how is it?"), ("message", "all of you: hello"), ("message", "@orchestrator: and you?"))
+        self.assertEqual(s["status"], "done")
+        said = [(c["who"], c.get("boss", self.A), c["text"]) for c in s["chat"]]
+        self.assertEqual([x for x in said if x[0] == self.A], [(self.A, self.B, "from the backend"), (self.A, self.A, "from the first"), (self.A, self.A, "from the first")])
+        self.assertEqual([len(self.prompts("The user has sent you a message", i)) for i in (self.A, self.B)], [2, 2])
+        self.assertTrue(any(e.get("tell") == ["reply", "The Backend orchestrator answered"] or e.get("tell") == ("reply", "The Backend orchestrator answered") for e in self.store.events))
+
+    def test_with_a_lead_a_message_goes_to_it_unless_you_say_all(self):
+        self.replies(plan=[self.three()])
+        s = self.go_and(self.make(), ("message", "faster"), ("message", "@all: hello"))
+        self.assertEqual((s["status"], s["head"]), ("done", self.A))
+        self.assertEqual([len(self.prompts("The user has sent you a message", i)) for i in (self.A, self.B, self.C)], [2, 1, 1])
+        self.assertIn("lead orchestrator", self.prompts("Every task has finished or stopped. The current directory has the combined")[0]["prompt"])
+        self.assertIn("- The user: faster", self.prompts("@all", self.B)[0]["prompt"] if self.prompts("@all", self.B) else self.prompts("The user has sent you a message", self.B)[0]["prompt"])
+
+    def test_the_lead_passes_on_what_you_want_and_the_others_do_it(self):
+        self.replies(plan=[self.three(work="sleep 3; ")], **{
+            f"steer-{self.A}": [self.steer(reply="The backend does it.", tell=[{"to": self.B, "what": "log every login"}], tasks=[{"not": "looked at"}])],
+            f"steer-{self.B}": [self.steer(reply="on it", **staffed([task("log", "SH: echo 1 > log.txt", owner="b-dev")], [member("b-dev")]))]})
+        s = self.go_and(self.make(), ("message", "I want to see who logs in"))
+        self.assertEqual((s["status"], s["tasks"][-1]["id"], s["tasks"][-1]["lead"], s["tasks"][-1]["owner"]), ("done", "log", self.B, "b-dev"), self.texts("warn"))
+        (asked,) = self.prompts("The user has sent you a message")
+        self.assertFalse({"tasks", "team", "assign", "cancel"} & {*self.schema(asked)})
+        self.assertEqual(self.schema(asked)["tell"]["items"]["properties"]["to"]["enum"], [self.B, self.C])
+        self.assertIn("# Message from the lead orchestrator\nlog every login", self.prompts("log every login", self.B)[0]["prompt"])
+        self.assertEqual([m for m in self.msgs() if "log every login" in m[2] or m[2] == "on it"], [(self.A, [self.B], "log every login"), (self.B, [self.A], "on it")])
+        self.assertEqual([(c["who"], c["text"]) for c in s["chat"]], [("you", "I want to see who logs in"), (self.A, "The backend does it.")])
+        self.assertIn("Later request from the user: I want to see who logs in", s["goal"])
+
+    def test_the_others_talk_to_each_other_through_the_lead(self):
+        self.replies(plan=[self.three()], **{
+            f"review-{self.B}": [{**OK, "tell": [{"to": self.A, "what": "the route is /v2"}]}],
+            f"steer-{self.A}": [self.steer(reply="passed on", tell=[{"to": self.C, "what": "call /v2"}])], f"steer-{self.C}": [self.steer(reply="we call /v2", tell=[{"to": self.A, "what": "round and round"}])]})
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["chat"]), ("done", []), self.texts("warn"))
+        (review,) = self.prompts("reviewing one agent's work", self.B)
+        self.assertEqual(self.schema(review)["tell"]["items"]["properties"]["to"]["enum"], [self.A])
+        self.assertIn("You talk to that one, not to the others.", review["prompt"])
+        said = [m for m in self.msgs() if "/v2" in m[2] or "passed on" in m[2] or "round" in m[2]]
+        self.assertEqual(said, [(self.B, [self.A], "the route is /v2"), (self.A, [self.C], "call /v2"), (self.A, [self.B], "passed on"), (self.C, [self.A], "we call /v2"),
+                                (self.A, [self.B], "The App orchestrator says: we call /v2")])
+
+    def test_what_is_for_someone_out_of_reach_goes_to_the_lead(self):
+        orch = self.make(many=3, leads=[new_lead([], "Backend", "opus", "user"), new_lead([{"id": self.B}], "App", "grok", "user")], head=self.A)
+        self.assertEqual((orch.reach(self.B), orch.reach(self.A)), ([self.A], [self.B, self.C]))
+        with mock.patch.object(orch, "aside", lambda work: work.close()):
+            orch.tell(self.B, [{"to": self.C, "what": "use /v2"}, {"to": self.B, "what": "me"}, {"to": "nobody", "what": "x"}, {"to": self.A, "what": " "}])
+            self.assertEqual(self.msgs(), [(self.B, [self.A], "For the App orchestrator: use /v2")])
+            orch.connect([self.C, self.B])
+            self.assertEqual((orch.s["lines"], orch.reach(self.B), orch.reach(self.C)), ([[self.B, self.C]], [self.A, self.C], [self.A, self.B]))
+            orch.tell(self.B, [{"to": self.C, "what": "use /v3"}])
+            self.assertEqual(self.msgs()[-1], (self.B, [self.C], "use /v3"))
+            orch.connect([self.B, self.C], False)
+            self.assertEqual((orch.s["lines"], orch.reach(self.B)), ([], [self.A]))
+        for ids, why in (([self.A, self.B], "all of them directly"), ([self.B], "name two"), ([self.B, "x"], "name two")):
+            with self.assertRaisesRegex(ValueError, why):
+                orch.connect(ids)
+        orch.put_ahead("none")
+        self.assertEqual(orch.reach(self.B), [self.A, self.C])
+        with self.assertRaisesRegex(ValueError, "directly anyway"):
+            orch.connect([self.B, self.C])
+
+    def test_a_direct_line_from_the_plan_or_from_you(self):
+        self.replies(plan=[self.three(lines=[{"who": [self.B, self.C], "open": True}, {"who": ["who", self.B], "open": True}])], **{f"review-{self.B}": [{**OK, "tell": [{"to": self.C, "what": "the route is /v2"}]}]})
+        s = self.go_and(self.make(), {"op": "line", "ids": [self.B, self.C], "on": False}, {"op": "line", "ids": [self.C, self.B]}, {"op": "line", "ids": [self.A, self.B]}, {"op": "line"})
+        self.assertEqual((s["status"], s["lines"]), ("done", [[self.B, self.C]]), self.texts("warn"))
+        self.assertIn((self.B, [self.C], "the route is /v2"), self.msgs())
+        (review,) = self.prompts("reviewing one agent's work", self.B)
+        self.assertEqual(self.schema(review)["tell"]["items"]["properties"]["to"]["enum"], [self.A, self.C])
+        self.assertIn("You talk to that one and directly to the App orchestrator, not to the others.", review["prompt"])
+        self.assertIn("except for the Backend orchestrator and the App orchestrator, who have a line of their own", self.prompts("Every task has finished or stopped. The current directory has the combined")[0]["prompt"])
+        self.assertEqual([t for t in self.texts() if "directly" in t or "again" in t], ["the lead orchestrator let the Backend orchestrator and the App orchestrator talk to each other directly from now on",
+                         "you had the Backend orchestrator and the App orchestrator talk through the lead orchestrator again", "you let the App orchestrator and the Backend orchestrator talk to each other directly from now on"])
+        self.assertEqual(sum("wasn't changed" in t for t in self.texts("warn")), 2)
+
+    def test_before_the_work_starts_each_talks_to_the_lead_only(self):
+        self.replies(plan=[self.three(work="")], **{f"talk-{self.A}": [{"message": "8000 for both", "settled": True}], f"talk-{self.B}": [{"message": "which port?", "settled": False}],
+                                                   f"talk-{self.C}": [{"message": "I need a login", "settled": False}]},
+                     conclude=[{"outcome": "Ports: 8000.", "changes": [{"member": self.B, "what": "listen on 8000"}]}])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", self.texts("warn"))
+        talk = s["talks"][0]
+        self.assertEqual([(m["from"], m["to"]) for m in talk["messages"]], [(self.B, [self.A]), (self.C, [self.A]), (self.A, [self.B, self.C])])
+        self.assertIn((self.B, [self.A], "which port?"), self.msgs())
+        turns = self.prompts("in a conversation.")
+        self.assertEqual(len(turns), 3)
+        self.assertIn("which port?", turns[2]["prompt"])
+        self.assertIn("haven't heard each other", turns[2]["prompt"])
+        self.assertFalse(any("which port?" in c["prompt"] for c in self.prompts("in a conversation.", self.C)))
+        (told,) = self.prompts("this changes in your part: listen on 8000")
+        self.assertIn("# Message from the lead orchestrator", told["prompt"])
+        self.assertNotIn("tasks", self.schema(self.prompts("What they had to settle")[0]))
+
+    def test_the_lead_has_an_orchestrator_call_its_agents_together(self):
+        p = self.split(*(task(i, f"SH: sleep 3; echo 1 > {i}.txt") for i in "bcd"), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")], head=self.A, own="", b=[self.B], c=[self.B], d=[self.C])
+        self.replies(plan=[p], **{f"steer-{self.A}": [self.steer(talks=[{"members": ["b-dev", "c-dev"], "topic": "Which port?"}])]})
+        s = self.go_and(self.make(), ("message", "have them agree on a port"))
+        talk = s["talks"][1]
+        self.assertEqual((s["status"], talk["by"], talk["members"]), ("done", self.B, ["b-dev", "c-dev"]), self.texts("warn"))
+        self.assertIn((self.A, [self.B]), [(m[0], m[1]) for m in self.msgs() if "Which port?" in m[2]])
+        self.assertIn((self.B, ["b-dev", "c-dev"], "Which port?"), self.msgs())
+        self.assertFalse([m for m in self.msgs() if m[0] == self.A and "b-dev" in m[1]])
+
+    def test_agents_of_different_orchestrators_hear_it_from_their_own(self):
+        p = self.three(work="")
+        p["talks"] = [{"members": ["b-dev", "c-dev"], "topic": "Which port?"}]
+        self.replies(plan=[p], conclude=[{"outcome": "Ports: 8000.", "changes": [{"member": "c-dev", "what": "call 8000"}]}])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done", self.texts("warn"))
+        (talk,) = [t for t in s["talks"] if "b-dev" in t["members"]]
+        said = [(e["sender"], e["to"], e["text"]) for e in self.store.events if e["kind"] == "msg" and e["talk"] == talk["id"]]
+        self.assertEqual(said[:3], [(self.A, [self.B, self.C], "Which port?"), (self.B, ["b-dev"], "Which port?"), (self.C, ["c-dev"], "Which port?")])
+        self.assertEqual(said[-5:], [(self.A, [self.B, self.C], "Ports: 8000."), (self.B, ["b-dev"], "Ports: 8000."), (self.C, ["c-dev"], "Ports: 8000."), (self.A, [self.C], "call 8000"), (self.C, ["c-dev"], "call 8000")])
+        self.assertIn(("b-dev", ["c-dev"]), [x[:2] for x in said])
+        orch = self.make(many=3, leads=[new_lead([], "Backend", "opus", "user"), new_lead([{"id": self.B}], "App", "grok", "user")], head=self.A)
+        orch.s["team"] = [{"id": "x", "role": "X", "leads": [self.B]}, {"id": "y", "role": "Y", "leads": [self.C]}, {"id": "z", "role": "Z", "leads": [self.B, self.C]}]
+        for who, to, way in ((self.B, ["x", "y", "z"], [(self.B, ["x", self.A, "z"]), (self.A, [self.C]), (self.C, ["y"])]), (self.A, ["z"], [(self.A, [self.B]), (self.B, ["z"])]),
+                             (self.B, [self.B, self.C], [(self.B, [self.A]), (self.A, [self.C])]), ("you", ["x", self.C], [("you", ["x", self.C])])):
+            before = len(self.store.events)
+            orch.send(who, to, "hello")
+            self.assertEqual([(e["sender"], e["to"]) for e in self.store.events[before:]], way)
+        orch.s["head"], before = "none", len(self.store.events)
+        orch.send(self.B, ["y", self.C], "hello")
+        self.assertEqual([(e["sender"], e["to"]) for e in self.store.events[before:]], [(self.B, ["y", self.C])])
+
+    def test_one_tells_another_and_gets_an_answer(self):
+        self.replies(**{f"review-{self.B}": [{**OK, "tell": [{"to": self.A, "what": "the route is /v2"}]}]}, steer=[self.steer(reply="noted, thanks", tell=[{"to": self.B, "what": "x"}])])
+        s = self.go(self.make())
+        self.assertEqual(s["status"], "done")
+        self.assertIn((self.B, [self.A], "the route is /v2"), self.msgs())
+        self.assertIn((self.A, [self.B], "noted, thanks"), self.msgs())
+        (heard,) = self.prompts("# Message from the Backend orchestrator")
+        self.assertEqual((heard["prompt"].count("the route is /v2") > 0, s["chat"]), (True, []))
+
+
+class LeadChangeTests(Several):
+    """Several orchestrators: what changes during a run, and how it ends."""
+
+    def test_agents_you_put_under_the_lead_stay_there(self):
+        self.replies(plan=[self.three()], **{f"steer-{self.A}": [self.steer(tasks=[], tell=[])]})
+        orch = self.make(many=3, head=self.A, leads=[new_lead([], "Backend", "opus", "user"), new_lead([{"id": self.B}], "App", "grok", "user")])
+        edit_team(orch.s["team"], {"op": "add", "role": "Scout", "model": "sonnet", "leads": [self.A]}, orch.pickable(), orch.s["leads"])
+        p = self.three()
+        p["tasks"].append({**p["tasks"][0], "id": "s", "title": "S", "owner": "scout", "prompt": "SH: echo 1 > s.txt", "lead": self.B})
+        self.replies(plan=[p])
+        s = self.go_and(orch, ("message", "go on"))
+        self.assertEqual((s["status"], {m["id"]: m["leads"] for m in s["team"]}["scout"], self.by_id(s)["s"]["lead"]), ("done", [self.A], self.A), self.texts("warn"))
+        self.assertIn("led by orchestrator\n", self.calls()[0]["prompt"] + "\n")
+        self.assertIn("tasks", self.schema(self.prompts("The user has sent you a message")[0]))
+        self.assertIn("Your agents: scout.", self.prompts("reviewing one agent's work", self.A)[0]["prompt"])
+
+    def test_who_leads_can_change_and_change_back(self):
+        self.replies(plan=[self.split(task("a", "SH: sleep 2; echo 1 > a.txt"), task("b", "SH: sleep 2; echo 1 > b.txt"), task("c", "SH: sleep 2; echo 1 > c.txt"), a=[self.A], b=[self.B], c=[self.C],
+                                      leads=[self.one(model="opus"), self.one(self.C, "App", "grok")])])
+        orch = self.make(head="none")
+        seen = []
+        look = lambda: seen.append(({m["id"]: m["leads"] for m in orch.crew()}, {t["id"]: t["lead"] for t in orch.s["tasks"]}))
+        real = orch.put_ahead
+        with mock.patch.object(orch, "put_ahead", lambda *a: (real(*a), look())):
+            s = self.go_and(orch, {"op": "head", "id": self.A}, {"op": "head", "id": "none"}, {"op": "head", "id": self.B})
+        self.assertEqual(s["status"], "done", self.texts("warn"))
+        self.assertEqual(seen, [({"a-dev": [self.B], "b-dev": [self.B], "c-dev": [self.C]}, {"a": self.B, "b": self.B, "c": self.C}),
+                                ({"a-dev": [self.A], "b-dev": [self.B], "c-dev": [self.C]}, {"a": self.A, "b": self.B, "c": self.C}),
+                                ({"a-dev": [self.A], "b-dev": [self.A], "c-dev": [self.C]}, {"a": self.A, "b": self.A, "c": self.C})])
+        self.assertTrue(any("b-dev expert is led by the Screens orchestrator now" in t for t in self.texts()), self.texts())
+
+    def test_an_orchestrator_that_joins_by_message_brings_in_its_own_agents(self):
+        self.replies(plan=[self.three(work="sleep 3; ")], **{f"steer-{self.A}": [self.steer(reply="there is one for data now", leads=[self.one("orchestrator-9", "Data", "opus")])],
+                                                            "steer-orchestrator-4": [self.steer(reply="started", **staffed([task("data", "SH: echo 1 > data.txt", owner="dba")], [member("dba")]))]})
+        s = self.go_and(self.make(), ("message", "I want another orchestrator for the data"))
+        self.assertEqual((s["status"], s["leads"][-1]["id"], s["tasks"][-1]["id"], s["tasks"][-1]["lead"], s["team"][-1]["leads"]), ("done", "orchestrator-4", "data", "orchestrator-4", ["orchestrator-4"]), self.texts("warn"))
+        self.assertIn("You have just joined", self.prompts("You have just joined")[0]["prompt"])
+
+    def test_nobody_changes_the_work_of_others_directly(self):
+        slow = self.split(task("a", "SH: sleep 3; echo 1 > a.txt"), task("b", "SH: sleep 3; echo 1 > b.txt"), a=[self.A], b=[self.B])
+        self.replies(plan=[slow], steer=[self.steer(cancel=["b"])])
+        s = self.go_and(self.make(), ("message", "@first: drop b"), when=lambda s: all(t["spans"] for t in s["tasks"]) and s["tasks"])
+        self.assertEqual([t["status"] for t in s["tasks"]], ["done", "done"])
+        self.setUp()  # the lead has the other one do it
+        self.replies(plan=[self.three(work="sleep 3; ")], **{f"steer-{self.A}": [self.steer(cancel=["b"], tell=[{"to": self.B, "what": "drop b"}])], f"steer-{self.B}": [self.steer(cancel=["b", "c"])]})
+        s = self.go_and(self.make(), ("message", "drop b"), when=lambda s: all(t["spans"] for t in s["tasks"]) and s["tasks"])
+        self.assertEqual([t["status"] for t in s["tasks"]], ["cancelled", "done"])
+
+    def test_adding_changing_and_removing_during_a_run(self):
+        busy = [task(i, f"SH: sleep 2; echo 1 > {i}.txt", owner=f"{i[0]}-dev") for i in ("a1", "a2", "b1", "b2")]
+        self.replies(plan=[{**plan(*busy, team=[member("a-dev"), member("b-dev")])}], steer=[
+            self.steer(leads=[self.one(self.B, "Data", "")], led=[{"member": "b-dev", "leads": [self.B]}]), self.steer()])
+        orch = self.make(many=1)
+        s = self.go_and(orch, {"op": "add", "kind": "orchestrator", "model": "astra", "area": "", "effort": "high"})
+        x = s["leads"][0]
+        self.assertEqual((s["status"], x["area"], x["agent"], x["effort"], s["many"]), ("done", "Data", "astra", "high", 2), self.texts("warn"))
+        self.assertEqual([m.get("leads") for m in s["team"]], [[self.A], [self.B]])
+        self.assertIn("I added another orchestrator", self.prompts("I added another")[0]["prompt"])
+
+    def test_a_removed_ones_work_goes_on(self):
+        s = self.go_and(self.make(), {"op": "change", "id": self.B, "model": "grok"}, {"op": "remove", "id": self.B}, {"op": "remove", "id": self.A})
+        self.assertEqual((s["status"], s["leads"][0]["gone"], s["many"]), ("done", True, 1), self.texts("warn"))
+        self.assertFalse(any("lead" in t for t in s["tasks"]) or any("leads" in m for m in s["team"]))
+        self.assertTrue(any("the team needs an orchestrator" in t for t in self.texts("warn")))
+
+    def test_sharing_an_agent_and_choosing_the_lead_by_hand(self):
+        s = self.go_and(self.make(), {"op": "head", "id": self.B}, {"op": "change", "id": "a-dev", "leads": [self.A, self.B]}, {"op": "change", "id": "b-dev", "leads": [self.B]}, {"op": "change", "id": self.B, "only": ["grok"]},
+                        {"op": "head", "id": "orchestrator-9"}, {"op": "change", "id": "a-dev", "leads": ["who"]})
+        self.assertEqual((s["status"], s["team"][0]["leads"], s["head"], s["leads"][0]["only"], s["team"][1]["agent"]), ("done", [self.A, self.B], self.B, ["grok"], "grok"), self.texts("warn"))
+        self.assertIn("a-dev expert is shared by the Screens orchestrator and the lead orchestrator now", self.texts())
+        self.assertEqual(sum("wasn't changed" in t for t in self.texts("warn")), 2)
+
+    def test_a_task_stays_with_the_agents_of_its_orchestrator(self):
+        p = self.split(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo no > b.txt", verify="grep yes b.txt"), a=[self.A], b=[self.B])
+        self.replies(plan=[p], handover=[{"finished": False, "owner": "a-dev", "model": "grok", "advice": "SH: echo yes > b.txt", "role": "", "brief": ""}])
+        s = self.go(self.make(max_revisions=0))
+        self.assertEqual((s["status"], s["tasks"][1]["owner"], s["tasks"][1]["lead"]), ("done", "b-dev", self.B))
+        (asked,) = self.prompts("One task keeps failing")
+        self.assertIn(f"(id {self.B}", asked["prompt"])
+
+    def test_a_rate_limited_one_is_replaced_by_another_model(self):
+        (self.fake / "codex.fail").write_text("You've hit your usage limit")
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["leads"][0]["agent"]), ("done", "astra"))
+        self.assertNotIn(s["leads"][0]["on"], ("", "astra"))
+
+    def test_the_lead_says_what_is_missing_and_the_others_add_it(self):
+        self.replies(plan=[self.three(work="")], final=[{**DONE, "done": False, "tell": [{"to": self.B, "what": "there is no log"}, {"to": self.B, "what": "nor a port"}]}, {**DONE, "tell": []}],
+                     **{f"steer-{self.B}": [self.steer(reply="added", **staffed([task("log", "SH: echo 1 > log.txt", owner="b-dev")], [member("b-dev")]))]})
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["round"], s["tasks"][-1]["id"], s["tasks"][-1]["lead"]), ("done", 1, "log", self.B), self.texts("warn"))
+        (asked,) = self.prompts("the project isn't done without this")
+        self.assertIn("there is no log\n\nnor a port", asked["prompt"])
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[self.split(task("d", "SH: echo 2 > d.txt"), task("e", "SH: echo 2 > e.txt"), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")], head=self.A, d=[self.B], e=[self.C])],
+                     final=[{**DONE, "done": False, "tell": [{"to": self.C, "what": "it is ugly"}]}], **{f"steer-{self.B}": [self.steer()]})
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["landed"], s["round"]), ("partial", "", 1))
+        self.assertIn("nobody could do anything about it", s["result"])
+
+    def test_equals_land_only_when_all_are_ready(self):
+        more = self.steer(reply="on it", **staffed([task("c", "SH: echo 1 > c.txt", owner="b-dev")], [member("b-dev")]))
+        self.replies(part=[{"ready": False, "says": "c is missing"}, {"ready": True, "says": "now it is"}], **{f"steer-{self.B}": [more]})
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["round"], s["tasks"][-1]["id"], s["tasks"][-1]["lead"]), ("done", 1, "c", self.B), self.texts("warn"))
+        self.assertTrue((self.root / "c.txt").exists())
+        self.assertEqual(len(self.prompts("Every task has finished or stopped. The current directory has the combined")), 1)
+
+    def test_equals_do_not_land_against_one_who_is_not_ready(self):
+        self.replies(part=[{"ready": False, "says": "it leaks"}])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["landed"]), ("partial", ""))
+        self.assertIn("the Backend orchestrator says: it leaks", s["result"])
+
+
+class Hiring(Several):
+    """Runs in which an orchestrator that doesn't lead the others needs another agent."""
+
+    def setUp(self):
+        super().setUp()
+        self.replies(plan=[self.three()], permit=[{"add": True, "why": "It pays off"}], **{f"steer-{self.B}": [self.extra(), self.steer(reply="fine")]})
+
+    def extra(self, why="Nobody here knows databases", deps=(), assign=(), **kw):
+        return self.steer(team=[{**member("db", "grok"), "role": "Database engineer", "why": why, "user_asked": False, **kw}], assign=[*assign],
+                          tasks=[{k: v for k, v in task("tables", "SH: echo 1 > tables.txt", owner="db", deps=deps).items() if k != "_model"}])
+
+    def heard(self, text, who=""):
+        """What an orchestrator was told that had this message in it."""
+        return [c for c in self.prompts("# Message from", who) if text in c["prompt"].split("# Message from")[1]]
+
+    def asks(self, orch, then=lambda orch: None, first=("message", "@backend: is the database covered?"), until=lambda s: hiring.requests(s)):
+        """Have the backend orchestrator ask for an agent, and do something once it has."""
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not any(t["spans"] for t in orch.s["tasks"]):
+                if orch.s["status"] == "approval":
+                    orch.submit("approve")
+                await asyncio.sleep(0.02)
+            orch.submit(*first)
+            while not until(orch.s) and not job.done():
+                await asyncio.sleep(0.01)
+            if after := then(orch):
+                await after
+            await asyncio.wait_for(job, 40)
+        asyncio.run(run())
+        return orch.s
+
+    def answers(self, ok, **kw):
+        def then(orch):
+            (a,) = hiring.requests(orch.s)
+            self.seen = json.loads(json.dumps({"ask": a, "team": orch.s["team"], "tasks": orch.s["tasks"], "crew": [m["id"] for m in orch.crew()]}))
+            orch.submit("answer", json.dumps({"id": a["id"], "ok": ok, **kw}))
+        return then
+
+
+class HiringTests(Hiring):
+    """It asks, and you say yes or no."""
+
+    def test_you_say_yes(self):
+        s = self.asks(self.make(auto=False), self.answers(True))
+        self.assertEqual((s["status"], s["error"], s["asks"]), ("done", "", []), self.texts("warn"))
+        a, before = self.seen["ask"], self.seen["team"][-1]
+        self.assertEqual((a["boss"], a["why"], a["takes"], a["then"], a["turn"]), (self.B, "Nobody here knows databases", [], self.A, ""))
+        self.assertAlmostEqual(a["until"] - a["t"], 120, delta=2)
+        self.assertEqual((before["gone"], before["asked"], before["leads"], self.seen["crew"]), (True, "open", [self.B], ["b-dev", "c-dev"]))
+        m, t = s["team"][-1], s["tasks"][-1]
+        self.assertEqual((m["id"], m.get("gone"), m.get("asked"), m["leads"], m["agent"]), ("db", None, None, [self.B], "grok"))
+        self.assertEqual((t["owner"], t["lead"], t["status"], t["agent"]), ("db", self.B, "done", "grok"))
+        self.assertGreater(t["spans"][0]["start"], a["t"])
+        self.assertTrue((self.root / "tables.txt").exists())
+        self.assertIn("you added Database engineer, on grok, which the Backend orchestrator asked for", self.texts())
+        (e,) = [e for e in self.store.events if e["kind"] == "ask"]
+        self.assertEqual((e["text"], e["tell"], e["wait"], e["then"], e["boss"]), ("The Backend orchestrator asks for another agent. Database engineer, on grok. Nobody here knows databases",
+                         ("needs", "The Backend orchestrator asks for another agent"), 2, "lead orchestrator", self.B))
+        self.assertFalse(self.prompts("asks for a Database engineer"))  # nobody else had to decide
+        (asked,) = self.heard("is the database covered?", self.B)
+        self.assertIn("You can't add an agent by yourself, but you can ask for one", asked["prompt"])
+        self.assertIn("if they haven't after 2 minutes, the lead orchestrator does", asked["prompt"])
+        self.assertLessEqual({"why", "user_asked"}, {*self.schema(asked)["team"]["items"]["properties"]})
+
+    def test_you_say_no_and_why(self):
+        self.replies(**{f"steer-{self.B}": [self.extra(), self.steer(reply="sure"), self.extra(why="Again")]})
+        s = self.asks(self.make(auto=False), self.answers(False, text="We use a file"))
+        self.assertEqual((s["status"], self.crew(s), s["tasks"][-1]["owner"], s["tasks"][-1]["lead"]), ("done", ["b-dev", "c-dev"], "b-dev", self.B), self.texts("warn"))
+        self.assertTrue((self.root / "tables.txt").exists())  # the work gets done all the same
+        self.assertIn("you said no to the Database engineer that the Backend orchestrator asked for: We use a file. The work goes to b-dev expert", self.texts())
+        self.assertIn(("you", [self.B], "We use a file"), self.msgs())
+        (told,) = self.heard("You asked for another agent, the Database engineer. I said no, and this: We use a file", self.B)
+        self.assertIn("the answer was no, so don't ask for them again: Database engineer (We use a file)", told["prompt"])
+
+    def test_nobody_is_asked_twice_for_the_same(self):
+        self.replies(**{f"steer-{self.B}": [self.extra(), {**self.extra(why="Again"), "tasks": [{k: v for k, v in task("more", "SH: echo 1 > more.txt", owner="db").items() if k != "_model"}]}]})
+
+        def no(orch):
+            self.answers(False)(orch)
+            orch.submit("message", "@backend: and now?")
+        s = self.asks(self.make(auto=False), no)
+        self.assertEqual((s["status"], len(self.texts("ask")), self.crew(s)), ("done", 1, ["b-dev", "c-dev"]))
+        self.assertEqual({t["id"]: t["owner"] for t in s["tasks"]}, {"b": "b-dev", "c": "c-dev", "tables": "b-dev", "more": "b-dev"})
+
+    def test_an_agent_you_asked_for_yourself_joins_right_away(self):
+        self.replies(**{f"steer-{self.B}": [self.extra(user_asked=True)]})
+        s = self.asks(self.make(auto=False), first=("message", "@backend: get someone for the database"), until=lambda s: len(s["team"]) > 2)
+        self.assertEqual((s["status"], self.crew(s), self.texts("ask")), ("done", ["b-dev", "c-dev", "db"], []))
+
+    def test_what_a_teammate_wants_is_up_to_you(self):
+        self.replies(**{f"steer-{self.B}": [self.extra(user_asked=True)]})
+        s = self.asks(self.make(auto=False), self.answers(True), first=("message", "@backend: get someone for the database", "Maya"))
+        self.assertEqual((s["status"], len(self.texts("ask")), self.crew(s)), ("done", 1, ["b-dev", "c-dev", "db"]))
+        self.assertNotIn("user_asked", self.schema(self.heard("get someone for the database", self.B)[0])["team"]["items"]["properties"])
+
+    def test_you_can_answer_in_the_chat(self):
+        orch = self.make(auto=False)
+
+        def yes(orch):
+            (a,) = hiring.requests(orch.s)
+            self.replies(steer=[{**self.steer(reply="It is coming"), "requests": [{"id": a["id"], "add": True}]}])
+            orch.submit("message", "yes, get the database engineer")
+        s = self.asks(orch, yes)
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["b-dev", "c-dev", "db"]))
+        (told,) = self.heard("yes, get the database engineer")
+        self.assertIn("the Backend orchestrator asks for another agent, a Database engineer, on grok. Nobody here knows databases", told["prompt"])
+
+    def test_you_can_put_it_on_another_model(self):
+        s = self.asks(self.make(auto=False), self.answers(True, model="sonnet"))
+        self.assertEqual((s["status"], s["team"][-1]["agent"], s["tasks"][-1]["agent"]), ("done", "sonnet", "sonnet"))
+
+    def test_waiting_work_goes_along(self):
+        """It wants the new agent to take over a task that nobody has started yet. Until you say yes, it stays where it is."""
+        p = self.split(task("b", "SH: sleep 2.5; echo 1 > b.txt"), task("later", "SH: echo 1 > later.txt", owner="b-dev"), task("c", "SH: echo 1 > c.txt"), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")], head=self.A, own="")
+        p["team"] = [{**member("b-dev"), "leads": [self.B]}, {**member("c-dev"), "leads": [self.C]}]
+        for t in p["tasks"]:
+            t["lead"] = self.C if t["id"] == "c" else self.B
+        self.replies(plan=[p], **{f"steer-{self.B}": [{**self.extra(), "tasks": [], "assign": [{"task": "later", "owner": "db"}]}]})
+        s = self.asks(self.make(auto=False), self.answers(True))
+        self.assertEqual((self.seen["ask"]["takes"], [t["owner"] for t in self.seen["tasks"]]), (["later"], ["b-dev", "b-dev", "c-dev"]))
+        self.assertEqual((s["status"], [t["owner"] for t in s["tasks"]]), ("done", ["b-dev", "db", "c-dev"]))
+
+    def test_a_question_without_a_point_goes_away(self):
+        self.replies(**{f"steer-{self.B}": [self.extra(), {**self.steer(cancel=["tables"], reply="dropped"), "requests": []}]})
+        s = self.asks(self.make(auto=False), lambda orch: orch.submit("message", "@backend: forget the database"))
+        self.assertEqual((s["status"], s["asks"], s["team"][-1]["asked"], s["tasks"][-1]["status"]), ("done", [], "dropped", "cancelled"))
+        self.assertIn("nobody has to decide about the Database engineer any more, because there is nothing left for it to do", self.texts())
+
+    def test_two_at_once(self):
+        two = self.extra()
+        two["team"].append({**member("paint", "grok"), "role": "Painter", "why": "", "user_asked": False})
+        two["tasks"].append({k: v for k, v in task("look", "SH: echo 1 > look.txt", owner="paint").items() if k != "_model"})
+        self.replies(**{f"steer-{self.B}": [two, self.steer()]})
+
+        def answer(orch):
+            a, b = [a["id"] for a in hiring.requests(orch.s)]
+            for i, ok in ((b, False), (a, True), (b, True)):  # the last one is too late
+                orch.submit("answer", json.dumps({"id": i, "ok": ok}))
+        s = self.asks(self.make(auto=False), answer)
+        self.assertEqual((s["status"], self.crew(s), {t["id"]: t["owner"] for t in s["tasks"]}), ("done", ["b-dev", "c-dev", "db"], {"b": "b-dev", "c": "c-dev", "tables": "db", "look": "b-dev"}))
+        self.assertIn("The Backend orchestrator asks for another agent. Painter, on grok", self.texts("ask"))
+
+    def test_after_a_conversation_too(self):
+        """Two of its own agents have talked something over, and find that somebody is missing."""
+        p = self.split(task("b", "SH: sleep 1.5; echo 1 > b.txt"), task("b2", "SH: sleep 1.5; echo 1 > b2.txt"), task("c", "SH: echo 1 > c.txt"), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")], head=self.A, own="",
+                       b=[self.B], b2=[self.B], c=[self.C])
+        found = self.extra()
+        self.replies(plan=[p], **{f"steer-{self.B}": [self.steer(talks=[{"topic": "who stores it?", "members": ["b-dev", "b2-dev"], "wait": False}])],
+                                  f"conclude-{self.B}": [{"outcome": "Nobody can.", "changes": [], "team": found["team"], "tasks": found["tasks"], "tell": []}]})
+        s = self.asks(self.make(auto=False), self.answers(True), first=("message", "@backend: who stores it?"))
+        self.assertEqual((s["status"], self.seen["ask"]["boss"], self.crew(s)), ("done", self.B, ["b-dev", "b2-dev", "c-dev", "db"]), self.texts("warn"))
+        self.assertEqual([t["status"] for t in s["tasks"]], ["done"] * 4)
+
+    def started(self, stdin):
+        """`agentos run` as a program of its own. Its agents go on once there is a file `go`. Returns what it prints, and a way to wait for something."""
+        self.replies(plan=[self.three(work="while [ ! -f $FAKE/go ]; do sleep 0.1; done; ")])
+        p = subprocess.Popen([sys.executable, "-u", "-m", "agentos", "run", "--no-open", "-o", "sonnet,opus,grok", "--lead", "sonnet", "build it"], cwd=self.root,
+                             stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        out = []
+        threading.Thread(target=lambda: out.extend(p.stdout), daemon=True).start()
+
+        def wait(ready):
+            for _ in range(300):
+                if (path := O.latest_run(self.root)) and ready(s := Store.peek(path)):
+                    return s
+                time.sleep(0.1)
+            self.fail("".join(out))
+        wait(lambda s: s["status"] == "approval")
+        return out, wait
+
+    @unittest.skipIf(system.WINDOWS, "needs a pseudo terminal")
+    def test_from_the_runs_own_terminal(self):
+        import pty
+        mine, its = pty.openpty()
+        self.addCleanup(os.close, mine)
+        self.addCleanup(os.close, its)
+        two = self.extra()
+        two["team"].append({**member("paint", "grok"), "role": "Painter", "why": "", "user_asked": False})
+        two["tasks"].append({k: v for k, v in task("look", "SH: echo 1 > look.txt", owner="paint").items() if k != "_model"})
+        self.replies(**{f"steer-{self.B}": [two, self.steer()]})
+        out, wait = self.started(its)
+        say = lambda text: os.write(mine, text.encode() + b"\n")
+        say("y")
+        wait(lambda s: any(t["spans"] for t in s["tasks"]))
+        say("@backend: is the database covered?")
+        wait(lambda s: len(hiring.requests(s)) == 2)
+        say("yes")  # to which?
+        wait(lambda s: "There are 2 open questions" in "".join(out))
+        self.assertRegex("".join(out), r"like this: yes db\n +db +add the Database engineer that the Backend orchestrator asks for\?\n +paint +add the Painter that")
+        self.assertEqual(len(hiring.requests(wait(lambda s: True))), 2)
+        say("no paint")
+        wait(lambda s: len(hiring.requests(s)) == 1)
+        say("yes")
+        s = wait(lambda s: not s["asks"])
+        self.assertEqual([(m["id"], m.get("asked")) for m in s["team"][2:]], [("db", None), ("paint", "no")])
+        (self.fake / "go").touch()
+        s = wait(lambda s: s["ended"])
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["b-dev", "c-dev", "db"]), "".join(out))
+
+    def test_which_question_a_yes_is_for(self):
+        s = {"asks": [{"id": "1", "task": "db"}, {"id": "2", "kind": hiring.AGENT, "member": "DB-2", "boss": self.B}, {"id": "3", "task": "please"}], "head": self.A, "lead": {},
+             "leads": [new_lead([], "Backend", "opus", "user")], "tasks": [{"id": "db", "title": "Tables"}, {"id": "please", "title": "Manners"}], "team": [{"id": "DB-2", "role": "Expert"}]}
+        meant = lambda line: "".join(a["id"] for a in cli.questions(s, line))
+        self.assertEqual([meant(x) for x in ("yes", "n", "yes db", "NO db-2", "y please", "yes thanks", "yesterday", "", "db")], ["123", "123", "1", "2", "3", "", "", "", ""])
+        self.assertRegex(cli.which_one(s, s["asks"]), r"^There are 3 open questions\. Say which one you mean, like this: yes db\n +db +merge Tables\?\n +DB-2 +add the Expert that the Backend orchestrator asks for\?\n +please +merge Manners\?$")
+        self.assertEqual(cli.questions({}, "yes"), [])
+
+    def test_from_another_terminal(self):
+        out, wait = self.started(subprocess.DEVNULL)
+        subprocess.run([sys.executable, "-c", "from agentos import cli; cli.cmd_send('approve')"], cwd=self.root, check=True, capture_output=True)
+        wait(lambda s: any(t["spans"] for t in s["tasks"]))
+        code, said = self.cli("team", "approve")
+        self.assertEqual((code, "nobody is asking for another agent right now" in said), (1, True), said)
+        self.assertEqual(self.cli("say", "--to", "backend", "is the database covered?")[1].strip(), "sent")
+        wait(hiring.requests)
+        for cmd in ("team", "status"):
+            self.assertRegex(self.cli(cmd)[1], r"\ndb +Database engineer on grok, for the Backend orchestrator  Nobody here knows databases\. The lead orchestrator decides at \d\d:\d\d:\d\d if nobody has by then\n")
+        self.assertIn("say which one: db. For example: agentos team decline db", self.cli("team", "decline", "painter")[1])
+        self.assertEqual(self.cli("team", "approve", "db", "only the tables", "-m", "sonnet")[1].strip(), "sent")
+        wait(lambda s: not s["asks"])
+        self.assertNotIn("Asked for", self.cli("team")[1])
+        (self.fake / "go").touch()
+        s = wait(lambda s: s["ended"])
+        self.assertEqual((s["status"], s["team"][-1]["id"], s["team"][-1]["agent"], self.crew(s)), ("done", "db", "sonnet", ["b-dev", "c-dev", "db"]), "".join(out))
+        for says in ("Nobody here knows databases. Type yes or no. If you don't within 2 minutes, the lead orchestrator decides.",
+                     "you added Database engineer, on sonnet, which the Backend orchestrator asked for, and said: only the tables"):
+            self.assertIn(says, "".join(out))
+
+    def test_what_the_terminal_says(self):
+        ev = {"kind": "ask", "text": "Another agent. Why not?", "wait": 2, "then": "lead orchestrator"}
+        self.assertEqual([cli.how_to_answer({**ev, **x}) for x in ({}, {"text": "Another agent. Painter, on grok"}, {"wait": None}, {"wait": 0})],
+                         [" Type yes or no. If you don't within 2 minutes, the lead orchestrator decides.", ". Type yes or no. If you don't within 2 minutes, the lead orchestrator decides.", " Type yes or no.", ""])
+        self.assertEqual(cli.how_to_answer({"kind": "ask", "text": "Two changed it."}), " Type yes or no, or see the changes in the window.")
+        for here in (True, False):  # elsewhere, such as in `agentos watch`, nobody can type an answer
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                cli.print_event({"t": 0, "task": "", "agent": "", **ev}, False, here=here)
+            self.assertEqual("Type yes or no" in said.getvalue(), here)
+
+    def test_how_long_you_have_is_up_to_you(self):
+        path = self.root / ".agentos" / "config.toml"
+        path.parent.mkdir(exist_ok=True)
+        for text, want in (("5", 5), ("0.5", 0.5), ("0", None)):
+            path.write_text(f"[orchestrator]\nanswer_minutes = {text}\n")
+            self.assertEqual(self.make(auto=False).patience(), want)
+        self.assertEqual(self.make().patience(), 0)
+        for text, says in (("-1", "should be from 0 to 1440"), ('"2"', "should be a number")):
+            path.write_text(f"[orchestrator]\nanswer_minutes = {text}\n")
+            with self.assertRaisesRegex(config.ConfigError, says):
+                config.load(self.root)
+        self.assertEqual([P.span(n) for n in (0.5, 1, 2, 1.5)], ["30 seconds", "a minute", "2 minutes", "1.5 minutes"])
+
+
+class StandInTests(Hiring):
+    """You haven't answered in time, nobody leads the others, or something else changes until then."""
+
+    def test_the_lead_orchestrator_decides_if_you_do_not(self):
+        orch = self.make(auto=False)
+        orch.cfg.orchestrator["answer_minutes"] = 0.02
+        s = self.asks(orch)
+        self.assertEqual((s["status"], self.crew(s), s["asks"]), ("done", ["b-dev", "c-dev", "db"], []), self.texts("warn"))
+        (asked,) = self.prompts("asks for a Database engineer")
+        self.assertIn(f"(id {self.A}", asked["prompt"])
+        for part in ("You are the lead orchestrator of a team", "they haven't answered within 1 second,", "Why: Nobody here knows databases", "- Tables (id tables)", "Who it has for that now: b-dev expert, with "):
+            self.assertIn(part, asked["prompt"])
+        said = s["chat"][-1]
+        self.assertEqual((said["who"], said.get("boss", self.A), said["text"]), (self.A, self.A, "You didn't answer within 1 second, so I decided: the Backend orchestrator gets the Database engineer it asked for, on grok. It pays off"))
+        self.assertIn((self.A, [self.B], "Yes to the Database engineer. It pays off"), self.msgs())
+
+    def test_the_lead_orchestrator_can_say_no(self):
+        self.replies(permit=[{"add": False, "why": "They have time"}])
+        s = self.asks(self.make())  # with --yes nobody waits for you
+        self.assertEqual((s["status"], self.crew(s), s["tasks"][-1]["owner"]), ("done", ["b-dev", "c-dev"], "b-dev"), self.texts("warn"))
+        self.assertEqual(s["chat"][-1]["text"], "I decided: the Backend orchestrator does not get the Database engineer it asked for. They have time. The work goes to b-dev expert")
+        self.assertIn("nobody is there to answer, so you decide", self.prompts("asks for a Database engineer")[0]["prompt"])
+        (e,) = [e for e in self.store.events if e["kind"] == "ask"]
+        self.assertEqual((e["wait"], e["tell"][0]), (0, "info"))
+
+    def test_your_answer_counts_while_it_is_being_decided(self):
+        orch = self.make(auto=False)
+        orch.cfg.orchestrator["answer_minutes"] = 0.001
+        gate = threading.Event()
+        real = orch.think
+
+        async def think(prompt, schema, *a, **kw):
+            if [*schema["required"]] == ["requests"]:
+                gate.set()
+                await asyncio.sleep(1)
+            return await real(prompt, schema, *a, **kw)
+        orch.think = think
+
+        async def late(orch):
+            while not gate.is_set():
+                await asyncio.sleep(0.01)
+            self.assertEqual(hiring.requests(orch.s)[0]["turn"], self.A)
+            self.answers(False)(orch)
+        s = self.asks(orch, late)
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["b-dev", "c-dev"]))
+        self.assertIn("you said no to the Database engineer that the Backend orchestrator asked for. The work goes to b-dev expert", self.texts())
+
+    def test_if_the_lead_orchestrator_cannot_be_asked_it_is_a_no(self):
+        orch = self.make()
+        real = orch.think
+
+        async def think(prompt, schema, *a, **kw):
+            if [*schema["required"]] == ["requests"]:
+                raise faults.RunFailed("no orchestrator could answer")
+            return await real(prompt, schema, *a, **kw)
+        orch.think = think
+        s = self.asks(orch)
+        self.assertEqual((s["status"], self.crew(s), s["tasks"][-1]["owner"]), ("done", ["b-dev", "c-dev"], "b-dev"))
+        self.assertTrue(any("couldn't decide about another agent, so the answer is no" in x for x in self.texts("warn")))
+
+    def test_equals_have_no_lead_so_another_one_decides(self):
+        self.replies(plan=[self.two()])
+        s = self.asks(self.make(many=2))
+        self.assertEqual((s["status"], self.crew(s)), ("done", ["a-dev", "b-dev", "db"]), self.texts("warn"))
+        (asked,) = self.prompts("asks for a Database engineer")
+        self.assertIn(f"(id {self.A}", asked["prompt"])
+        self.assertIn("You are an orchestrator of a team", asked["prompt"])
+        self.assertIn("The Screens orchestrator decides about it", self.heard("is the database covered?", self.B)[0]["prompt"])  # with --yes
+
+    def test_the_first_of_equals_has_to_ask_too(self):
+        self.replies(plan=[self.two()], **{f"steer-{self.A}": [self.extra(), self.steer()]})
+        s = self.asks(self.make(auto=False, many=2), self.answers(True), first=("message", "@orchestrator: is the database covered?"))
+        self.assertEqual((s["status"], self.seen["ask"]["boss"], self.seen["ask"]["then"], s["team"][-1]["leads"]), ("done", self.A, self.B, [self.A]))
+
+    def test_equals_ask_before_the_end_too(self):
+        """The one that looks at the whole finds something missing that nobody can do."""
+        missing = self.extra()
+        self.replies(plan=[self.two()], final=[{**DONE, "done": False, "summary": "no database", "team": missing["team"], "tasks": missing["tasks"], "tell": []}, {**DONE, "tell": []}])
+        s = self.asks(self.make(auto=False, many=2), self.answers(True), first=("only", "[]"))
+        self.assertEqual((s["status"], self.seen["ask"]["boss"], self.seen["ask"]["then"], self.crew(s), (self.root / "tables.txt").exists()), ("done", self.A, self.B, ["a-dev", "b-dev", "db"], True), self.texts("warn"))
+
+    def test_taking_the_orchestrator_off_does_not_lose_its_question(self):
+        async def off(orch):
+            orch.submit("team", json.dumps({"op": "remove", "id": self.B}))
+            while hiring.requests(orch.s)[0]["boss"] == self.B:
+                await asyncio.sleep(0.02)
+            self.answers(True)(orch)
+        s = self.asks(self.make(auto=False), off)
+        self.assertEqual((s["status"], self.seen["ask"]["boss"], s["team"][-1]["leads"], s["tasks"][-1]["lead"]), ("done", self.C, [self.C], self.C), self.texts("warn"))
+
+    def test_the_question_is_still_there_after_a_break(self):
+        orch = self.make(auto=False)
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not any(t["spans"] for t in orch.s["tasks"]):
+                if orch.s["status"] == "approval":
+                    orch.submit("approve")
+                await asyncio.sleep(0.02)
+            orch.submit("message", "@backend: is the database covered?")
+            while not hiring.requests(orch.s):
+                await asyncio.sleep(0.01)
+            orch.s["asks"][0]["until"] = 1  # it was long ago
+            orch.s["asks"][0]["turn"] = self.A
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        asyncio.run(run())
+        s = Store.peek(self.store.path)
+        self.assertEqual((s["status"], len(s["asks"]), s["team"][-1]["asked"]), ("stopped", 1, "open"))
+        O.ready_to_resume(s)
+        store = Store(self.store.path, s)
+        self.stores.append(store)
+        again = Orchestrator(self.root, config.load(self.root), store)
+
+        async def on():
+            job = asyncio.create_task(again.execute())
+            while again.s["status"] != "running" or again.s["asks"][0]["until"] == 1:
+                await asyncio.sleep(0.01)
+            self.assertAlmostEqual(again.s["asks"][0]["until"], time.time() + 120, delta=5)
+            self.answers(True)(again)
+            await asyncio.wait_for(job, 40)
+        asyncio.run(on())
+        self.assertEqual((s["status"], self.crew(s), [t["status"] for t in s["tasks"]]), ("done", ["b-dev", "c-dev", "db"], ["done"] * 3))
+
+    def test_a_task_that_keeps_failing_waits_for_whoever_is_asked_for(self):
+        p = self.three(work="")
+        p["tasks"][0].update(prompt="SH: echo bad > b.txt", verify="grep good b.txt")
+        self.replies(plan=[p], handover=[{"finished": False, "owner": "b-dev", "model": "grok", "advice": "SH: echo good > b.txt", "role": "Database engineer", "brief": "knows SQL"}])
+        s = self.asks(self.make(auto=False, max_revisions=0), self.answers(True), first=("only", "[]"))
+        t = s["tasks"][0]
+        self.assertEqual((s["status"], t["owner"], t["agent"], [*dict.fromkeys(x["owner"] for x in t["spans"])]), ("done", "database-engineer", "grok", ["b-dev", "database-engineer"]), self.texts("warn"))
+        self.assertEqual((self.seen["ask"]["why"], self.seen["tasks"][0]["status"]), ("\"B\" isn't passing, and nobody here has the skill it needs.", "pending"))
+        self.assertIn("That is not up to you alone", self.prompts("One task keeps failing")[0]["prompt"])
+
+    def test_after_a_no_someone_else_tries_with_another_model(self):
+        p = self.three(work="")
+        p["tasks"][0].update(prompt="SH: echo bad > b.txt", verify="grep good b.txt")
+        self.replies(plan=[p], handover=[{"finished": False, "owner": "b-dev", "model": "grok", "advice": "SH: echo good > b.txt", "role": "Database engineer", "brief": "knows SQL"}])
+        s = self.asks(self.make(auto=False, max_revisions=0), self.answers(False), first=("only", "[]"))
+        t = s["tasks"][0]
+        self.assertEqual((s["status"], {x["owner"] for x in t["spans"]}, t["spans"][-1]["agent"] != t["spans"][-2]["agent"]), ("done", {"b-dev"}, True), self.texts("warn"))
+
+    def test_when_time_is_up_nobody_has_to_decide(self):
+        s = self.asks(self.make(auto=False), lambda orch: orch.s.update(deadline=time.time()))
+        self.assertEqual((s["asks"], s["team"][-1]["asked"], s["tasks"][-1]["status"], self.crew(s)), ([], "dropped", "cancelled", ["b-dev", "c-dev"]))
+
+    def test_whoever_leads_by_then_needs_no_yes(self):
+        orch = self.make(auto=False)
+        orch.cfg.orchestrator["answer_minutes"] = 0.03
+        s = self.asks(orch, lambda orch: orch.submit("team", json.dumps({"op": "head", "id": self.B})))
+        self.assertEqual((s["status"], s["head"], self.crew(s), self.prompts("asks for a Database engineer")), ("done", self.B, ["b-dev", "c-dev", "db"], []), self.texts("warn"))
+        self.assertIn("You didn't answer within 2 seconds, so the Database engineer I asked for joins the team, on grok", [c["text"] for c in s["chat"]])
+
+    def test_the_lead_orchestrator_and_a_single_one_just_add_agents(self):
+        self.replies(plan=[plan(task("a", "SH: sleep 1; echo 1 > a.txt"))], steer=[self.extra()])
+        s = self.go_and(self.make(many=1), ("message", "is the database covered?"))
+        self.assertEqual((s["status"], self.crew(s), self.texts("ask")), ("done", ["a-dev", "db"], []))
+        (asked,) = self.heard("is the database covered?")
+        self.assertNotIn("You can't add an agent by yourself", asked["prompt"])
+        self.assertNotIn("why", self.schema(asked)["team"]["items"]["properties"])
 
 
 class HandoverTests(Base):
@@ -1242,6 +1872,9 @@ class MemoryTests(Base):
     """What is remembered from one run to the next."""
     prompts = TeamworkTests.prompts
 
+    def msgs(self):
+        return [(e["sender"], e["to"], e["text"]) for e in self.store.events if e["kind"] == "msg"]
+
     def test_the_next_run_knows_what_was_decided_and_who_did_it(self):
         first = {**plan(task("a", "SH: echo 1 > a.txt")), "decisions": [{"title": "Database", "decision": "SQLite", "why": "no server"}, {"title": "", "decision": "x", "why": ""}]}
         second = {**plan(task("b", "SH: echo 1 > b.txt"), team=None), "decisions": [{"title": "database", "decision": "Postgres", "why": "many writers"}]}
@@ -1269,6 +1902,61 @@ class MemoryTests(Base):
         self.assertIn("Forgotten", cli_("--forget", "Database"))
         self.assertIn("Forgotten", cli_("--forget", "all"))
         self.assertIn("Nothing is remembered", cli_())
+
+    def test_everyone_hears_what_was_done_before(self):
+        first = {**plan(task("a", "SH: echo 1 > a.txt; echo 1 > made.txt")), "conventions": "Port 8000."}
+        self.replies(plan=[first], steer=[{**STEER, "reply": "it will be blue"}])
+        self.go(self.make(goal="a shop"))
+        self.assertFalse(self.prompts("What has happened in this project so far") or self.prompts("What happened in this project before") or [m for m in self.msgs() if "Before you start" in m[2]])
+        m = Memory(self.root)
+        self.assertEqual((m.runs[0]["landed"], m.runs[0]["built"][0]["files"], m.runs[0]["built"][0]["by"], m.runs[0]["rules"]), (True, ["a.txt", "made.txt"], "a-dev expert", "Port 8000."))
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[plan(task("b", "SH: echo 1 > b.txt"), task("c", "SH: echo 1 > c.txt", deps=["b"]), task("d", "SH: echo 1 > d.txt", deps=["c"]))])
+        old = len(self.calls())
+        s = self.go(self.make(goal="now a basket"))
+        self.assertEqual(s["status"], "done", s["error"])
+        asked = lambda text: [c["prompt"] for c in self.calls()[old:] if text in c["prompt"]]
+        works = asked("# Your task: ")
+        self.assertEqual(len(works), 3)
+        for text in works:
+            for part in ("# What has happened in this project so far", "The user asked: a shop", "- A, by the a-dev expert (a.txt, made.txt)", "Port 8000.", "It was finished, and is part of the project.", "get to know it before you change anything"):
+                self.assertIn(part, text)
+        self.assertIn("- c-dev: c-dev expert", works[0])
+        self.assertNotIn("- b-dev: b-dev expert", works[0])
+        self.assertIn("# Also finished in this run, and in your checkout\\n- B, by the b-dev expert", json.dumps(works[2]))
+        self.assertIn("The user asked: a shop", asked("Design the team")[0])
+        self.assertIn("What happened in this project before", asked("reviewing one agent's work")[0])
+        (told,) = [m for m in self.msgs() if m[2].startswith("Before you start")]
+        self.assertEqual((told[0], told[1], "The user asked: a shop" in told[2]), ("orchestrator", ["everyone"], True))
+        self.assertEqual([r["goal"] for r in Memory(self.root).runs], ["a shop", "now a basket"])
+
+    def test_a_run_that_was_stopped_is_remembered_too(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: sleep 20", deps=["a"]))])
+        orch = self.make(goal="half")
+        async def main():
+            job = asyncio.create_task(orch.execute())
+            while not any(t["status"] == "done" for t in orch.s["tasks"]):
+                await asyncio.sleep(0.05)
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        asyncio.run(asyncio.wait_for(main(), 30))
+        (r,) = Memory(self.root).runs
+        self.assertEqual((r["status"], r["landed"], [b["title"] for b in r["built"]], [x["title"] for x in r["left"]]), ("stopped", False, ["A"], ["B"]))
+        text = P.story([r], 9000)
+        self.assertIn("The user stopped it, and it isn't in the user's branch yet. So its work isn't in your checkout.", text)
+        self.assertIn("What was merged until then is in your checkout", P.story([{**r, "here": True}], 9000))
+
+    def test_the_story_fits_however_long_it_gets(self):
+        run = lambda n: {"goal": f"goal {n} " + "x" * 3000, "result": "r" * 2500, "status": "done", "landed": True, "said": ["- The user: " + "s" * 600] * 12, "rules": "c" * 3000, "team": [{"role": "Engineer", "agent": "opus", "leads": ["Backend"]}] * 9,
+                         "built": [{"title": f"task {n}.{i}", "by": "Engineer", "files": ["a/b.py"] * 12, "note": "n" * 800} for i in range(12)], "left": [{"title": "open", "why": "w" * 200}] * 12}
+        for many in (1, 2, 8):
+            for most in (14_000, 9000, 3500, 500):
+                text = P.story([run(n) for n in range(many)], most)
+                self.assertLessEqual(len(text), most)
+                self.assertIn(f"goal {many - 1} ", text)
+        self.assertEqual(P.story([], 100), "")
+        old = [{"id": "x", "t": 1, "goal": "from an older version", "result": "it worked", "status": "done"}]  # as 0.15 wrote it
+        self.assertIn("The user asked: from an older version\nWhat the user was told at the end: it worked\nIt was finished, and is part of the project.", P.story(old, 9000))
 
     def test_damaged_memory_does_not_stop_a_run(self):
         g.ensure_commit(self.root); g.add_excludes(self.root)
@@ -1965,15 +2653,18 @@ class FileTests(Base):
         self.assertEqual(sorted(p.name for p in place.iterdir()), ["a-2.txt", "a-3.txt", "a.txt"])  # and nothing half done
 
     def test_the_dashboard_finds_its_parts(self):
-        here = Path(files.__file__).parent
-        page, board, lead, event = ((here / f).read_text(encoding="utf-8") for f in ("ui.html", "board.js", "leads.js", "event.js"))
-        ids = set(re.findall(r'\bid="([\w-]+)"', page)) | set(re.findall(r'\.id = "([\w-]+)"', board)) | {"hits"} | {f"tab-{k}" for k in re.findall(r"(\w+): ", re.search(r"const TABS = \{(.*?)\}", board)[1])}
-        self.assertEqual(set(re.findall(r'\$\("([\w-]+)"\)', page + board + lead + event)) - ids, set())
-        self.assertLess(page.index('src="board.js"'), page.index('src="leads.js"'))
-        self.assertLess(page.index('src="leads.js"'), page.index('src="event.js"'))
-        self.assertLess(page.index('src="event.js"'), page.index("boardStart()"))
-        ours = [n for text in (page, board, lead, event) for n in {m[1] or m[2] for m in re.finditer(r"^(?:async )?function\*? (\w+)|^(?:const|let) (\w+)", text, re.M)}]
-        self.assertEqual({n for n in ours if ours.count(n) > 1}, set())  # the four are one program, and a name that's there twice stops all of it
+        here, scripts = Path(files.__file__).parent, ("board.js", "leads.js", "stage.js", "event.js")
+        page, *parts = ((here / f).read_text(encoding="utf-8") for f in ("ui.html", *scripts))
+        board, code = parts[0], page + "".join(parts)
+        ids = set(re.findall(r'\bid="([\w-]+)"', page)) | set(re.findall(r'\.id = "([\w-]+)"', code)) | {"hits"} | {f"tab-{k}" for k in re.findall(r"(\w+): ", re.search(r"const TABS = \{(.*?)\}", board)[1])}
+        self.assertEqual(set(re.findall(r'\$\("([\w-]+)"\)', code)) - ids, set())
+        order = [page.index(f'src="{f}"') for f in scripts] + [page.index(f"{f}()") for f in ("stageStart", "boardStart")]
+        self.assertEqual(order[:4], sorted(order[:4]))  # each uses the ones before it
+        self.assertLess(order[3], min(order[4:]))
+        for f in (*scripts, "board.css"):
+            self.assertIn(f"/{f}", server.BOARD)  # or the window would ask for it in vain
+        ours = [n for text in (page, *parts) for n in {m[1] or m[2] for m in re.finditer(r"^(?:async )?function\*? (\w+)|^(?:const|let) (\w+)", text, re.M)}]
+        self.assertEqual({n for n in ours if ours.count(n) > 1}, set())  # all of them are one program, and a name that's there twice stops all of it
 
     def test_in_a_message(self):
         for text in ("Use this", "two\n\nparts"):
@@ -2347,7 +3038,7 @@ class CommandLineTests(Base):
         self.assertEqual(out.count("installed"), 2 + 6, out)  # two hooks, six agents
         self.assertIn("claude: working", self.run_cli("doctor", "--ping")[1])
         alone = plan(task("a", "SH: echo 1 > a.txt"))  # the project's own settings leave it open how many orchestrators there are
-        self.replies(plan=[{**alone, "leads": [], "head": "none", "own_part": "", "team": [{**m, "leads": []} for m in alone["team"]], "tasks": [{**t, "lead": ""} for t in alone["tasks"]]}])
+        self.replies(plan=[{**alone, "leads": [], "head": "none", "own_part": "", "lines": [], "team": [{**m, "leads": []} for m in alone["team"]], "tasks": [{**t, "lead": ""} for t in alone["tasks"]]}])
         code, out = self.run_cli("run", "--yes", "--no-open", "-o", "openai", "build — it")
         self.assertEqual(code, 0, out)
         self.assertIn("landed on main", out)
@@ -2414,6 +3105,126 @@ class ClosedTerminalTests(Base):
             self.assertEqual(state["status"], "stopped")
 
 
+class GoOnTests(Base):
+    """What the user says when a run is over."""
+    BAD = {**DONE, "done": False, "summary": "it needs a look first"}
+
+    def after(self, last, goal, *plans, **kw):
+        """The next prompt, after the run `last`."""
+        for f in self.fake.glob("plan*"):
+            f.unlink()
+        self.replies(plan=[{**p, "start_over": False, **over} for p, over in plans])
+        return self.make(goal=goal, last=last, **kw)
+
+    def held(self):
+        """A run whose work was merged, but which the orchestrator didn't let land."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], final=[self.BAD])
+        s = self.go(self.make(goal="the first part", max_rounds=0))
+        self.assertEqual((s["status"], s["landed"], (self.root / "a.txt").exists()), ("partial", "", False), s["error"])
+        self.replies(final=[DONE])
+        return s
+
+    def commit(self, name, text="mine\n"):
+        (self.root / name).write_text(text)
+        g.git(self.root, "add", "-A")
+        g.git(self.root, "commit", "-m", f"user: {name}")
+
+    def test_work_that_has_not_landed_is_where_the_next_one_starts(self):
+        first = self.held()
+        self.commit("mine.txt")  # what the user did meanwhile is in it too
+        orch = self.after(first, "and the second part", (plan(task("b", "SH: test -e a.txt && test -e mine.txt && echo 1 > b.txt")), {}))
+        s = self.go(orch)
+        self.assertEqual((s["status"], bool(s["landed"])), ("done", True), s["error"])
+        self.assertEqual([(self.root / n).exists() for n in ("a.txt", "b.txt", "mine.txt")], [True] * 3)
+        self.assertEqual([x["run"] for x in s["onto"]], [first["id"]])
+        self.assertTrue(Store.peek(runs_dir(self.root) / first["id"])["landed"])
+        self.assertEqual([r["landed"] for r in Memory(self.root).runs], [True, True])
+        work = next(c["prompt"] for c in self.calls() if "# Your task: B" in c["prompt"])
+        self.assertIn("What was merged until then is in your checkout", work)
+        (call,) = [c for c in self.calls() if "# Where this comes from" in c["prompt"]]
+        self.assertIn("the first part", call["prompt"])
+        self.assertIn("start_over", call["args"][call["args"].index("--json-schema") + 1])
+        self.assertEqual(O.carried(s), [])
+
+    def test_it_starts_from_the_users_branch_if_the_old_work_no_longer_fits(self):
+        first = self.held()
+        self.commit("a.txt", "something else\n")
+        orch = self.after(first, "and the second part", (plan(task("b", "SH: echo 1 > b.txt")), {}))
+        s = self.go(orch)
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual(((self.root / "a.txt").read_text(), (self.root / "b.txt").exists(), s["onto"]), ("something else\n", True, []))
+        self.assertTrue(any("doesn't fit your branch any more" in e["text"] and first["integ"] in e["text"] for e in self.store.events))
+        self.assertTrue(g.has_branch(self.root, first["integ"]))  # nothing is lost
+        self.assertIn("So its work isn't in your checkout", next(c["prompt"] for c in self.calls() if "# Your task: B" in c["prompt"]))
+        self.assertEqual([r["landed"] for r in Memory(self.root).runs], [False, True])
+
+    def test_starting_over_leaves_the_old_work_out(self):
+        first = self.held()
+        s = self.go(self.after(first, "forget that, make b instead", (plan(task("b", "SH: test ! -e a.txt && echo 1 > b.txt")), {"start_over": True})))
+        self.assertEqual((s["status"], (self.root / "a.txt").exists(), (self.root / "b.txt").exists()), ("done", False, True), s["error"])
+        self.assertTrue(g.has_branch(self.root, first["integ"]) and any("starting over from" in e["text"] for e in self.store.events))
+        self.assertFalse(Store.peek(runs_dir(self.root) / first["id"])["landed"])
+
+    def test_two_runs_that_have_not_landed_land_with_the_third(self):
+        first = self.held()
+        self.replies(final=[self.BAD])
+        second = self.go(self.after(first, "second", (plan(task("b", "SH: test -e a.txt && echo 1 > b.txt")), {}), max_rounds=0))
+        self.assertEqual((second["landed"], [x["run"] for x in O.carried(second)]), ("", [first["id"], second["id"]]))
+        self.replies(final=[DONE])
+        s = self.go(self.after(second, "third", (plan(task("c", "SH: test -e a.txt && test -e b.txt && echo 1 > c.txt")), {})))
+        self.assertEqual(([(self.root / f"{n}.txt").exists() for n in "abc"], [r["landed"] for r in Memory(self.root).runs]), ([True] * 3, [True] * 3), s["error"])
+        self.assertEqual([x["goal"] for x in s["earlier"]], ["the first part", "second"])
+
+    def test_a_question_is_answered_and_nothing_else_happens(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        first = self.go(self.make(goal="the first part"))
+        nothing = {**plan(), "team": [], "reply": "It runs with python app.py."}
+        orch = self.after(first, "how do I run it?", (nothing, {}))
+        s = self.go(orch)
+        self.assertEqual((s["status"], [(c["who"], c["text"]) for c in s["chat"]], s["error"]), ("answered", [("orchestrator", "It runs with python app.py.")], ""))
+        self.assertFalse(g.has_branch(self.root, s["integ"]) or orch.integ_wt.exists())
+        last = cli.only_asked(self.root, types.SimpleNamespace(path=runs_dir(self.root) / first["id"], state=first), types.SimpleNamespace(path=self.store.path, state=s))
+        self.assertEqual([(c["who"], c["text"]) for c in last.state["chat"]], [("you", "how do I run it?"), ("orchestrator", "It runs with python app.py.")])
+        self.assertEqual([e["text"] for e in last.events[-2:]], ["you: how do I run it?", "orchestrator: It runs with python app.py."])
+        self.assertFalse(self.store.path.exists())
+        self.assertEqual(O.latest_run(self.root).name, first["id"])
+        (r,) = Memory(self.root).runs
+        self.assertIn("- The orchestrator: It runs with python app.py.", r["said"])
+
+    def test_a_question_about_the_plan_keeps_the_plan(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        orch = self.make(goal="a thing", auto=False)
+        async def main():
+            job = asyncio.create_task(orch.execute())
+            while orch.s["status"] != "approval":
+                await asyncio.sleep(0.02)
+            for f in self.fake.glob("plan*"):
+                f.unlink()
+            self.replies(plan=[{**plan(), "team": [], "reply": "About ten minutes."}])
+            orch.submit("message", "how long will that take?")
+            while not any(c["text"] == "About ten minutes." for c in orch.s["chat"]):
+                await asyncio.sleep(0.02)
+            self.assertEqual((orch.s["status"], [t["id"] for t in orch.s["tasks"]], [m["id"] for m in orch.s["team"]]), ("approval", ["a"], ["a-dev"]))
+            orch.submit("approve", "")
+            await job
+        asyncio.run(asyncio.wait_for(main(), 40))
+        self.assertEqual(orch.s["status"], "done", orch.s["error"])
+
+    def test_what_the_window_shows_when_it_opens_again(self):
+        self.assertIsNone(cli.last_run(self.root))
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        first = self.go(self.make(goal="the first part"))
+        for status, more in (("answered", {}), ("done", {"kind": "maintenance"}), ("running", {"ended": None})):  # none of these is the last run
+            s = {**new_state(self.root, "x", None), "status": status, "ended": 1.0, **more}
+            Store(runs_dir(self.root) / s["id"], s).close()
+        (runs_dir(self.root) / "99999999-damaged").mkdir()
+        (runs_dir(self.root) / "99999999-damaged" / "state.json").write_text("{")
+        self.assertEqual(cli.last_run(self.root).state["id"], first["id"])
+        s = new_state(self.root, "next", None)
+        O.go_on(s, first)
+        self.assertEqual(([m["id"] for m in s["was"]["team"]], s["was"]["orchestrator"], s["after"], s["onto"], s["earlier"][0]["result"]), (["a-dev"], "opus", first["id"], [], first["result"]))
+
+
 class WindowTests(Base):
     def test_whole_job_from_the_window(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt")), plan(task("b", "SH: echo 1 > b.txt"))])
@@ -2465,7 +3276,17 @@ class WindowTests(Base):
             self.assertEqual((d["state"]["status"], d["state"]["orchestrator"]), ("done", "grok"), d["state"]["error"])
             self.assertEqual(d["state"]["lead"]["instructions"], "Keep it small.")
             self.assertTrue((self.root / f"{name}.txt").exists())
+            self.assertEqual([x["goal"] for x in d["state"].get("earlier", [])], ["build a"] if name == "b" else [])
+            self.assertEqual([m["id"] for m in d["state"].get("was", {"team": []})["team"]], ["painter", "a-dev"] if name == "b" else [])
             time.sleep(1)
+        for f in self.fake.glob("plan*"):
+            f.unlink()
+        self.replies(plan=[{**plan(), "team": [], "start_over": False, "reply": "Both are there."}])
+        before = d["state"]["id"]
+        call("/api/message", "are both there?")
+        d = wait(lambda d: d["lobby"] and d["state"]["id"] == before and d["state"]["chat"])
+        self.assertEqual(([c["text"] for c in d["state"]["chat"]], d["state"]["status"]), (["are both there?", "Both are there."], "done"))
+        self.assertEqual(len(list(runs_dir(self.root).iterdir())), 2)
 
 
 class ShareTests(Base):

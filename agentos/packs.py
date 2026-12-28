@@ -17,7 +17,7 @@ A pack is a TOML file. Everything but its name is optional:
     [[leads]]                   # other orchestrators next to the first one, if this team has several. The first one's part is `area` in [lead]
     area = "Backend"            # an agent says in `led_by` whose it is, such as ["Backend"]. More than one share it
     model = "astra"             # `effort` and `instructions` too, as for the team. `head` at the top is the part of the one who leads
-                                # the others, or "none"
+                                # the others, or "none", and `lines` are pairs of parts who talk to each other directly all the same
     [agents.NAME]               # as in the config
     [plugins.NAME]
     [settings.run]
@@ -80,7 +80,7 @@ def _areas(lead: dict, more: list[dict]) -> list[str]:
 def problems(p: dict) -> list[str]:
     """Everything that's wrong with a pack."""
     found = [_text("name", p.get("name"), 80, True), *(_text(k, p.get(k, ""), n) for k, n in (("about", 600), ("author", 80)))]
-    if odd := set(p) - {"name", "about", "author", "lead", "leads", "head", "team", "agents", "plugins", "settings"}:
+    if odd := set(p) - {"name", "about", "author", "lead", "leads", "head", "lines", "team", "agents", "plugins", "settings"}:
         found.append(f"unknown: {', '.join(sorted(odd))}")
     lead = p.get("lead", {})
     if not isinstance(lead, dict) or set(lead) - {"effort", "instructions", "area"}:
@@ -106,6 +106,9 @@ def problems(p: dict) -> list[str]:
         found.append("orchestrators need parts with different names: `area` in [lead] and in each of [[leads]]")
     if p.get("head", "") not in ("", "none", *areas):
         found.append(f"head should be \"none\" or one of {', '.join(areas)}")
+    lines = p.get("lines", [])
+    if not isinstance(lines, list) or any(not isinstance(x, list) or len(x) != 2 or any(n not in areas for n in x) for x in lines):
+        found.append(f"lines should be pairs of {', '.join(areas)}")
     team = p.get("team", [])
     if not isinstance(team, list) or not all(isinstance(m, dict) for m in team) or len(team) > 20:
         found.append("team should be up to 20 [[team]] sections")
@@ -278,9 +281,9 @@ def staff(p: dict, cfg: config.Config) -> list[dict]:
 def leads(p: dict, cfg: config.Config) -> list[dict]:
     """The pack's orchestrators, as edits that `arrange` takes. A model that isn't here is left open."""
     lead, more = p.get("lead", {}), p.get("leads", [])
-    top = p.get("head", "")
+    top, areas = p.get("head", ""), _areas(lead, more)
     return [{"op": "change", "id": LEAD, "area": lead.get("area", "")}, *({**x, "op": "add", "model": _match(x, cfg)} for x in more),
-            {"op": "head", "id": _id(_areas(lead, more), top) if top not in ("", NOBODY) else top or AUTO}]
+            {"op": "head", "id": _id(areas, top) if top not in ("", NOBODY) else top or AUTO}, *({"op": "line", "ids": [_id(areas, n) for n in x]} for x in p.get("lines", ()))]
 
 
 def _id(areas: list[str], area: str) -> str:
@@ -317,6 +320,7 @@ def of_team(name: str, team: list[dict], lead: dict | None = None, about: str = 
         p["lead"] = {**p.get("lead", {}), "area": area[LEAD]}
         p["leads"] = [{k: v for k, v in (("area", area[x["id"]]), ("model", x["agent"]), ("effort", x["effort"]), ("instructions", x["instructions"])) if v} for x in active(run["leads"])]
         p["head"] = "" if run.get("head") == AUTO else area.get(head(run), NOBODY)
+        p["lines"] = [[area[i] for i in x] for x in run.get("lines") or () if {*x} <= {*area}]
     p["team"] = [{k: v for k, v in (("role", m["role"]), ("model", m["agent"]), ("effort", m.get("effort", "")), ("instructions", m.get("instructions", "")),
                                     ("led_by", [area[i] for i in m.get("leads", ()) if i in area] if several else [])) if v} for m in crew]
     return {k: v for k, v in p.items() if v}
