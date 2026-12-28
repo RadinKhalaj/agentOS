@@ -1433,10 +1433,23 @@ class MainlineTests(Base):
     def said(self, kind):
         return [e["text"] for e in self.store.events if e["kind"] == kind]
 
+    LATER = "for i in $(seq 400); do [ -f $FAKE/merged ] && break; sleep 0.1; done; "  # start of a task that is done after another one is merged
+
+    def marked(self, orch):
+        """For LATER: leave a file as soon as something is merged. A fixed time is too short on a slow machine."""
+        tell = orch.on_event
+
+        def on(e):
+            if orch.s["commits"]:
+                (self.fake / "merged").touch()
+            tell(e)
+        orch.on_event = on
+        return orch
+
     def test_work_that_only_breaks_together_is_caught_before_it_is_merged(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: sleep 1.5; echo 1 > b.txt"))],
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", f"SH: {self.LATER}echo 1 > b.txt"))],
                      tests=[NO_TESTS, tests("t.sh", "test ! -f a.txt || test -f fixed.txt || { echo 'SH: echo 1 > fixed.txt'; exit 1; }"), tests("ti.sh", "true")])
-        s = self.go(self.make())
+        s = self.go(self.marked(self.make()))
         self.assertEqual(s["status"], "done", s["error"])
         self.assertTrue(any("together with work merged in the meantime" in x for x in self.said("revise")), self.said("revise"))
         self.assertTrue((self.root / "fixed.txt").exists())
@@ -1486,8 +1499,8 @@ class MainlineTests(Base):
         self.assertTrue(any("it did before this work too" in c["prompt"] and "so many findings" in c["prompt"] for c in self.calls()))
 
     def test_a_resolved_conflict_waits_for_a_yes(self):
-        self.replies(plan=[plan(task("a", "SH: echo aaa > same.txt"), task("b", "SH: sleep 1.5; echo bbb > same.txt"))])
-        orch = self.make(auto=False)
+        self.replies(plan=[plan(task("a", "SH: echo aaa > same.txt"), task("b", f"SH: {self.LATER}echo bbb > same.txt"))])
+        orch = self.marked(self.make(auto=False))
         first = []
 
         def no():
