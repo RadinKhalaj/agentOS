@@ -262,13 +262,15 @@ don't need any agents or logins for that.
 There is a second link for people who should only watch, such as judges. Under **Share** you see everyone who is in, and
 decide for each of them whether they may talk to the orchestrator, approve plans, change the team and use their own accounts.
 **Remove** ends someone's access at once and changes the links, without disturbing the others. Only the host can stop the run
-or the sharing. Stopping the sharing ends everyone's access; sharing again makes new links.
+or the sharing. Stopping the sharing ends everyone's access, and the old links never work again: each time you share, you get
+new ones to send. If the connection to Cloudflare ends by itself, or your computer changes to another network, the window
+tells you to share again.
 
 The host's computer has to stay on. Someone with the first link can have agents run commands there: send it only to people
-you trust with that. On Wi-Fi the connection is encrypted with a certificate the host's computer made itself (this uses
-`openssl`, which comes with Git for Windows). Browsers warn about such certificates, so your teammates have to choose to
-continue; **Share** shows the fingerprint to compare if you want to be sure. The Cloudflare connection is encrypted up to
-Cloudflare and from there to you.
+you trust with that. On Wi-Fi the connection is encrypted with a certificate the host's computer makes itself, a new one each
+time you share (this uses `openssl`, which comes with Git for Windows). Browsers warn about such certificates, so your
+teammates have to choose to continue; **Share** shows the fingerprint to compare if you want to be sure. The Cloudflare
+connection is encrypted up to Cloudflare and from there to you.
 
 From a terminal: `agentos run --share`, `agentos run --share internet`, or during a run `agentos share`,
 `agentos share internet` and `agentos share off`.

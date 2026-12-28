@@ -1,4 +1,5 @@
-"""Open a real Cloudflare tunnel over TCP and load the page through it. Needs cloudflared and an open network."""
+"""Open a real Cloudflare tunnel over TCP and load the page through it, then share again and see that the address is another one.
+Needs cloudflared and an open network."""
 import json
 import socket
 import sys
@@ -48,5 +49,21 @@ try:
         raise SystemExit(f"the tunnel is up but the page can't be reached: {why}")
     assert b"AgentOS" in page
     print("a tunnel over TCP works")
+    dash.share.stop()
+    with mock.patch.object(dash.share, "_try_tunnel", no_udp):
+        got = dash.share.start("internet")
+    if "429" in got["error"]:
+        print("Cloudflare doesn't give this address another tunnel right now, so there is nothing to compare")
+        raise SystemExit
+    assert got["mode"] == "internet", got["error"]
+    assert (again := got["team"].split("/#")[0]) != address, again
+    print("sharing again gives another address")
+    dash.share.tunnel.kill()  # as if it had ended by itself
+    for _ in range(100):
+        if dash.share.state["error"]:
+            break
+        time.sleep(0.1)
+    assert dash.share.state["mode"] == "off" and "ended by itself" in dash.share.state["error"], dash.share.state["error"]
+    print("when it ends, the sharing ends too")
 finally:
     dash.close()

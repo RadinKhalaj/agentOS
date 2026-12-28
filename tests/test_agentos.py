@@ -2145,9 +2145,10 @@ class ShareTests(Base):
         base, token = link.split("/#")
         headers = {"X-Token": token, **({} if name is None else {"X-Name": urllib.parse.quote(name)})}
         req = urllib.request.Request(base + path, None if text is None and body is None else json.dumps(body or {"text": text}).encode(), headers)
-        trust = ssl.create_default_context(cafile=share.certificate()[0]) if base.startswith("https://127.") else None
-        if trust:
-            trust.check_hostname = False
+        trust = None
+        if base.startswith("https://127."):  # lend.Link is what checks that it's the right one
+            trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            trust.check_hostname, trust.verify_mode = False, ssl.CERT_NONE
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trust)).open(req, timeout=10) as r:
                 return json.loads(r.read())
@@ -2247,7 +2248,7 @@ class ShareTests(Base):
         self.assertEqual(self.call(dash.url, "/api/state", name="")["share"]["mode"], "off")
         with mock.patch("agentos.share.lan_address", return_value="127.0.0.1"):
             self.assertIn("isn't on a network", self.call(dash.url, "/api/share", "wifi")["error"])
-        share.certificate()  # already, because the first start of openssl can take longer than we wait for an answer
+        share.certificate(self.tmp)  # already, because the first start of openssl can take longer than we wait for an answer
         with mock.patch("agentos.share.lan_address", return_value="localhost"):
             links = self.call(dash.url, "/api/share", "wifi")
         # By number, like real links: Windows spends seconds on "localhost", and people who are quiet that long aren't "here".
@@ -2299,10 +2300,84 @@ class ShareTests(Base):
         for bad in ("http://192.168.1.4:80/#abc", "nonsense", team.replace("https", "http").replace("127.0.0.1", "192.168.1.4")):
             with self.assertRaises(lend.Refused):
                 lend.Link(bad)
-        if not system.WINDOWS:
-            self.assertEqual(share.certificate()[1].stat().st_mode & 0o077, 0)
         with mock.patch("agentos.share.certificate", side_effect=OSError("no openssl")):  # never without
             self.assertEqual((dash.share.start("wifi")["mode"], dash.share.state["error"]), ("off", "no openssl"))
+
+    @contextlib.contextmanager
+    def cloudflared(self):
+        """A pretend one. Like the real one, it has another address each time."""
+        script, real = self.tmp / "cloudflared.py", subprocess.Popen
+        script.write_text("import os, sys, time\nprint(f'INF |  https://words-{os.getpid()}.trycloudflare.com  |', file=sys.stderr)\n"
+                          "print('INF Registered tunnel connection connIndex=0', file=sys.stderr, flush=True)\ntime.sleep(600)\n")
+        with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
+             mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(script)], **k)):
+            yield
+
+    def test_every_share_has_links_of_its_own(self):
+        """Nothing in them is used twice, and with those from before nobody gets in any more."""
+        dash, temp = self.dashboard([]), self.tmp / "temp"
+        temp.mkdir()
+        share.certificate(self.tmp)  # already, because the first start of openssl can take longer than we wait for an answer
+        links, keys, starts, ends = [], [], [], []
+        for mode, stop in (("wifi", True), ("wifi", True), ("internet", True), ("internet", False), ("wifi", False), ("internet", True), ("wifi", True)):
+            way = self.cloudflared() if mode == "internet" else mock.patch("agentos.share.lan_address", return_value="localhost")
+            with way, mock.patch("tempfile.tempdir", str(temp)):
+                d = self.call(dash.url, "/api/share", mode)
+            self.assertEqual((d["mode"], d["error"], d["guests"]), (mode, "", []))
+            here = f"http{'s' * (mode == 'wifi')}://127.0.0.1:{dash.share.server.server_address[1]}/#"
+            for old in keys:
+                self.refused(403, here + old, "/api/join", body={"name": "Bo"})
+                self.refused(403, here + old, "/api/state")
+            new = [d[k] for k in ("team", "watch", "machine")]
+            links += new
+            starts.append(new[0].split("/#")[0])
+            if mode == "wifi":
+                ends.append(new[0].split(".")[-1])
+                self.assertEqual(d["fingerprint"][:32], ends[-1])
+            keys += [x.split("#")[1] for x in (*new, *(self.enter(here + x.split("#")[1], "Bo") for x in new))]
+            if stop:
+                d = self.call(dash.url, "/api/share", "off")
+                self.assertEqual([d[k] for k in ("mode", "team", "watch", "machine", "qr", "guests")], ["off", "", "", "", None, []])
+        for all_ in (links, keys, starts, ends):
+            self.assertEqual(len({*all_}), len(all_), all_)
+        self.assertEqual((len(links), len(ends), [*temp.iterdir()]), (21, 4, []))  # the certificates' keys aren't left behind
+
+    def test_a_tunnel_that_ends_by_itself(self):
+        dash, said, until = self.dashboard([]), [], time.time() + 30
+        dash.share.lost = said.append
+        look = lambda: self.call(dash.url, "/api/state")["share"]  # noqa: E731
+        with self.cloudflared():
+            first = self.call(dash.url, "/api/share", "internet")
+            bo = self.enter(f"http://127.0.0.1:{dash.share.server.server_address[1]}/#{first['team'].split('#')[1]}", "Bo")
+            self.assertEqual([p["name"] for p in look()["guests"]], ["Bo"])
+            dash.share.tunnel.kill()
+            while not said and time.time() < until:
+                d = look()
+                self.assertNotEqual((d["mode"], d["error"]), ("off", ""))  # the window has to hear why at the same time
+            d = look()
+            self.assertEqual((d["mode"], d["team"], d["qr"], d["guests"], [d["error"]]), ("off", "", None, [], said))
+            self.assertIn("ended by itself", d["error"])
+            with self.assertRaises(OSError):
+                self.call(bo, "/api/state")
+            d = self.call(dash.url, "/api/share", "internet")
+            self.assertEqual((d["mode"], d["error"]), ("internet", ""))
+            self.assertNotEqual(d["team"].split("/#")[0], first["team"].split("/#")[0])
+            self.call(dash.url, "/api/share", "off")
+        time.sleep(0.3)
+        self.assertEqual((len(said), look()["error"]), (1, ""))  # nothing to say when it was us
+
+    def test_on_another_network(self):
+        """The links for the same Wi-Fi then lead nowhere, and it says so. Nobody is put out, because it may come back."""
+        dash = self.dashboard([])
+        look = lambda: self.call(dash.url, "/api/state")["share"]  # noqa: E731
+        with mock.patch("agentos.share.lan_address", return_value="localhost"):
+            dash.share.start("wifi")
+            self.assertEqual((look()["mode"], look()["error"]), ("wifi", ""))
+        self.assertEqual((share.ours("127.0.0.1"), share.ours("198.51.100.7")), (True, False))
+        dash.share.base = dash.share.base.replace("localhost", "198.51.100.7")
+        for now, says in (("192.168.7.7", True), ("", False), ("127.0.0.1", False)):
+            with mock.patch("agentos.share.lan_address", return_value=now):
+                self.assertEqual((look()["mode"], "another network" in look()["error"]), ("wifi", says), now)
 
     def test_over_the_internet(self):
         dash = self.dashboard([])
@@ -3984,6 +4059,13 @@ with Server(("127.0.0.1", int(sys.argv[1])), Pages) as server:
 """
 
 
+def tunnel(line, to, *options):
+    """Instead of cloudflared, something that runs for as long."""
+    line.tunnel = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], **system.Group.SPAWN)
+    line.group = system.Group(line.tunnel.pid)
+    return "https://some-words.trycloudflare.com"
+
+
 def serving(tmp, port, seconds=""):
     """A command that serves the folder it's started in. Python's own first looks up the computer's name, which can take half a minute on a Mac."""
     (tmp / "serve.py").write_text(SERVE)
@@ -4116,9 +4198,9 @@ class RehearsalTests(Base):
         g.add_excludes(self.root)
         cfg, seen, asked = config.load(self.root), [], []
 
-        def tunnel(line, to, *options):
-            asked.append((to, options))
-            return "https://some-words.trycloudflare.com"
+        def opened(line, to, *options):
+            asked.append((to, options, line))
+            return tunnel(line, to, *options)
 
         async def main():
             job = asyncio.create_task(rehearse.online(self.root, cfg, hackathon.tidy_start({"start": self.serve, "address": self.address}), lambda text: None, seen.append))
@@ -4127,14 +4209,16 @@ class RehearsalTests(Base):
             seen.append(rehearse.get(self.address)[0])
             job.cancel()
             await asyncio.gather(job, return_exceptions=True)
-        with mock.patch.object(share.Tunnel, "_open_tunnel", tunnel):
+        with mock.patch.object(share.Tunnel, "_open_tunnel", opened):
             asyncio.run(asyncio.wait_for(main(), 60))
-            self.assertEqual((seen, asked), (["https://some-words.trycloudflare.com", 200], [(self.address, ("--http-host-header", f"127.0.0.1:{self.port}"))]))
+            self.assertEqual((seen, asked[0][:2]), (["https://some-words.trycloudflare.com", 200], (self.address, ("--http-host-header", f"127.0.0.1:{self.port}"))))
             self.assertEqual((rehearse.answers(self.address), len(self.git("worktree", "list").splitlines())), (False, 1))
             for how, why in (({"start": "true"}, "doesn't serve any pages"), ({"start": "echo no; exit 1", "address": self.address}, "ends right away\nno"),
                              ({"start": serving(self.tmp, self.port, 4), "address": self.address}, "it stopped by itself")):
                 with self.assertRaisesRegex(coach.Trouble, why):
                     asyncio.run(asyncio.wait_for(rehearse.online(self.root, cfg, hackathon.tidy_start(how), lambda text: None, seen.append), 60))
+            with self.assertRaisesRegex(coach.Trouble, "connection to Cloudflare has ended by itself"):
+                asyncio.run(asyncio.wait_for(rehearse.online(self.root, cfg, hackathon.tidy_start({"start": self.serve, "address": self.address}), lambda text: None, lambda url: asked[-1][2].tunnel.kill()), 60))
         self.assertFalse(rehearse.answers(self.address))
 
     def test_before_it_is_handed_in(self):
@@ -4296,7 +4380,7 @@ class BoothTests(Base):
         dash = self.dashboard([])
         dash.at(self.root)
         self.do(dash.url, op="start", start={"start": serving(self.tmp, port), "address": f"http://127.0.0.1:{port}"})
-        with mock.patch.object(share.Tunnel, "_open_tunnel", lambda line, to, *options: "https://some-words.trycloudflare.com"):
+        with mock.patch.object(share.Tunnel, "_open_tunnel", tunnel):
             self.do(dash.url, op="online")
             until = time.time() + 60
             while not (d := self.call(dash.url, "/api/hackathon"))["online"]["url"] and time.time() < until:

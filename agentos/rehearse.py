@@ -291,8 +291,9 @@ async def online(root: Path, cfg: Config, how: dict, say, up) -> None:
             try:
                 # Many dev servers only answer to the name they know themselves by, and only at the newer or the older kind of address behind it.
                 up(await asyncio.to_thread(tunnel._open_tunnel, st.url, "--http-host-header", at.netloc, *(["--no-tls-verify"] if at.scheme == "https" else [])))
-                await asyncio.wait([st.job])
-                raise Trouble("it stopped by itself:\n" + _screen("\n".join(st.out))[-1500:])
+                await asyncio.wait([st.job, asyncio.create_task(asyncio.to_thread(tunnel.tunnel.wait))], return_when=asyncio.FIRST_COMPLETED)
+                raise Trouble("it stopped by itself:\n" + _screen("\n".join(st.out))[-1500:] if st.job.done() else
+                              "the connection to Cloudflare has ended by itself, and the address is gone with it. Put it online again for a new one")
             except OSError as e:
                 raise Trouble(str(e)) from None
             finally:

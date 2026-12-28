@@ -140,8 +140,8 @@ class Dashboard:
 
     def sharing(self) -> dict:
         """For the host only."""
-        here, lent = {p["name"] for p in self.people.here()}, self.helpers.summary()
-        return {**self.share.state, "qr": self.code(self.share.state.get("team", "")), "guests": [{"id": p.id, "name": p.name, "can": p.can, "machine": p.role == "machine", "here": p.name in here, "lends": lent.get(p.name, [])}
+        here, lent, state = {p["name"] for p in self.people.here()}, self.helpers.summary(), self.share.state
+        return {**state, "error": state["error"] or self.share.moved(), "qr": self.code(state["team"]), "guests": [{"id": p.id, "name": p.name, "can": p.can, "machine": p.role == "machine", "here": p.name in here, "lends": lent.get(p.name, [])}
                                                for p in list(self.share.guests.values())]}
 
     def code(self, link: str) -> dict | None:

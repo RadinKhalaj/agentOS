@@ -210,7 +210,7 @@ function join({ link }) {
 const unreachable = host => host.wifi ? [
   p("The session can't be reached. On Wi-Fi the host's computer protects the connection with its own certificate, which your browser has to accept first: open the page below, accept the warning, then come back and try again. Some browsers don't allow it. A link that works From anywhere always does.", "bad"),
   el("a", { className: "wide", href: host.base + "/", target: "_blank", rel: "noopener", textContent: "Open the host's page" })]
-  : [p("The host can't be reached. Their session may have ended.", "bad")]
+  : [p("The host can't be reached. If they stopped sharing, ask for a new link: each time they share, it's another one.", "bad")]
 
 function session({ link }) {
   $("page").replaceChildren()

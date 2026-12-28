@@ -48,7 +48,7 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 dialog { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 20px 22px; } dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin: 0 0 6px; font-size: 19px; } dialog p { margin: 0 0 14px; color: var(--soft); } dialog .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } dialog .acts .last { margin-left: auto; }
 dialog h3 { font-size: 14px; margin: 18px 0 2px; } dialog ol { margin: 6px 0; padding-left: 20px; } dialog a.btn { text-decoration: none; color: inherit; } #cloudyes .dim { margin-top: 10px; } dialog .guest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 12px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } dialog .guest label { display: inline; margin: 0; font-weight: 400; } dialog .guest input { flex: none; } dialog .guest .btn { margin-left: auto; } #print { overflow-wrap: anywhere; font-size: 12px; } dialog { max-height: 90vh; overflow: auto; }
-dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad, #usenote { color: var(--bad); } #usenote:empty { display: none; } #uselist label { display: flex; align-items: baseline; gap: 9px; margin: 0; padding: 6px 0; font-weight: 400; border-top: 1px solid var(--line); } #uselist input { flex: none; } #uselist i { font-style: normal; color: var(--soft); }
+dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad, #usenote { color: var(--bad); } #sharebad { margin-top: 12px; } #usenote:empty { display: none; } #uselist label { display: flex; align-items: baseline; gap: 9px; margin: 0; padding: 6px 0; font-weight: 400; border-top: 1px solid var(--line); } #uselist input { flex: none; } #uselist i { font-style: normal; color: var(--soft); }
 .said.you b { color: var(--soft); }
 .stat { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stat b { color: var(--ink); font-weight: 650; }
@@ -209,7 +209,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 </section>
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
   <div id="closed"><p>Your teammates open a link in any browser and see this session live. Everything keeps running on this computer.</p><div class="acts"><button class="btn go" data-share="wifi">On the same Wi-Fi</button><button class="btn go" data-share="internet">From anywhere</button></div></div>
-  <div id="opened" hidden><p>Anyone with the first link can direct agents that run commands on this computer. Send it only to your team.</p>
+  <div id="opened" hidden><p>Anyone with the first link can direct agents that run commands on this computer. Send it only to your team. These links work until you stop sharing. The next time you get new ones.</p>
     <label>Take part<div class="row"><input id="teamlink" readonly><button class="btn go" data-copy="teamlink">Copy</button></div></label><label>Only watch<div class="row"><input id="watchlink" readonly><button class="btn" data-copy="watchlink">Copy</button></div></label>
     <details id="scan"><summary>Take part from a phone</summary><p>Point its camera at this. It has the first link in it, so show it only to your team.</p><div id="qr"></div></details>
     <details id="machines"><summary>Use another computer of yours</summary><p>It takes work like this one does, with the agents that are signed in there. With AgentOS installed on it, run this there and keep it open:</p><div class="row"><input id="machinecmd" readonly aria-label="Command"><button class="btn" data-copy="machinecmd">Copy</button></div></details>
@@ -272,7 +272,7 @@ async function api(path, body) {
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status })
   return r.json()
 }
-const tell = text => { set($("notetext"), text); $("note").showModal() }  // a browser may not show alert() inside the phone app
+const tell = text => { set($("notetext"), text); if (!$("note").open) $("note").showModal() }  // a browser may not show alert() inside the phone app
 const post = (kind, text = "") => api("/api/" + kind, { text }).catch(e => tell("That didn't reach the orchestrator: " + e.message))
 
 /* ---- the stage ---- */
@@ -544,7 +544,7 @@ function versions() {
 function draw() {
   if (!S) return
   asks(); versions(); boardDraw()
-  $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, or sharing was stopped. This page keeps trying.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
+  $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, and this page keeps trying. If sharing was stopped, ask for a new link.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
   set($("goal"), S.goal ? line(goal().text, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = goal().text
   document.title = (S.status === "approval" ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS")
   $("pretend").hidden = !(S.simulated || lobby?.simulated)
@@ -556,7 +556,7 @@ function draw() {
   countdown(due); $("ends").disabled = role === "watch" || $("tab-hackathon").hidden
   $("home").hidden = !home && !(role && role !== "host" && inApp && !inPhone); set($("home"), home ? "Projects" : "Leave")
   $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API keys" : "Connect my agents"); $("phoneapp").href = `${app}#${encodeURIComponent(`${location.origin}/#${token}`)}`; $("phonewifi").hidden = $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
-  $("share").hidden = !share; set($("share"), share?.mode !== "off" && share ? "Shared" : "Share"); sharing()
+  $("share").hidden = !share; set($("share"), !share || share.mode === "off" ? "Share" : share.error ? "Share again" : "Shared"); sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
   $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; $("welcome").hidden = !idle || lobby?.team.length
@@ -583,9 +583,9 @@ function draw() {
 }
 async function poll() {
   try {
-    const d = await api("/api/state?since=" + events.length)
+    const turn = shareturn, d = await api("/api/state?since=" + events.length)
     if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
-    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; share = d.share || null; home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
+    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
   } catch (e) {
     if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = $("clip").disabled = true; return }
@@ -604,19 +604,25 @@ addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.s
 /* ---- working together ---- */
 const inPhone = parent !== window  // our phone app shows us inside it, and has its own screen for keys. The server lets no other page do that
 const guest = () => role ? role !== "host" : location.protocol === "https:" || !["127.0.0.1", "localhost"].includes(location.hostname)
-let sharebusy = false
+let sharebusy = false, shareturn = 0
+const changed = async (path, body) => { const d = await api(path, body); shareturn++; return d }
+function shared(now, turn) {  // it can also end by itself, and whoever is in then waits for a new link
+  if (sharebusy || turn !== shareturn) return  // asked before something was changed here, so it may still have the links from before
+  const ended = share && share.mode !== "off" && now?.mode === "off" && now.error; share = now
+  if (ended) { nudge("Sharing has ended", now.error); if (!$("sharing").open) tell(now.error) }
+}
 function sharing() {
   if (!share || sharebusy) return
   const on = share.mode !== "off"; $("closed").hidden = on; $("opened").hidden = $("unshare").hidden = !on
   $("sharebad").hidden = !share.error; set($("sharebad"), share.error)
-  set($("print"), share.fingerprint ? `Browsers warn once about the certificate, because this computer made it itself. To check it, compare its SHA-256: ${share.fingerprint.match(/.{4}/g).join(" ")}` : "")
+  set($("print"), share.fingerprint ? `Browsers warn once about the certificate, because this computer made it itself, just for these links. To check it, compare its SHA-256: ${share.fingerprint.match(/.{4}/g).join(" ")}` : "")
   $("scan").hidden = !share.qr; if (share.qr && $("qr").dataset.for !== share.team) { $("qr").dataset.for = share.team; $("qr").replaceChildren(code(share.qr)) }
   const list = JSON.stringify(share.guests); if ($("guests").dataset.for !== list) { $("guests").dataset.for = list
     $("guests").replaceChildren(...share.guests.map(p => { const row = el("fieldset", "guest"), out = el("button", "btn", "Remove")
-      out.onclick = async () => { if (confirm(`Remove ${p.name}? Their access ends now, and the links above change so they can't come back in with the old one.`)) share = await api("/api/people", { id: p.id, op: "remove" }); sharing() }
+      out.onclick = async () => { if (confirm(`Remove ${p.name}? Their access ends now, and the links above change so they can't come back in with the old one.`)) share = await changed("/api/people", { id: p.id, op: "remove" }); sharing() }
       row.append(el("legend", "", p.name + (p.here ? "" : " (away)") + (p.machine ? ", your computer" : "") + (p.lends.length ? `, with ${p.lends.join(", ")}` : "")))
       if (!p.machine) for (const [k, says] of [["chat", "Talk"], ["approve", "Approve plans"], ["team", "Change the team"], ["lend", "Own accounts"]]) { const c = el("input"); c.type = "checkbox"; c.checked = p.can.includes(k)
-        c.onchange = async () => { share = await api("/api/people", { id: p.id, can: p.can.filter(x => x !== k).concat(c.checked ? k : []) }); sharing() }; row.append(el("label", "", c, " " + says)) }
+        c.onchange = async () => { share = await changed("/api/people", { id: p.id, can: p.can.filter(x => x !== k).concat(c.checked ? k : []) }); sharing() }; row.append(el("label", "", c, " " + says)) }
       row.append(out); return row })) }
   for (const k of ["team", "watch"]) if ($(k + "link").value !== share[k]) $(k + "link").value = share[k]
   const cmd = share.machine ? `agentos join "${share.machine}"` : ""; if ($("machinecmd").value !== cmd) $("machinecmd").value = cmd
@@ -629,7 +635,7 @@ $("ends").onclick = () => boardOpen("hackathon")
 $("share").onclick = () => $("sharing").showModal(); $("sharedone").onclick = () => $("sharing").close()
 for (const b of document.querySelectorAll("[data-share]")) b.onclick = async () => {
   const label = b.textContent; sharebusy = true; b.textContent = b.dataset.share === "off" ? "Stopping" : "Opening"; for (const x of document.querySelectorAll("[data-share]")) x.disabled = true
-  try { share = await api("/api/share", { text: b.dataset.share }) } catch (e) { share = { ...share, error: "That didn't work: " + e.message } }
+  try { share = await changed("/api/share", { text: b.dataset.share }) } catch (e) { share = { ...share, error: "That didn't work: " + e.message } }
   sharebusy = false; b.textContent = label; for (const x of document.querySelectorAll("[data-share]")) x.disabled = false; sharing()
 }
 for (const b of document.querySelectorAll("[data-copy]")) b.onclick = async () => {

@@ -2,7 +2,8 @@
 
 There is one link to take part and one to only watch. Whoever opens one gets a key of their own in exchange, so the
 host can see who is in, decide what each of them may do, and put someone out without disturbing the rest. On Wi-Fi the
-connection is encrypted with a certificate of our own; the links carry its fingerprint. Ending the share ends all keys.
+connection is encrypted with a certificate of our own; the links carry its fingerprint. Ending the share ends all keys, and
+nothing of it is used again: the next one has other links, another certificate and another port or address on the internet.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -34,25 +36,30 @@ def lan_address() -> str:
             return ""
 
 
-def certificate() -> tuple[Path, Path, str]:
-    """(certificate, key, SHA-256 of the certificate) of this computer, made the first time it's needed."""
-    home = system.cache_dir() / "tls"
-    cert, key = home / "cert.pem", home / "key.pem"
-    if not (cert.exists() and key.exists() and time.time() - cert.stat().st_mtime < 300 * 86400):
-        git = shutil.which("git")
-        beside = [p / sub / "openssl.exe" for p in Path(git).resolve().parents for sub in ("usr/bin", "mingw64/bin")] if git and system.WINDOWS else []
-        exe = shutil.which("openssl") or next((str(p) for p in beside if p.exists()), "")
-        if not exe:
-            raise OSError("sharing on Wi-Fi is encrypted, and that needs openssl, which isn't installed. Install it, or share over the internet")
-        home.mkdir(parents=True, exist_ok=True)
-        home.chmod(0o700)
-        conf = home / "openssl.cnf"
-        system.write(conf, "[req]\nprompt = no\ndistinguished_name = dn\nx509_extensions = ext\n[dn]\nCN = AgentOS\n[ext]\nsubjectAltName = DNS:agentos.local\n")
-        p = subprocess.run([exe, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "365",
-                            "-config", str(conf), "-keyout", str(key), "-out", str(cert)], capture_output=True, encoding="utf-8", errors="replace")
-        if p.returncode:
-            raise OSError(f"openssl couldn't make a certificate: {p.stderr.strip()[-300:]}")
-        key.chmod(0o600)
+def ours(address: str) -> bool:
+    """Whether this computer still has that address."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.bind((address, 0))
+            return True
+        except OSError:
+            return False
+
+
+def certificate(home: Path) -> tuple[Path, Path, str]:
+    """(certificate, key, SHA-256 of the certificate), newly made in this folder."""
+    git = shutil.which("git")
+    beside = [p / sub / "openssl.exe" for p in Path(git).resolve().parents for sub in ("usr/bin", "mingw64/bin")] if git and system.WINDOWS else []
+    exe = shutil.which("openssl") or next((str(p) for p in beside if p.exists()), "")
+    if not exe:
+        raise OSError("sharing on Wi-Fi is encrypted, and that needs openssl, which isn't installed. Install it, or share over the internet")
+    cert, key, conf = home / "cert.pem", home / "key.pem", home / "openssl.cnf"
+    # Under a name of its own: browsers look by name for who signed a certificate, and would find earlier ones they remember.
+    system.write(conf, f"[req]\nprompt = no\ndistinguished_name = dn\nx509_extensions = ext\n[dn]\nCN = AgentOS {secrets.token_hex(4)}\n[ext]\nsubjectAltName = DNS:agentos.local\n")
+    p = subprocess.run([exe, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "365",
+                        "-config", str(conf), "-keyout", str(key), "-out", str(cert)], capture_output=True, encoding="utf-8", errors="replace")
+    if p.returncode:
+        raise OSError(f"openssl couldn't make a certificate: {p.stderr.strip()[-300:]}")
     return cert, key, hashlib.sha256(ssl.PEM_cert_to_DER_cert(system.read(cert))).hexdigest()
 
 
@@ -80,6 +87,9 @@ class Tunnel:
 
     tunnel = group = None
     over = False  # nobody wants it any more, so it isn't tried again either
+
+    def _lost(self, tunnel) -> None:
+        """cloudflared has ended, because we told it to or by itself. The address it had doesn't come back."""
 
     def _open_tunnel(self, to: int | str, *options: str) -> str:
         """`to` is a port here, or a whole address."""
@@ -120,6 +130,8 @@ class Tunnel:
                     blocked.append(True)
                     ready.set()
             ready.set()
+            p.wait()
+            self._lost(p)
         threading.Thread(target=read, daemon=True).start()
         ready.wait(TUNNEL_WAIT)
         if found and up:
@@ -138,10 +150,11 @@ class Tunnel:
 
 
 class Share(Tunnel):
-    def __init__(self, serve, gone=lambda person: None, out=lambda person: None):
+    def __init__(self, serve, gone=lambda person: None, out=lambda person: None, lost=print):
         self.serve = serve  # (host, certificate) -> a running HTTP server that lets guests in
         self.gone = gone  # called with the name of someone who may no longer lend agents
         self.out = out  # called with someone who was put out
+        self.lost = lost  # called with what to say when sharing has ended by itself
         self.lock = threading.RLock()
         self.state = dict(OFF)
         self.invites: dict[str, str] = {}  # token -> role
@@ -220,8 +233,9 @@ class Share(Tunnel):
                     address = lan_address()
                     if not address or address.startswith("127."):
                         raise OSError("this computer isn't on a network")
-                    cert, key, fingerprint = certificate()
-                    self.server = self.serve("0.0.0.0", (cert, key))
+                    with tempfile.TemporaryDirectory(prefix="agentos-", ignore_cleanup_errors=True) as d:  # once it's in use, the files can go
+                        cert, key, fingerprint = certificate(Path(d))
+                        self.server = self.serve("0.0.0.0", (cert, key))
                     self.pin = "." + fingerprint[:32]
                     base = f"https://{address}:{self.server.server_address[1]}"
                 elif mode == "internet":
@@ -232,20 +246,19 @@ class Share(Tunnel):
                 else:
                     raise OSError("choose wifi or internet")
             except OSError as e:
-                self._stop()
-                self.state = {**self.state, "error": str(e)}
+                self._stop(str(e))
                 return self.state
             self.base = base
             self.state = {**OFF, "mode": mode, "fingerprint": fingerprint}
             self._invite()
             return self.state
 
-    def _stop(self) -> None:
+    def _stop(self, why: str = "") -> None:
         for p in self.guests.values():
             if not p.kept:
                 self.gone(p.name)
         self.invites, self.guests, self.pin = {}, {i: p for i, p in self.guests.items() if p.kept}, ""
-        self.state = dict(OFF)
+        self.state = {**OFF, "error": why}
         self._end_tunnel()
         if self.server:
             self.server.shutdown()
@@ -255,6 +268,19 @@ class Share(Tunnel):
     def stop(self) -> None:
         with self.lock:
             self._stop()
+
+    def _lost(self, tunnel) -> None:
+        with self.lock:
+            if self.tunnel is not tunnel:  # we ended it
+                return
+            self._stop(why := "Sharing has ended by itself: the connection to Cloudflare is gone, and so are its links. Share again for new ones.")
+        self.lost(why)
+
+    def moved(self) -> str:
+        """The links for the same Wi-Fi have this computer's address in them. On another network it gets another one."""
+        if self.state["mode"] != "wifi" or ours(self.base.split("/")[2].rsplit(":", 1)[0]) or lan_address()[:4] in ("", "127."):
+            return ""
+        return "This computer is on another network now, so these links lead nowhere. Stop sharing, then share again for new ones."
 
 
 class People:

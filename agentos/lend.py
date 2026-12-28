@@ -413,7 +413,7 @@ class Lender:
                 return await asyncio.to_thread(self.link.post, path, body)
             except (OSError, http.client.HTTPException, ValueError) as e:
                 if time.time() > until:
-                    raise Refused(f"the host can't be reached any more: {e}") from None
+                    raise Refused(f"the host can't be reached any more ({e}). If they share again, ask for the new link") from None
                 if pause == 1:
                     self.say("Lost the connection to the host. Trying again...")
                 await asyncio.sleep(pause)

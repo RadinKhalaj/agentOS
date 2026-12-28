@@ -52,8 +52,7 @@ function bell() {
   if (!$("bellbox").hidden && news.length) kept("local", where, news.at(-1).n)
   const seen = Number(kept("local", where) ?? -1), fresh = news.filter(e => e.n > seen && e.tell[0] !== "info" && !(e.kind === "plan" && S.approved) && !(e.kind === "ask" && !(S.asks || []).some(a => a.id === e.ask)))
   $("unread").hidden = !fresh.length; set($("unread"), fresh.length > 99 ? "99+" : String(fresh.length)); $("bell").setAttribute("aria-label", fresh.length ? `Notifications, ${fresh.length} new` : "Notifications")
-  for (const e of events.slice(rung)) if (e.tell && e.tell[0] !== "info" && e.t > born + skew && canRing() && kept("local", "agentos-ring") === "1" && (document.hidden || !document.hasFocus()))
-    try { const n = new Notification(e.tell[1], { body: line(body(e), 200), tag: "agentos" + S.id }); n.onclick = () => { window.focus(); n.close() } } catch {}  // some phones don't allow it this way
+  for (const e of events.slice(rung)) if (e.tell && e.tell[0] !== "info" && e.t > born + skew) nudge(e.tell[1], body(e))
   rung = events.length
   if ($("bellbox").hidden) return
   $("ringbox").hidden = !("Notification" in window) || !isSecureContext || inPhone; $("ring").checked = canRing() && kept("local", "agentos-ring") === "1"
@@ -65,6 +64,10 @@ function bell() {
   }) : [el("p", "", "Nothing yet. You'll find it here when something needs you, fails or is finished.")])
 }
 const canRing = () => "Notification" in window && Notification.permission === "granted"
+function nudge(title, text) {  // for someone who is in another window and wants to hear about it there
+  if (canRing() && kept("local", "agentos-ring") === "1" && (document.hidden || !document.hasFocus()))
+    try { const n = new Notification(title, { body: line(text, 200), tag: "agentos" + S.id }); n.onclick = () => { window.focus(); n.close() } } catch {}  // some phones don't allow it this way
+}
 function ring(on) { board.old = Number(kept("local", seenIn()) ?? -1); $("bellbox").hidden = !on; $("bell").setAttribute("aria-expanded", on); $("news").dataset.for = ""; bell(); if (on) $("bellbox").focus() }
 
 /* ---- opening and drawing ---- */
