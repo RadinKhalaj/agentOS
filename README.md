@@ -10,7 +10,7 @@ how many agents the job needs and what each one is: its role, model, effort and 
 each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
 what passes. Then it lands in your branch as commits **by you**.
 
-**[The guide (PDF, 31 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
+**[The guide (PDF, 33 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
 the ten habits that save the most time.
 
 ![A simulated run: the orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
@@ -142,23 +142,27 @@ From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, 
 
 Building is only half of it. The rest is in **Dashboard**, **Hackathon**, and all of it is optional.
 
-![The Hackathon tab in a simulation: how much time is left, what three judges say, and what to change first](assets/hackathon.png)
+![The Hackathon tab in a simulation: how much time is left, who judges and on what, what they say, and what to change first](assets/hackathon.png)
 
 1. **Say what the event asks for.** Paste the address of its page, or its text. AgentOS finds the deadline, what is judged and how much each
-   part counts, the prizes and the rules. You check it, and from then on plans, tests and reviews go by that. Runs end in time to
-   rehearse, and you're told when to stop adding features, when to freeze the code and when to hand it in. If time gets short,
+   part counts, who judges, the prizes and the rules. You check it, and from then on plans, tests and reviews go by that. Runs end in
+   time to rehearse, and you're told when to stop adding features, when to freeze the code and when to hand it in. If time gets short,
    the orchestrator drops what matters least.
 2. **Get ideas.** Models from different companies suggest projects, and the best ones for what is judged, and for the time you have, are picked.
    **Build this** gives one to the team.
-3. **Let judges look.** Three models play an engineer, a designer and a sponsor. They score the project on what your event judges, ask
-   what a jury would ask, and say what to change first. **Have the team do this** does that. Ask them again to see whether it helped.
+3. **Let judges look.** Models play the jury, and you say who is on it: how many there are, up to twelve, and what each of them knows
+   best, such as two engineers, a doctor and an investor. If you don't know, an engineer, a designer and a sponsor look at it. Each scores
+   the project from their own field on what your event judges, asks what they would ask, and says what to change first. **Have the team
+   do this** does that. Ask them again to see whether it helped. They can't watch your demo, so they go by the code, your pitch, and the
+   pictures from your last rehearsal if nothing was merged since.
 4. **Rehearse the demo.** A fresh copy of the project is set up, started and opened in a browser, also at the size of a phone and without
    internet. You see what a judge will see, and what goes wrong: a package that nobody added to `package.json`, a key that isn't in the
    repository, an empty page. It needs Chrome or Edge for the pictures.
 5. **Put it online** for judges who want to try it: an address and a QR code that work as long as your computer runs it. It needs
    `cloudflared`, like sharing [from anywhere](#your-whole-hackathon-team-in-one-session).
 6. **Write the pitch.** You get the text to hand in, what to say and show in the minutes you have, answers to what they may ask, and what
-   to do if the demo fails. Change what you like, then practise with a clock.
+   to do if the demo fails. Change what you like, then practise with a clock. It's a script, not slides. It's kept as `.agentos/pitch.md` and
+   `.agentos/submission.md` on the host's computer. Git ignores that folder, so neither is in your repository.
 7. **Hand it in.** A list shows whether everything is committed, pushed and public, whether the README says how to start it, and whether
    you rehearsed since the last change.
 
@@ -177,6 +181,12 @@ agentos hackathon https://the-events-page
 ```bash
 agentos hackathon --ends 18:00 --judged-on "Originality 40, Technology 30, Impact 30" --demo 3
 ```
+
+```bash
+agentos hackathon --jury "2 engineers, a doctor, an investor"
+```
+
+`--jury 5` is enough if you only know how many there are, and `--jury "Doctor: is it safe for patients"` says what one of them looks for.
 
 After that: `agentos hackathon ideas`, `judges`, `rehearse`, `online`, `pitch` and `check`. `ideas --build 1` builds the first idea, `judges --fix`
 does what the judges said, and `over` makes it a project like any other again.
@@ -594,7 +604,7 @@ Every task costs at least three model calls (build, write tests, review), and ag
 QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), [rule out](#your-team-your-call) expensive ones, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
 
-[At a hackathon](#at-a-hackathon), getting ideas and asking the judges takes four calls each time, and reading the event's page or writing the pitch takes one.
+[At a hackathon](#at-a-hackathon), getting ideas takes four calls each time, asking the judges one for each of them and one more, and reading the event's page or writing the pitch takes one.
 A rehearsal uses no model, except the first time, to find out how the project is started.
 
 ## Develop

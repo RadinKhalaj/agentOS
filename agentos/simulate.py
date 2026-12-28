@@ -137,12 +137,24 @@ IDEAS = {
 }
 
 
+# What each kind of judge likes about the pretend project, what they miss, and what they would ask
+SAYS = {
+    "Engineer": ("There is nothing to install, and it runs without a network.", "Whatever you added is gone after a reload.", "What did you build during the event, and what was there before?"),
+    "Designer": ("One field and one button, so nobody has to ask what to do.", "The first screen is empty, and that is the one people see.", "What should I notice first?"),
+    "Sponsor": ("Everyone in the room keeps a list like this somewhere.", "Nothing on the first screen is worth remembering yet.", "Why hasn't anybody built this before?"),
+    "User": ("I had it working before I read a word about it.", "I can't take anything off the list again.", "Does it still have my list tomorrow, on my phone?"),
+    "Investor": ("It is small enough to try with real people this week.", "It doesn't say who would pay for it.", "How many people have this problem, and what do they pay for today?"),
+}
+
+
 def hackathon(kind: str, prompt: str, schema: dict) -> dict:
     """What the jury and everyone else around an event would say."""
     if kind == "facts":
         said = between(prompt, "# The event\n", "\0")
         found = re.findall(r"([A-Z][\w &/-]{2,40}?)[ \t:(]+(\d{1,3})\s*%", said)
+        who, many = re.search(r"(?im)^\W*(?:the )?(?:judges|jury)\s*:\s*(\S.*)$", said), re.search(r"(?i)\b(\d{1,2}) judges\b", said)
         return {"judged_on": [{"name": n.strip(), "weight": int(w), "about": ""} for n, w in found] or [{"name": n, "weight": 0, "about": a} for n, a in (("Originality", "how new it is"), ("Technology", "how well it is made"), ("Impact", "whom it helps"))],
+                "judges": [{"name": n, "about": ""} for n in re.split(r",\s*(?:and\s+)?|\s+and\s+", who[1].strip(" ."))] if who else [{"name": "", "about": ""}] * int(many[1]) if many else [],
                 "name": next((x.strip("#* ")[:60] for x in said.splitlines() if x.strip("#* ")), "A pretend hackathon"), "ends": "", "demo": 3, "prizes": [], "rules": "", "ai": "",
                 "submit": ["A public repository", "A video of two minutes"]}
     if kind == "ideas":
@@ -153,9 +165,11 @@ def hackathon(kind: str, prompt: str, schema: dict) -> dict:
         return {"picked": [{"number": i, "score": 84 - 7 * k, "why": "This is a simulation, so the order is by chance. A real orchestrator compares them with what judges have seen before.", "better": ""} for k, i in enumerate(best)]}
     names = schema["properties"].get("fixes", schema["properties"].get("todo", {})).get("items", {}).get("properties", {}).get("criterion", {}).get("enum") or ["Idea"]
     if kind == "jury":
-        strict = 1.5 if "an engineer" in prompt else 0
-        return {"marks": [{"criterion": n, "score": round(random.uniform(5, 8) - strict, 1), "why": "Made up: a real judge says here what they saw."} for n in names], "best": "It says at once what it is for.",
-                "worst": "Nothing on the first screen is worth remembering yet.", "questions": ["What did you build during the event, and what was there before?", "Who would use this next week?"],
+        who = between(prompt, "Your speciality: ", ". ")
+        short = who if who[1:2].isupper() else who[:1].lower() + who[1:]
+        best, worst, question = SAYS.get(who) or ("It says at once what it is for.", f"Nothing in it shows yet that {'an' if short[:1].lower() in 'aeio' else 'a'} {short} had a say in it.", f"Which {short} have you shown this to, and what did they say?")
+        return {"marks": [{"criterion": n, "score": round(random.uniform(5, 8) - len(who) % 4 / 2, 1), "why": "Made up: a real judge says here what they saw."} for n in names], "best": best,
+                "worst": worst, "questions": [question, "Who would use this next week?"],
                 "fixes": [{"what": "Fill the list with a few examples on the first visit, so that the page isn't empty.", "criterion": names[0], "why": "the first half minute decides", "minutes": 10}]}
     if kind == "todo":
         return {"todo": [{"what": "Fill the list with the examples from data.json on the first visit.", "criterion": names[0], "why": "nobody remembers an empty page", "minutes": 10},

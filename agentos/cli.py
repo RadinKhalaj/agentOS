@@ -870,7 +870,8 @@ def about_event(e: dict) -> None:
     day = lambda t: time.strftime("%a %d %b %H:%M", time.localtime(t))
     print(paint(plain(e["name"] or "The hackathon"), "bold"))
     for title, text in (("Hand in by", e["ends"] and f"{day(e['ends'])}, {'in ' + hackathon.span(e['ends'] - time.time()) if e['ends'] > time.time() else 'which is over'}"),
-                        ("Judged on", ", ".join(c["name"] + (f" {c['weight']:g}" if weigh else "") for c in e["criteria"]) or "nobody said, so the usual things count"), ("Prizes", ", ".join(p["name"] for p in e["prizes"])),
+                        ("Judged on", ", ".join(c["name"] + (f" {c['weight']:g}" if weigh else "") for c in e["criteria"]) or "nobody said, so the usual things count"),
+                        ("Judges", ", ".join(j["name"] for j in e["judges"]) or "nobody said, so an engineer, a designer and a sponsor"), ("Prizes", ", ".join(p["name"] for p in e["prizes"])),
                         ("Demo", f"{e['demo']:g} minutes"), ("To hand in", ", ".join(e["submit"])), ("Rules", " ".join(e["rules"].split())[:300]), ("AI tools", e["ai"]), ("Your team", " ".join(e["team"].split())[:200])):
         if text:
             print(f"  {title.ljust(11)} {plain(text)}")
@@ -904,7 +905,11 @@ def cmd_hackathon(args) -> int:
     do, rest = (first, " ".join(more)) if first in words else ("", " ".join(args.words))
     if rest and not do and not args.file and "://" not in rest and len(rest) < 40:
         raise Fail(f"{rest!r} is neither one of {', '.join(words)}, nor enough to say what the event asks for. For that, paste its address or its text")
+    if rest and do == "judges":
+        raise Fail(f"to say who judges: agentos hackathon --jury \"{rest}\" judges")
     facts = {k: v for k, v in (("ends", args.ends), ("name", args.name), ("criteria", args.judged_on), ("demo", args.demo)) if v}
+    if args.jury:
+        facts["judges"] = [j for text in args.jury for j in hackathon.jury(text)]  # none at all is an answer too: the usual ones
     known = hackathon.load(root)
     try:
         if facts:
@@ -1021,11 +1026,14 @@ def show_judges(root: Path, args, known: dict) -> int:
         if not j["todo"]:
             raise Fail("the judges had nothing to change")
         return have_done(root, args, hackathon.goal(j["todo"]))
-    print(f"\n{paint(format(j['total'], 'g') + ' of 100', 'bold')}" + (f", after {known['judged'][-2]['total']:g} before" if len(known["judged"]) > 1 else ""))
+    before = known["judged"][-2] if len(known["judged"]) > 1 else None
+    print(f"\n{paint(format(j['total'], 'g') + ' of 100', 'bold')}" + (f", after {before['total']:g} before" + (", from other judges" if booth.sat(before) != booth.sat(j) else "") if before else ""))
+    if len(j["judges"]) < len(j["jury"]):
+        print(paint(f"  {len(j['judges'])} of {len(j['jury'])} judges answered", "yellow"))
     for r in j["marks"]:
         print(f"  {r['name'].ljust(24)} {r['score']:4g}  {paint('from ' + format(r['low'], 'g') + ' to ' + format(r['high'], 'g'), 'dim')}")
     for x in j["judges"]:
-        print(f"\n{x['as'].capitalize()} ({x['agent']}), {x['total']:g}\n  + {plain(x['best'])}\n  - {plain(x['worst'])}")
+        print(f"\n{paint(plain(x['as']), 'bold')} ({x['agent']}), {x['total']:g}\n  + {plain(x['best'])}\n  - {plain(x['worst'])}" + "".join(f"\n  ? {plain(q)}" for q in x["questions"]))
     if j["says"]:
         print(f"\n{plain(j['says'])}")
     for n, t in enumerate(j["todo"], 1):
@@ -1766,7 +1774,9 @@ def main() -> None:
     sp.add_argument("--ends", metavar="WHEN", help="when it has to be handed in, e.g. 18:00, \"2026-11-08 12:00\" or 24h")
     sp.add_argument("--name", help="what the event is called")
     sp.add_argument("--judged-on", metavar="WHAT", help="e.g. \"Originality 40, Technology 30, Impact 30\"")
-    sp.add_argument("--demo", type=float, metavar="MINUTES", help="how long the demo is")
+    sp.add_argument("--jury", "--judges", action="append", metavar="WHO", help="who judges: how many, e.g. 5, or who they are, e.g. \"2 engineers, a doctor, an investor\", or one of them and what they look for, "
+                    "e.g. \"doctor: is it safe for patients\". Can be repeated. 0 is the usual three again")
+    sp.add_argument("--demo", type=float, metavar="MINUTES", help="how long you have to show your project")
     sp.add_argument("--build", type=int, default=0, metavar="N", help="for ideas: have this one built")
     sp.add_argument("--fix", action="store_true", help="for judges and rehearse: have the team do what came of the last one")
     sp.add_argument("--again", action="store_true", help="for rehearse: find out again how it starts. For pitch: write it again")

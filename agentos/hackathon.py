@@ -1,4 +1,4 @@
-"""What a project is for, if that is a hackathon: when it ends, how it's judged and what there is to win.
+"""What a project is for, if that is a hackathon: when it ends, how it's judged and by whom, and what there is to win.
 
 All of it is optional. Once it's there, plans fit the time that is left and what counts, and you hear when to stop adding things.
 It's kept in the project's .agentos/hackathon.json, which git ignores, together with what came of it: ideas, what the judges
@@ -18,11 +18,26 @@ from urllib.parse import urlsplit
 from . import prompts as P
 from . import system
 
-EMPTY = {"name": "", "url": "", "ends": 0.0, "since": 0.0, "demo": 3.0, "criteria": [], "prizes": [], "rules": "", "ai": "", "submit": [], "team": ""}
+EMPTY = {"name": "", "url": "", "ends": 0.0, "since": 0.0, "demo": 3.0, "criteria": [], "judges": [], "prizes": [], "rules": "", "ai": "", "submit": [], "team": ""}
 # What judges look at nearly everywhere, for when nobody says.
 USUAL = [{"name": "Idea", "weight": 1.0, "about": "new, and not what every other team has"}, {"name": "Usefulness", "weight": 1.0, "about": "a real problem, solved for someone in particular"},
          {"name": "Execution", "weight": 1.0, "about": "it really works, and it wasn't trivial to build"}, {"name": "Design", "weight": 1.0, "about": "clear and pleasant to use at first sight"},
          {"name": "Demo", "weight": 1.0, "about": "easy to follow, and hard to forget"}]
+# Who judges nearly everywhere, and what they look for. The first three when nobody says, and more of them when all we know is how many there are.
+JURY = [{"name": "Engineer", "about": "what really works, going by the code, what is only put on for the demo, and what was hard to build"},
+        {"name": "Designer", "about": "what someone sees who opens it for the first time: what is this, what do I do first, does it feel finished?"},
+        {"name": "Sponsor", "about": "a real problem, something new, and a reason to remember it tomorrow, after thirty pitches today"},
+        {"name": "User", "about": "whether it helps with something they really do, and whether they would still use it next week"},
+        {"name": "Expert in the field", "about": "whether it is right, what has been tried before, and what would go wrong with it in practice"},
+        {"name": "Product manager", "about": "one thing done well for someone in particular, and what was left out on purpose"},
+        {"name": "Investor", "about": "who would pay for it, how many of them there are, and why nobody has done it yet"},
+        {"name": "Security expert", "about": "what it knows about people and where that goes, and what someone could do with it who means harm"},
+        {"name": "AI researcher", "about": "whether a model does something in it that simple rules couldn't, and how the team knows that it is right"},
+        {"name": "Accessibility expert", "about": "whether it works without a mouse, for people who don't see or hear well, and on a slow phone"},
+        {"name": "Journalist", "about": "the story in one sentence, the person it is about, and the picture that goes with it"},
+        {"name": "Organizer", "about": "whether it fits the theme and the rules, and what was built during the event itself"}]
+THREE = JURY[:3]
+MOST = 12  # judges, because each of them is one more question to a model
 # Minutes before the end, for an event of eight hours or more.
 STEPS = ((120, "features", "No new features from here on", "Finish, fix and polish what is there."),
          (60, "freeze", "Freeze the code", "Rehearse the demo from a fresh copy, and record a video of it in case something fails."),
@@ -74,6 +89,37 @@ def listed(text: str, weights: bool = False) -> list[dict]:
     return rows
 
 
+_COUNT = {word: n for n, word in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+
+
+def called(name) -> str:
+    """What a judge is, without the article: "an engineer" is Engineer."""
+    name = re.sub(r"^(?:an?|the)\s+", "", _line(name, 80), flags=re.I)
+    return name[:1].upper() + name[1:]
+
+
+def jury(x) -> list[dict]:
+    """Who judges, as people write it: how many there are, "5", or who they are, "2 engineers, a doctor", or one per line with what they look for
+    after a colon. In a list from a form or a model, one that says nothing is still a judge, and gets something the others don't know yet."""
+    if isinstance(x, str) and re.fullmatch(r"\s*[0-9]{1,3}\s*", x):
+        x = [{"name": ""}] * int(x)
+    rows = [r for r in listed(x) if r["name"].strip()] if isinstance(x, str) else [r if isinstance(r, dict) else {"name": r} for r in x if r] if isinstance(x, list) else []
+    out = []
+    for r in rows[:99]:
+        name, n = _line(r.get("name"), 80), 1
+        if m := re.fullmatch(rf"([0-9]{{1,2}}|{'|'.join(_COUNT)})\s*[x\u00d7]?\s+(.+)", name, re.I):
+            n, name = _COUNT.get(m[1].lower()) or int(m[1]), m[2]
+            if n > 1 and len(name.split()) < 3:  # "engineers", but not "physics" or "business"
+                name = re.sub(r"(?<=ch)es$|(?<!ic)(?<=[^\Wsiu])s$", "", name)
+        out += [{"name": called(name), "about": _line(r.get("about"), 400)} for _ in range(n)]
+    rest = [j for j in JURY if j["name"].lower() not in {o["name"].lower() for o in out}]
+    for o in out:
+        if not o["name"]:
+            o["name"] = "Judge" if o["about"] or not rest else rest.pop(0)["name"]
+        o["about"] = o["about"] or next((j["about"] for j in JURY if j["name"].lower() == o["name"].lower()), "")
+    return out
+
+
 def tidy(d: dict) -> dict:
     """The facts as they are kept, from what someone typed or a model read on the event's page. A ValueError says what can't be right."""
     if not isinstance(d, dict):
@@ -97,7 +143,7 @@ def tidy(d: dict) -> dict:
     submit = d.get("submit") or []
     submit = submit.splitlines() if isinstance(submit, str) else submit if isinstance(submit, list) else []
     return {"name": _line(d.get("name"), 120), "url": url if re.match(r"https?://\S+$", url) else "", "ends": ends, "since": _number(d.get("since"), 0, 1e11, 0.0),
-            "demo": _number(d.get("demo"), 0.5, 60, EMPTY["demo"]), "criteria": [*criteria.values()][:12],
+            "demo": _number(d.get("demo"), 0.5, 60, EMPTY["demo"]), "criteria": [*criteria.values()][:12], "judges": jury(d.get("judges"))[:MOST],
             "prizes": [{"name": n, "about": _line(r.get("about"), 400)} for r in rows("prizes") if (n := _line(r.get("name"), 120))][:20],
             "rules": str(d.get("rules") or "").strip()[:4000], "ai": _line(d.get("ai"), 1000), "submit": [s for x in submit if (s := _line(x, 200))][:12], "team": str(d.get("team") or "").strip()[:1000]}
 
@@ -176,9 +222,17 @@ def save(root: Path, facts: dict) -> dict:
     """The user said what it's about."""
     with _lock:
         new, old = tidy(facts), load(root)["event"]
+        if len(jury(facts.get("judges"))) > MOST:
+            raise ValueError(f"that is more than {MOST} judges, and each of them is one more question to a model")
         fresh = not old["since"] or old["ends"] and old["ends"] < time.time() < new["ends"]  # else it's the same event, and how long that is hasn't changed
         new["since"] = time.time() if fresh else old["since"]
         return update(root, event=new)["event"]
+
+
+def seat(root: Path, judges) -> dict:
+    """The user said who judges. The rest of what is known about the event stays."""
+    with _lock:
+        return save(root, {**load(root)["event"], "judges": judges})
 
 
 def event(root: Path) -> dict:
@@ -197,7 +251,7 @@ def event(root: Path) -> dict:
 
 def told(e: dict) -> bool:
     """Has anyone said what it's about?"""
-    return bool(e["name"] or e["ends"] or e["criteria"] or e["prizes"] or e["rules"] or e["submit"])
+    return bool(e["name"] or e["ends"] or e["criteria"] or e["judges"] or e["prizes"] or e["rules"] or e["submit"])
 
 
 # ---- the clock -----------------------------------------------------------------------------------
@@ -317,13 +371,18 @@ def submission(kit: dict) -> str:
     return "\n\n".join(filter(None, [f"# {kit['title']}", kit["tagline"] and f"**{kit['tagline']}**", kit["story"].strip(), kit["built_with"] and "## Built with\n\n" + ", ".join(kit["built_with"])])) + "\n"
 
 
-def pitch(kit: dict) -> str:
-    """What to say and show, and what to be ready for."""
+def script(kit: dict) -> str:
+    """What is said on stage and shown meanwhile, and how long that takes."""
     at, lines = 0, []
     for part in kit["script"]:
         lines.append(f"**{at // 60}:{at % 60:02}** {part['say']}\n\n*Show: {part['show']}*")
         at += part["seconds"]
-    return "\n\n".join(filter(None, [f"# {kit['title']}: the pitch", f"{at // 60}:{at % 60:02} in all", *lines, kit["backup"] and f"## If something fails\n\n{kit['backup']}",
+    return "\n\n".join([f"{at // 60}:{at % 60:02} in all", *lines])
+
+
+def pitch(kit: dict) -> str:
+    """What to say and show, and what to be ready for."""
+    return "\n\n".join(filter(None, [f"# {kit['title']}: the pitch", script(kit), kit["backup"] and f"## If something fails\n\n{kit['backup']}",
                                      kit["asked"] and "## What they may ask\n\n" + "\n\n".join(f"**{q['question']}**\n\n{q['answer']}" for q in kit["asked"]),
                                      kit["missing"] and "## Only you can fill this in\n\n" + "\n".join(f"- {m}" for m in kit["missing"])])) + "\n"
 

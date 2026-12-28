@@ -51,6 +51,25 @@ function standing(d) {
     next && [next.title, weekday(next.at), next.text], j && ["The judges", `${Math.round(j.total)} of 100`, j.now ? "for what is there now" : "before the last changes"], r && ["Rehearsal", r.ok ? "Went well" : "Went wrong", r.now ? "with what is there now" : "before the last changes"]].filter(Boolean)
 }
 
+/* ---- who judges ---- */
+const and = list => list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list.join("")
+/** How many there are, and a row for each. What was typed is in ev.form until it's saved, like everything else here. */
+function seats(d, key, have) {
+  const rows = ev.form[key] || have.map(j => ({ ...j })), keep = () => { ev.form[key] = rows }, again = () => { keep(); board.key = ""; boardDraw() }
+  const known = name => d.kinds.find(k => k.name.toLowerCase() === name.trim().toLowerCase()), usual = text => !text.trim() || d.kinds.some(k => k.about === text.trim())
+  const many = el("select"), kinds = el("datalist", "", ...d.kinds.map(k => new Option(k.name))); kinds.id = "kinds"
+  many.append(new Option("Not known yet", 0), ...Array.from({ length: d.most }, (_, n) => new Option(n ? `${n + 1} judges` : "1 judge", n + 1))); many.value = rows.length; many.dataset.k = key; many.setAttribute("aria-label", "How many judges")
+  many.onchange = () => { const n = Number(many.value); while (rows.length < n) rows.push({ ...d.kinds.find(k => !rows.some(j => known(j.name) === k)) || { name: "", about: "" } }); rows.length = n; again() }
+  const row = (j, n) => {
+    const who = el("input"), about = el("textarea"), off = el("button", "btn", "×"), name = (x, k, text) => { x.dataset.k = `${key}.${n}.${k}`; x.setAttribute("aria-label", `Judge ${n + 1}: ${text}`) }
+    name(who, "name", "speciality"); name(about, "about", "what they look for"); name(off, "off", "take off"); off.title = "Take this one off"; off.onclick = () => { rows.splice(n, 1); again() }
+    who.value = j.name; who.maxLength = 80; who.placeholder = "What they know best"; who.setAttribute("list", "kinds"); about.value = j.about; about.maxLength = 400; about.rows = 2; about.placeholder = "What they look for. You can leave it empty."
+    who.oninput = () => { j.name = who.value; if (usual(about.value)) j.about = about.value = known(who.value)?.about || ""; keep() }; about.oninput = () => { j.about = about.value; keep() }
+    return el("div", "seat", who, about, off)
+  }
+  return { rows, box: el("div", "seats", many, kinds, ...rows.map(row)) }
+}
+
 /* ---- what it's about ---- */
 const lines_ = rows => { const same = new Set(rows.map(r => r.weight)).size < 2; return rows.map(r => r.name + (same || !r.weight ? "" : ` ${r.weight}`) + (r.about ? `: ${r.about}` : "")).join("\n") }
 function aboutEvent(d) {
@@ -63,13 +82,14 @@ function aboutEvent(d) {
   const ends = text_(at + "ends", local(e.ends), "When it has to be handed in", "", "datetime-local"), demo = text_(at + "demo", e.demo, "Minutes for the demo", "", "number"); demo.min = .5; demo.step = .5; demo.max = 60
   const name = text_(at + "name", e.name, "Name"), fields = { criteria: area(at + "criteria", lines_(e.criteria), "What is judged", 4, "Originality 40: how new it is\nTechnology 30\nImpact 30"), prizes: area(at + "prizes", lines_(e.prizes), "Prizes", 2, "Best use of maps: 500 euros"),
     submit: area(at + "submit", e.submit.join("\n"), "What has to be handed in", 2, "A public repository\nA video of two minutes"), rules: area(at + "rules", e.rules, "Rules", 3), team: area(at + "team", e.team, "Your team", 2, "Two developers and a designer. One of us is a nurse.") }
-  const ai = text_(at + "ai", e.ai, "What they say about AI tools", "Allowed, but it has to be mentioned")
+  const ai = text_(at + "ai", e.ai, "What they say about AI tools", "Allowed, but it has to be mentioned"), jury = seats(d, at + "judges", e.judges)
   const save = button("Save", async () => {
     const t = ends.value ? new Date(ends.value).getTime() / 1000 : 0
-    if (await event_({ op: "save", event: { url: e.url, name: name.value, ends: t, demo: demo.value, ai: ai.value, ...Object.fromEntries(Object.entries(fields).map(([k, x]) => [k, x.value])) } })) { forget("draft.", "event."); $("boardmain").scrollTop = 0; board.key = ""; boardDraw() }
+    if (await event_({ op: "save", event: { url: e.url, name: name.value, ends: t, demo: demo.value, ai: ai.value, judges: jury.rows, ...Object.fromEntries(Object.entries(fields).map(([k, x]) => [k, x.value])) } })) { forget("draft.", "event."); $("boardmain").scrollTop = 0; board.key = ""; boardDraw() }
   }, "btn go"); save.disabled ||= !may("chat")
   out.push(card(d.draft ? "Is this right?" : d.told ? "The event" : "Or fill it in yourself", d.draft ? "nothing of it is used until you save it" : "all of it is optional",
-    el("div", "lines", row_("Name", name), row_("Hand in by", ends, "Runs then end in time to rehearse, and you're told when to stop adding things."), row_("Demo, in minutes", demo), row_("Judged on", fields.criteria, "One per line. A number after it says how much it counts."),
+    el("div", "lines", row_("Name", name), row_("Hand in by", ends, "Runs then end in time to rehearse, and you're told when to stop adding things."), row_("Demo, in minutes", demo, "How long you have to show your project. The pitch is written for that."), row_("Judged on", fields.criteria, "One per line. A number after it says how much it counts."),
+      Object.assign(el("div", "line", el("span", "", "Judges"), jury.box, el("small", "", jury.rows.length ? "What each of them knows best, and what they look for." : `Until you know, ${and(d.kinds.slice(0, 3).map(k => `${/^[aeiou]/i.test(k.name) ? "an" : "a"} ${k.name.toLowerCase()}`))} look at it.`)), { role: "group", ariaLabel: "Judges" }),
       row_("Prizes", fields.prizes, "One per line"), row_("To hand in", fields.submit, "One per line"), row_("Rules", fields.rules), row_("About AI tools", ai), row_("Your team", fields.team, "What you know and have. Ideas and the pitch build on it.")),
     el("div", "acts", save, d.draft && button("Drop it", () => { forget("draft."); event_({ op: "drop" }) }), d.told && !d.draft && d.own && button("It's not for a hackathon", () => confirm("Forget the event? Ideas, scores and rehearsals are kept.") && event_({ op: "forget" })))))
   return out
@@ -87,15 +107,29 @@ function someIdeas(d) {
 
 /* ---- the jury ---- */
 function theJury(d) {
-  const j = d.judged, out = [card("The judges", j ? `asked ${day(j.t)}${j.cost ? `, for ${money(j.cost)}` : ""}` : "", el("p", "", "Three judges look at the project the way real ones do: an engineer, a designer and a sponsor, each on a different model if you have several. They read the code and see the pictures from your last rehearsal."),
-    j && !j.now && el("p", "facts", "The project has changed since."), el("div", "acts", long(d, j ? "Ask them again" : "Ask the judges", () => event_({ op: "judge" }), j ? "btn" : "btn go")))]
+  const j = d.judged, out = [], c = d.event.criteria, unsaid = why => el("small", "", why), shut_ = () => { ev.edit = ""; forget("jury."); board.key = ""; boardDraw() }
+  if (ev.edit === "jury") {
+    const who = seats(d, "jury.judges", d.jury)
+    out.push(card("Who judges", "", el("p", "", "Take as many as your event has, and say what each of them knows best. They judge the project from there, and plans, ideas and the pitch are made with them in mind. Each judge is one more question to a model, so more of them take longer and cost more."), who.box,
+      el("div", "acts", button("Save", async () => { if (await event_({ op: "jury", judges: who.rows })) shut_() }, "btn go"), button("Cancel", shut_))))
+  } else {
+    const about = el("dl", "", el("dt", "", "Who"), el("dd", "", d.jury.map(x => x.name).join(", "), !d.event.judges.length && unsaid("The usual three, because nobody said who judges.")),
+      el("dt", "", "Judged on"), el("dd", "", (c.length ? lines_(c.map(x => ({ ...x, about: "" }))).split("\n") : d.usual).join(", "), !c.length && unsaid("The usual things, because nobody said what is judged.")))
+    const had = j && ["the code", j.seen && "the pictures from your rehearsal", j.heard && "your pitch"].filter(Boolean), more = j && [!j.seen && "a rehearsal of what is there now", !j.heard && "a written pitch"].filter(Boolean)
+    out.push(card("The judges", j ? [`asked ${day(j.t)}`, j.cost && `for ${money(j.cost)}`, j.jury && j.judges.length < j.jury.length && `${j.judges.length} of ${j.jury.length} answered`].filter(Boolean).join(", ") : "",
+      el("p", "", "Each of them looks at the project alone, on different models if you have several. They read the code, see the pictures from your last rehearsal and read your pitch, because they can't be there for the demo."), about,
+      j && el("p", "facts", [!j.now && "The project has changed since.", !j.same && "The judges have changed since.", `They had ${and(had)}.`, more.length && `With ${and(more)}, they could judge the demo better.`].filter(Boolean).join(" ")),
+      el("div", "acts", long(d, j ? "Ask them again" : "Ask the judges", () => event_({ op: "judge" }), j ? "btn" : "btn go"), may("chat") && button("Change the judges", () => { ev.edit = "jury"; board.key = ""; boardDraw() }),
+        may("chat") && button("Change what is judged", () => { ev.part = "event"; board.key = ""; boardDraw(); $("boardmain").querySelector("[data-k$='.criteria']").focus() }))))
+  }
   if (!j) return out
-  out.push(el("div", "cols", card(`${j.total} of 100`, d.scores.length > 1 ? `${d.scores.at(-2)[1]} the time before` : "", j.says && el("p", "", j.says), table([["Judged on", "l"], ["Score", ""], ["From and to", ""]], j.marks.map(m => [m.name, el("span", "", meter_(m.score * 10), m.score.toFixed(1)), `${m.low}–${m.high}`])),
+  const asks = new Map(); for (const x of j.judges) for (const q of x.questions) if (q) asks.set(q, [...new Set([...asks.get(q) || [], x.as])])
+  out.push(el("div", "cols", card(`${j.total} of 100`, d.scores.length > 1 ? `${d.scores.at(-2)[1]} the time before${d.others ? ", from other judges" : ""}` : "", j.says && el("p", "", j.says), table([["Judged on", "l"], ["Score", ""], ["From and to", ""]], j.marks.map(m => [m.name, el("span", "", meter_(m.score * 10), m.score.toFixed(1)), `${m.low}–${m.high}`])),
     el("p", "facts", "These are models, so take the scores as a rough guide: good for comparing one version with the next, not for guessing your place." + (j.usual ? " Your event didn't say what is judged, so they went by what is usual." : ""))),
     card("What to do next", "what gains most for the time it takes comes first", j.todo.length ? el("ol", "plain todo", ...j.todo.map(t => el("li", "", t.what, el("small", "", [t.criterion, t.why, `about ${t.minutes} min`].filter(Boolean).join(" · "))))) : empty("They had nothing to change."),
       el("div", "acts", j.goal && may("chat") && button("Have the team do this", () => forTeam(j.goal), "btn go")))))
   out.push(el("div", "cols", ...j.judges.map(x => card(x.as[0].toUpperCase() + x.as.slice(1), `${x.total} of 100, ${x.agent}`, el("p", "", "+ " + x.best), el("p", "", "− " + x.worst), el("details", "", el("summary", "", "Their reasons"), el("ul", "plain", ...x.marks.map(m => el("li", "", el("b", "", `${m.criterion}, ${m.score}: `), m.why))))))))
-  out.push(el("div", "cols", j.questions.length > 0 && card("What they would ask you", "", el("ul", "plain", ...j.questions.map(q => el("li", "", q)))), trend("Score over time", d.scores, "")))
+  out.push(el("div", "cols", asks.size > 0 && card("What they would ask you", "", el("ul", "plain asks", ...[...asks].map(([q, who]) => el("li", "", q, el("small", "", who.join(", ")))))), trend("Score over time", d.scores, "")))
   return out
 }
 const meter_ = share => { const s = el("s"), m = el("span", "meter", s); s.style.width = share + "%"; return m }
@@ -147,7 +181,7 @@ function theDemo(d) {
 /* ---- what to say ---- */
 function thePitch(d) {
   const k = d.kit, out = [card("The pitch and the text to hand in", k ? `written ${day(k.t)}` : "", el("p", "", "A model reads the project and writes what to hand in, what to say while you show what, and what they may ask. Make it your own: people hear when you read something out."),
-    k && !k.now && el("p", "facts", "The project has changed since."), el("div", "acts", k && button("Practise", () => practise(k), "btn go"), long(d, k ? "Write it again" : "Write it", () => (!k || confirm("Write it again? What you changed in it is lost.")) && event_({ op: "kit" }), k ? "btn" : "btn go")))]
+    k && el("p", "facts", `${k.now ? "" : "The project has changed since. "}Both are kept on ${d.own ? "this" : "the host's"} computer, as pitch.md and submission.md in the project's folder .agentos. Git ignores that folder, so they aren't in your repository.`), el("div", "acts", k && button("Practise", () => practise(k), "btn go"), long(d, k ? "Write it again" : "Write it", () => (!k || confirm("Write it again? What you changed in it is lost.")) && event_({ op: "kit" }), k ? "btn" : "btn go")))]
   if (!k) return out
   if (k.missing.length) out.push(card("Only you can fill this in", "", el("ul", "plain", ...k.missing.map(m => el("li", "", m)))))
   let at = 0; const editing = ev.edit === "kit", total = k.script.reduce((s, p) => s + p.seconds, 0)

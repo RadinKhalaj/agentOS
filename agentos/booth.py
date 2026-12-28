@@ -52,6 +52,11 @@ def advise(d: dict, sha: str, there: bool, now: float | None = None) -> dict:
     return say("hand", "Go through the list and hand it in. Most sites let you change it until the end.")
 
 
+def sat(judged: dict) -> list[str]:
+    """Who gave these scores. Only those from the same kinds of judges can be compared."""
+    return sorted(H.called(j.get("as")) for j in judged.get("judges", []))
+
+
 class Booth:
     """`config` gives the settings as they are now, and `helpers` are the teammates' computers that lend their agents."""
 
@@ -135,6 +140,8 @@ class Booth:
             self.start("read", reading, by)
         elif op == "ideas":
             self.start("ideas", lambda say: coach.ideas(root, cfg(), text[:4000], say, helpers=self.helpers), by)
+        elif op == "jury":
+            H.seat(root, d.get("judges"))
         elif op == "judge":
             self.start("judge", lambda say: coach.judge(root, cfg(), say, helpers=self.helpers), by)
         elif op == "how":
@@ -184,10 +191,12 @@ class Booth:
         if self.checked[0] != sha:
             self.checked = sha, built(self.root, sha)
         judged, demo, kit, how = d["judged"][-1] if d["judged"] else None, d["rehearsed"][-1] if d["rehearsed"] else None, d["kit"], d["start"]
+        jury, scores = e["judges"] or H.THREE, [j for j in d["judged"] if "total" in j]
         return {
             "event": e, "told": H.told(e), "phase": H.phase(e, now), "marks": H.marks(e), "usual": [c["name"] for c in H.USUAL], "draft": self.draft, "own": own,
-            "ideas": d["ideas"],
-            "scores": [[j["t"], j["total"]] for j in d["judged"] if "total" in j], "judged": judged and {**judged, "now": judged.get("sha") == sha, "goal": H.goal(judged["todo"]) if judged.get("todo") else ""},
+            "jury": jury, "kinds": H.JURY, "most": H.MOST, "ideas": d["ideas"],
+            "scores": [[j["t"], j["total"]] for j in scores], "others": len(scores) > 1 and sat(scores[-1]) != sat(scores[-2]),
+            "judged": judged and {**judged, "now": judged.get("sha") == sha, "same": judged.get("jury", H.THREE) == jury, "goal": H.goal(judged["todo"]) if judged.get("todo") else ""},
             "start": how, "demos": len(d["rehearsed"]), "demo": demo and {**demo, "now": demo.get("sha") == sha, "goal": rehearse.todo(demo)},
             "kit": kit and {**kit, "now": kit.get("sha") == sha, "submission": H.submission(kit), "pitch": H.pitch(kit)},
             "list": rehearse.checklist(self.root, self.public) if check else None, "handed": d["handed"],

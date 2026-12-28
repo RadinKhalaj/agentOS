@@ -102,15 +102,29 @@ def panel(orch: Orchestrator, n: int) -> list[list[str]]:
     return [[line[i % len(line)], *(x for x in line if x != line[i % len(line)])] for i in range(n)]
 
 
-async def ask(orch: Orchestrator, who: list[str], prompt: str, schema: dict, wt: Path, job: str) -> tuple[str, dict]:
+class Room:
+    """As many at once as each agent may be used at once, and no more in all than the user lets work at the same time."""
+
+    def __init__(self, orch: Orchestrator):
+        self.orch, self.all, self.each = orch, asyncio.Semaphore(orch.cfg.run["max_agents"]), {}
+
+    @contextlib.asynccontextmanager
+    async def of(self, name: str):
+        each = self.each.setdefault(name, asyncio.Semaphore(self.orch.room(name)))
+        async with each, self.all:
+            yield
+
+
+async def ask(room: Room, who: list[str], prompt: str, schema: dict, wt: Path, job: str) -> tuple[str, dict]:
     """The answer of the first of these who can give one."""
     why = "nobody could answer"
     for name in who:
-        if agent := orch.choose(name):
-            r = await orch.call(agent, Turn(prompt, wt, readonly=True, schema=schema, timeout=900), job=job)
-            if r.ok and isinstance(r.data, dict):
-                return name, r.data
-            why = f"{name}: {r.error[:300]}"
+        async with room.of(name):
+            if agent := room.orch.choose(name):  # only now, because it may have reached its limit while we waited
+                r = await room.orch.call(agent, Turn(prompt, wt, readonly=True, schema=schema, timeout=900), job=job)
+                if r.ok and isinstance(r.data, dict):
+                    return name, r.data
+                why = f"{name}: {r.error[:300]}"
     raise Trouble(why)
 
 
@@ -211,7 +225,11 @@ async def read(root: Path, cfg: Config, text: str, say, attached=(), helpers=Non
     async with desk(root, cfg, say, attached=attached, helpers=helpers) as (orch, wt):
         d = await orch.think(P.facts(text[:60_000] or "It is in the attached files.", time.strftime("%A, %Y-%m-%d")), P.FACTS, wt)
     with usable("What the page says"):
-        found = {**{k: d.get(k) for k in ("name", "ends", "demo", "prizes", "rules", "ai", "submit")}, "criteria": d.get("judged_on"), "url": url}
+        old = H.event(root)
+        same = not old["ends"] or old["ends"] > time.time()  # then what someone said about the team and the judges holds, unless the page knows better
+        found = {**{k: d.get(k) for k in ("name", "ends", "demo", "prizes", "rules", "ai", "submit")}, "criteria": d.get("judged_on"), "judges": H.jury(d.get("judges")), "url": url}
+        if same:
+            found.update(team=old["team"], judges=found["judges"] or old["judges"])
         try:
             return H.tidy(found)
         except ValueError:  # the time, which isn't always written so that anyone could understand it
@@ -231,7 +249,8 @@ async def ideas(root: Path, cfg: Config, wish: str, say, helpers=None) -> dict:
     async with desk(root, cfg, say, helpers=helpers) as (orch, wt):
         there = len(g.out(wt, "ls-files").split("\n")) > 1
         say("thinking of ideas")
-        got = await together(*(ask(orch, who, P.ideas(e, _left(e), angle, wish, there), P.IDEAS, wt, "ideas") for who, angle in zip(panel(orch, len(P.ANGLES)), P.ANGLES)))
+        room = Room(orch)
+        got = await together(*(ask(room, who, P.ideas(e, _left(e), angle, wish, there), P.IDEAS, wt, "ideas") for who, angle in zip(panel(orch, len(P.ANGLES)), P.ANGLES)))
         with usable("The ideas"):
             found = [{**_idea(i), "by": name} for name, d in got for i in d["ideas"][:4]]
             if not found:
@@ -274,30 +293,34 @@ def _fixes(raw, names, most: int) -> list[dict]:
 
 
 async def judge(root: Path, cfg: Config, say, helpers=None) -> dict:
-    """Three judges, each their own kind of person on a model of their own, and what to do about what they say."""
+    """The judges this event has, or the usual three, on different models as far as there are enough, and what to do about what they say."""
     sha, what = newest(root)
-    e = H.event(root)
-    rows = e["criteria"] or H.USUAL
+    e, kit = H.event(root), H.load(root)["kit"] or {}
+    rows, jury, script = e["criteria"] or H.USUAL, e["judges"] or H.THREE, H.script(kit) if kit.get("script") else ""
     names = [c["name"] for c in rows]
     async with desk(root, cfg, say, sha, helpers=helpers) as (orch, wt):
         if not g.out(wt, "ls-files"):
             raise Trouble("there is nothing to judge yet. Build something first")
         shots, schema = pictures(root, wt, sha), P.judging(P.JUDGE, rows)
-        say("the judges look at it")
+        say(f"{len(jury)} judges look at it" if len(jury) > 1 else "the judge looks at it")
+        room, done = Room(orch), []
 
         async def one(line, who) -> dict:
-            name, d = await ask(orch, line, P.judge(e, rows, _left(e), who, what, shots, claims(root)), schema, wt, "judge")
+            name, d = await ask(room, line, P.judge(e, rows, _left(e), who, what, shots, claims(root), script), schema, wt, "judge")
             with usable("What a judge said"):
                 marks = {m["criterion"]: {"criterion": m["criterion"], "score": min(max(float(m["score"]), 0.0), 10.0), "why": _text(m["why"])} for m in reversed(d["marks"]) if m["criterion"] in names}
                 if not marks:
                     raise ValueError("no scores")
-                return {"agent": name, "as": who[0], "marks": [marks[n] for n in names if n in marks], "total": H.total(rows, {n: m["score"] for n, m in marks.items()}),
-                        "best": _text(d["best"]), "worst": _text(d["worst"]), "questions": [_text(q) for q in d["questions"][:3]], "fixes": _fixes(d["fixes"], names, 5)}
-        judges = await together(*(one(line, who) for line, who in zip(panel(orch, len(P.JUDGES)), P.JUDGES)))
+                out = {"agent": name, "as": who["name"], "marks": [marks[n] for n in names if n in marks], "total": H.total(rows, {n: m["score"] for n, m in marks.items()}),
+                       "best": _text(d["best"]), "worst": _text(d["worst"]), "questions": [_text(q) for q in d["questions"][:3]], "fixes": _fixes(d["fixes"], names, 5)}
+            done.append(out)
+            say(f"{len(done)} of {len(jury)} done. {who['name']}: {out['total']:g} of 100")
+            return out
+        judges = await together(*(one(line, who) for line, who in zip(panel(orch, len(jury)), jury)))
         total, table = H.verdict(rows, judges)
         fixes = [f for j in judges for f in j.pop("fixes")]
         say("deciding what to do about it")
-        said = "\n\n".join(f"{j['as'].capitalize()}, {j['total']:g} of 100\n" + "\n".join(f"- {m['criterion']}: {m['score']:g} of 10. {m['why']}" for m in j["marks"]) + f"\nFor it: {j['best']}\nAgainst it: {j['worst']}" for j in judges)
+        said = "\n\n".join(f"{j['as']}, {j['total']:g} of 100\n" + "\n".join(f"- {m['criterion']}: {m['score']:g} of 10. {m['why']}" for m in j["marks"]) + f"\nFor it: {j['best']}\nAgainst it: {j['worst']}" for j in judges)
         try:
             d = await orch.think(P.rank(e, rows, _left(e), said, "\n".join(f"- {f['what']} ({f['criterion']}, about {f['minutes']} min): {f['why']}" for f in fixes) or "(nothing)"), P.judging(P.TODO, rows), wt)
             with usable("What to do next"):
@@ -306,7 +329,7 @@ async def judge(root: Path, cfg: Config, say, helpers=None) -> dict:
             say(f"nobody could put it in order: {err}")
             todo, says = H.order(rows, table, fixes)[:6], ""
         out = {**_spent(orch), "sha": sha, "total": total, "marks": table, "judges": judges, "todo": todo, "says": says, "questions": [*dict.fromkeys(q for j in judges for q in j["questions"] if q)],
-               "seen": bool(shots), "usual": not e["criteria"]}
+               "seen": bool(shots), "heard": bool(script), "usual": not e["criteria"], "jury": jury}
     H.update(root, judged=out)
     return out
 

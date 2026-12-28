@@ -3175,6 +3175,24 @@ class SimulateTests(Base):
         self.assertTrue(simulate.is_one(root))
         self.assertFalse(simulate.is_one(self.root))
 
+    def test_the_judges_are_played_too(self):
+        root = simulate.project()
+        g.ensure_commit(root)
+        g.add_excludes(root)
+        cfg, page = simulate.settings(), "HackNight\nIdea 60%\nTech 40%\nJudges: a doctor, 2 engineers and an AI researcher."
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
+            found = asyncio.run(coach.read(root, cfg, page, lambda text: None))
+            self.assertEqual([j["name"] for j in found["judges"]], ["Doctor", "Engineer", "Engineer", "AI researcher"])
+            self.assertEqual([len(asyncio.run(coach.read(root, cfg, f"HackNight\n{x}", lambda text: None))["judges"]) for x in ("Five people decide", "There are 5 judges.")], [0, 5])
+            (root / "index.html").write_text("<p>x")
+            self.git("add", ".", cwd=root)
+            self.git("commit", "-qm", "x", cwd=root)
+            hackathon.save(root, found)
+            d = asyncio.run(coach.judge(root, cfg, lambda text: None))
+        self.assertEqual([j["as"] for j in d["judges"]], ["Doctor", "Engineer", "Engineer", "AI researcher"])
+        self.assertTrue(all(x in " ".join(d["questions"]) for x in ("Which doctor have you", "Which AI researcher have you", "What did you build during the event")), d["questions"])
+        self.assertEqual(self.calls(), [])
+
     def test_commands_in_a_simulation_never_start_a_real_agent(self):
         root = simulate.project()
         for n in range(4):
@@ -3520,6 +3538,35 @@ class HackathonTests(Base):
             self.assertAlmostEqual(hackathon.moment(text, now), now + hours * 3600, delta=1, msg=text)
         self.assertEqual(hackathon.moment("2026-11-08T12:00-05:00"), datetime(2026, 11, 8, 17, tzinfo=timezone.utc).timestamp())
 
+    def test_who_judges(self):
+        jury = lambda x: [(j["name"], j["about"]) for j in hackathon.jury(x)]
+        names, does = lambda x: [n for n, _ in jury(x)], {j["name"]: j["about"] for j in hackathon.JURY}
+        self.assertEqual(jury("5"), [(j["name"], j["about"]) for j in hackathon.JURY[:5]])  # only how many there are, so the usual ones
+        self.assertEqual(jury("2 engineers, a doctor, an investor"), [("Engineer", does["Engineer"])] * 2 + [("Doctor", ""), ("Investor", does["Investor"])])
+        self.assertEqual(jury("Doctor: is it safe, and for whom?\n- two UX designers\n3x coaches\n\nCTO of a bank"), [("Doctor", "is it safe, and for whom?"), *[("UX designer", "")] * 2, *[("Coach", "")] * 3, ("CTO of a bank", "")])
+        self.assertEqual(names("2 physics, 2 business, 2 CEOs, 2 heads of design, 3D artist"), ["Physics"] * 2 + ["Business"] * 2 + ["CEO"] * 2 + ["Heads of design"] * 2 + ["3D artist"])
+        self.assertEqual(names([{"name": ""}, "engineer", {"name": " ", "about": ""}, {"name": "", "about": "sees the money"}, None, 7]), ["Designer", "Engineer", "Sponsor", "Judge", "7"])  # a row left empty is a judge too
+        self.assertEqual([names(x) for x in ("0", "", " , ", None, 5, {"name": "x"})], [[]] * 6)
+        self.assertEqual((len(hackathon.JURY), len(names("12")), names("13")[-1]), (hackathon.MOST, 12, "Judge"))
+        for text in ("12", "2 engineers, a doctor", "Judge: x\n3 nurses"):
+            self.assertEqual(hackathon.jury(hackathon.jury(text)), hackathon.jury(text))  # what is kept reads the same the next time
+
+    def test_the_jury_belongs_to_the_event(self):
+        ends = time.time() + 9000
+        hackathon.save(self.root, {"name": "HackX", "ends": ends, "team": "A nurse"})
+        self.assertEqual(hackathon.seat(self.root, "a doctor, an engineer")["name"], "HackX")
+        e = hackathon.event(self.root)
+        self.assertEqual(([j["name"] for j in e["judges"]], e["team"], e["ends"]), (["Doctor", "Engineer"], "A nurse", ends))
+        with self.assertRaisesRegex(ValueError, "more than 12 judges"):
+            hackathon.seat(self.root, "13")
+        self.assertEqual(len(hackathon.event(self.root)["judges"]), 2)
+        self.assertEqual(len(hackathon.tidy({"judges": ["Nurse"] * 40})["judges"]), 12)  # what a model found, or what is in the file, is only cut
+        said = hackathon.brief(e)
+        self.assertIn("Who judges it:\n- Doctor\n- Engineer: what really works", said)
+        self.assertEqual(hackathon.seat(self.root, "0")["judges"], [])
+        self.assertNotIn("Who judges", hackathon.brief(hackathon.event(self.root)))
+        self.assertEqual((hackathon.told(hackathon.EMPTY), hackathon.told({**hackathon.EMPTY, "judges": hackathon.jury("1")})), (False, True))
+
     def test_how_a_project_is_started(self):
         start = lambda **d: hackathon.tidy_start({"start": "npm run dev", **d})
         for given, kept in (("localhost:3000", "http://localhost:3000"), ("http://127.0.0.1:8000/x/", "http://127.0.0.1:8000"), ("http://0.0.0.0:5000", "http://localhost:5000"), ("https://localhost", "https://localhost:443"),
@@ -3669,7 +3716,7 @@ class CoachTests(Base):
             self.assertEqual((self.git("status", "--porcelain"), self.git("worktree", "list"), [*(self.root / ".agentos" / "checks").glob("*")]), ("", before, []))
 
     def test_reading_what_an_event_says(self):
-        facts = {"name": "HackNight", "ends": "24h", "demo": 2, "judged_on": [{"name": "Wow", "weight": 60, "about": ""}, {"name": "Tech", "weight": 40, "about": "how hard"}], "prizes": [{"name": "Maps", "about": "use maps"}],
+        facts = {"name": "HackNight", "ends": "24h", "demo": 2, "judged_on": [{"name": "Wow", "weight": 60, "about": ""}, {"name": "Tech", "weight": 40, "about": "how hard"}], "judges": [], "prizes": [{"name": "Maps", "about": "use maps"}],
                  "rules": "Teams of four", "ai": "Say so", "submit": ["A video"]}
         self.replies(facts=[facts, {**facts, "ends": "Sunday noon"}, {**facts, "prizes": 3, "submit": None, "judged_on": "Wow 60"}])
         read = lambda text: self.coach(lambda *a: coach.read(a[0], a[1], text, a[2]))
@@ -3679,6 +3726,20 @@ class CoachTests(Base):
         self.assertEqual(hackathon.event(self.root), hackathon.EMPTY)  # someone has to look at it first
         self.assertEqual(read("x")["ends"], 0)  # a time nobody can understand is left out, the rest isn't
         self.assertEqual([c["name"] for c in read("x")["criteria"]], ["Wow"])
+
+    def test_reading_who_judges(self):
+        facts = lambda *judges: {"name": "HackNight", "ends": "24h", "demo": 2, "judged_on": [], "judges": [*judges], "prizes": [], "rules": "", "ai": "", "submit": []}
+        self.replies(facts=[facts({"name": "heart surgeon", "about": "is it safe"}, {"name": "", "about": ""}), facts(), facts(), facts(*[{"name": "", "about": ""}] * 30)])
+        read = lambda: self.coach(lambda *a: coach.read(a[0], a[1], "x", a[2]))
+        self.assertEqual([(j["name"], bool(j["about"])) for j in read()["judges"]], [("Heart surgeon", True), ("Engineer", True)])
+        hackathon.save(self.root, {"name": "HackNight", "ends": time.time() + 9000, "team": "A nurse", "judges": "a doctor"})
+        d = read()  # the page doesn't say, so what someone said holds
+        self.assertEqual(([j["name"] for j in d["judges"]], d["team"]), (["Doctor"], "A nurse"))
+        e = hackathon.event(self.root)
+        hackathon.update(self.root, event={**e, "ends": time.time() - 60})
+        d = read()  # but not for the next event
+        self.assertEqual((d["judges"], d["team"]), ([], ""))
+        self.assertEqual(len(read()["judges"]), 12)
 
     def test_reading_the_page_of_an_event(self):
         pages = {"/": ("text/html; charset=utf-8", "<html><head><title>t</title><style>p{}</style></head><body><script>var x</script><h1>Prizes</h1><p>5000 &euro; for the <b>best</b> one</p>" + "<p>and so on</p>" * 30),
@@ -3740,7 +3801,8 @@ class CoachTests(Base):
         d = self.coach(coach.judge)
         self.assertEqual(({m["name"]: (m["score"], m["low"], m["high"]) for m in d["marks"]}, d["total"]), ({"Wow": (6, 4, 8), "Tech": (6, 4, 10)}, 60))
         self.assertEqual((d["questions"], [(t["what"], t["criterion"]) for t in d["todo"]], d["says"], d["usual"], d["seen"]), (["Who needs it?"], [("Fill the list first", "Wow"), ("Name it", "")], "Nearly there.", False, False))
-        self.assertEqual((sorted(j["as"] for j in d["judges"]), len({j["agent"] for j in d["judges"]})), (["a designer", "a sponsor", "an engineer"], 3))
+        self.assertEqual((sorted(j["as"] for j in d["judges"]), len({j["agent"] for j in d["judges"]})), (["Designer", "Engineer", "Sponsor"], 3))
+        self.assertEqual((d["jury"], d["heard"]), (hackathon.THREE, False))
         self.assertIn("1. Fill the list first (it gains)", hackathon.goal(d["todo"]))
         self.assertEqual((d["sha"], hackathon.load(self.root)["judged"][-1]["total"]), (self.git("rev-parse", "HEAD"), 60))
         shots = self.root / ".agentos" / "rehearsals" / "r1"
@@ -3752,6 +3814,54 @@ class CoachTests(Base):
         self.assertTrue(d["seen"])
         self.assertEqual([t["what"] for t in d["todo"]], ["Fill the list"] * 3)  # nobody put them in order, so that is computed
         self.assertTrue(any("_screenshots/1.png: the start" in c["prompt"] and "gone.png" not in c["prompt"] for c in self.calls()))
+
+    def test_as_many_judges_as_the_event_has(self):
+        hackathon.save(self.root, {"name": "HackX", "criteria": "Wow 60\nTech 40", "demo": 2, "judges": "2 engineers\nheart surgeon\nTeacher: would a class of thirty get it?\nInvestor"})
+        self.commit(app_DOT_py="print(1)")
+        hackathon.update(self.root, kit={"title": "T", "script": [{"seconds": 30, "say": "Meet Ada.", "show": "The start"}, {"seconds": 90, "say": "Done.", "show": "The end"}]})
+        self.jury()
+        said = []
+        d = self.coach(lambda *a: coach.judge(a[0], a[1], said.append))
+        self.assertEqual([j["as"] for j in d["judges"]], ["Engineer", "Engineer", "Heart surgeon", "Teacher", "Investor"])
+        self.assertEqual((d["jury"], d["heard"], d["seen"]), (hackathon.event(self.root)["judges"], True, False))
+        self.assertIn("5 judges look at it", said)
+        self.assertEqual([x.split(" done. ")[0] for x in said if x.endswith(" of 100")], [f"{n} of 5" for n in range(1, 6)])
+        self.assertTrue(any("Teacher: " in x for x in said), said)
+        asked = [c["prompt"] for c in self.calls() if "You are on the jury of a hackathon" in c["prompt"]]
+        self.assertEqual(sorted(p.split("Your speciality: ")[1].split(". ")[0] for p in asked), ["Engineer", "Engineer", "Heart surgeon", "Investor", "Teacher"])
+        for p in asked:
+            self.assertIn("2:00 in all\n\n**0:00** Meet Ada.\n\n*Show: The start*", p)
+            self.assertIn("Go by what they are going to say and show, and think of the 2 minutes", p)
+            self.assertNotIn("Who judges it", p)  # they judge alone
+        self.assertIn("What you look for: would a class of thirty get it? The current", next(p for p in asked if "Teacher" in p))
+        self.assertIn("You know this from your own work", next(p for p in asked if "Heart surgeon" in p))
+        order = next(c["prompt"] for c in self.calls() if "Your project was just judged" in c["prompt"])
+        self.assertTrue(all(x in order for x in ("Heart surgeon, ", "Teacher, ", "Investor, ")))
+        self.assertEqual(len(self.calls()), 6)  # one for each of them, and one that puts it in order
+
+    def test_a_judge_who_makes_no_sense(self):
+        hackathon.save(self.root, {"criteria": "Wow, Tech", "judges": "4"})
+        self.commit(app_DOT_py="print(1)")
+        good = {"marks": [mark("Wow", 5), mark("Tech", 5)], "best": "", "worst": "", "questions": [], "fixes": []}
+        self.replies(jury=[good, {**good, "marks": []}, good, good], todo=[{"todo": [], "says": ""}])
+        d = self.coach(coach.judge)
+        self.assertEqual((len(d["judges"]), len(d["jury"]), d["total"]), (3, 4, 50))
+
+    def test_no_more_at_once_than_allowed(self):
+        room = coach.Room(types.SimpleNamespace(cfg=types.SimpleNamespace(run={"max_agents": 4}), room={"a": 1, "b": 2, "c": 9}.get))
+        here, most = [], []
+
+        async def one(name):
+            async with room.of(name):
+                here.append(name)
+                most.append((len(here), here.count("a"), here.count("b")))
+                await asyncio.sleep(0.01)
+                here.remove(name)
+
+        async def main():
+            await asyncio.gather(*(one(name) for name in "abcabcabcccc"))
+        asyncio.run(asyncio.wait_for(main(), 20))
+        self.assertEqual(([max(x) for x in zip(*most)], len(most), here), ([4, 1, 2], 12, []))
 
     def test_judges_see_what_is_merged_already(self):
         hackathon.save(self.root, {"criteria": "Wow, Tech"})
@@ -4051,6 +4161,11 @@ class BoothTests(Base):
                   {"op": "save", "event": {"ends": "never"}}, {"op": "keep", "kit": {"title": "x"}}):
             self.refused(400, bo, "/api/hackathon", body=d)
         self.assertIsNone(hackathon.load(self.root)["start"])
+        d = self.do(bo, op="jury", judges=[{"name": "Doctor", "about": "is it safe"}, {"name": "", "about": ""}])  # anyone on the team can know who judges
+        self.assertEqual(([j["name"] for j in d["jury"]], d["event"]["name"], d["event"]["judges"] == d["jury"]), (["Doctor", "Engineer"], "HackX", True))
+        self.refused(400, bo, "/api/hackathon", body={"op": "jury", "judges": [{"name": "x"}] * 13})
+        self.refused(403, watcher, "/api/hackathon", body={"op": "jury", "judges": []})
+        self.assertEqual((self.do(bo, op="jury", judges=[])["jury"], len(self.call(bo, "/api/hackathon")["kinds"])), (hackathon.THREE, 12))
         self.assertTrue(self.do(dash.url, op="start", start={"start": "true"})["start"]["ok"])
         self.do(bo, op="rehearse")  # the host has seen the command, so now they may
         self.assertTrue(self.over(bo)["demo"]["ok"])
@@ -4064,7 +4179,7 @@ class BoothTests(Base):
         self.assertNotIn("event", self.call(dash.url, "/api/state"))
 
     def test_from_an_idea_to_the_pitch(self):
-        CoachTests.jury(self, facts=[{"name": "HackX", "ends": "20h", "demo": 2, "judged_on": [{"name": "Wow", "weight": 0, "about": ""}, {"name": "Tech", "weight": 0, "about": ""}], "prizes": [], "rules": "", "ai": "", "submit": ["A video"]}],
+        CoachTests.jury(self, facts=[{"name": "HackX", "ends": "20h", "demo": 2, "judged_on": [{"name": "Wow", "weight": 0, "about": ""}, {"name": "Tech", "weight": 0, "about": ""}], "judges": [], "prizes": [], "rules": "", "ai": "", "submit": ["A video"]}],
                         ideas=[{"ideas": [CoachTests.IDEA]}], choice=[{"picked": [{"number": 1, "score": 80, "why": "new", "better": ""}]}],
                         kit=[{"title": "T", "tagline": "", "story": "", "built_with": [], "script": [{"seconds": 5, "say": "Hi", "show": ""}], "backup": "", "asked": [], "missing": []}])
         dash = self.dashboard([])
@@ -4086,6 +4201,11 @@ class BoothTests(Base):
         d = self.over(me)
         self.assertEqual((d["judged"]["now"], d["scores"][-1][1], d["next"]["part"]), (True, d["judged"]["total"], "judges"))
         self.assertIn("Fill the list first", d["judged"]["goal"])
+        self.assertEqual((d["judged"]["same"], d["others"]), (True, False))
+        self.assertFalse(self.do(me, op="jury", judges="a doctor")["judged"]["same"])
+        self.do(me, op="judge")
+        d = self.over(me)
+        self.assertEqual((d["judged"]["same"], d["others"], len(d["scores"])), (True, True, 2))  # not to be compared with the score before
         self.do(me, op="kit")
         d = self.over(me)
         self.assertEqual((d["kit"]["submission"], d["kit"]["now"]), ("# T\n", True))
@@ -4204,6 +4324,16 @@ class BoothTests(Base):
         CoachTests.jury(self)
         code, out = cli("judges")
         self.assertEqual((code, "60 of 100" in out, "1. Fill the list first" in out), (0, True, True), out)
+        code, out = cli("--jury", "2 engineers, a doctor", "--jury", "Teacher: would a class get it")
+        self.assertEqual((code, "Engineer, Engineer, Doctor, Teacher" in out), (0, True), out)
+        self.assertEqual((hackathon.event(self.root)["name"], hackathon.event(self.root)["judges"][-1]), ("HackX", {"name": "Teacher", "about": "would a class get it"}))
+        code, out = cli("--judges", "2", "judges")
+        self.assertEqual((code, "from other judges" in out, "Engineer (" in out, "Sponsor (" in out), (0, True, True, False), out)
+        for wrong, why in ((("--jury", "13"), "more than 12 judges"), (("judges", "5"), 'agentos hackathon --jury "5" judges')):
+            code, out = cli(*wrong)
+            self.assertEqual((code, why in out), (1, True), out)
+        code, out = cli("--jury", "0")
+        self.assertEqual((code, "an engineer, a designer and a sponsor" in out, hackathon.event(self.root)["judges"]), (0, True, []), out)
         code, out = cli("rehearse", "--start", "echo fine")
         self.assertEqual((code, "runs through" in out), (0, True), out)
         code, out = cli("rehearse", "--start", "exit 4")
