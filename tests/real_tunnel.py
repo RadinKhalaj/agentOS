@@ -1,10 +1,12 @@
 """Open a real Cloudflare tunnel over TCP and load the page through it, then share again and see that the address is another one.
 Needs cloudflared and an open network."""
 import json
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -51,6 +53,28 @@ def facts(host):
     except (urllib.error.URLError, OSError) as e:
         print("without asking for the name:", e)
     print("cloudflared", subprocess.run(["cloudflared", "--version"], capture_output=True, text=True).stdout.strip())
+    print("AgentOS's cloudflared is", "running" if dash.share.tunnel and dash.share.tunnel.poll() is None else "NOT running", dash.share.state["mode"], dash.share.state["error"])
+
+
+def alone(*options):
+    """The same with nothing of AgentOS in it: cloudflared by itself, in front of Python's own web server."""
+    site = subprocess.Popen([sys.executable, "-m", "http.server", "8123", "--bind", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with tempfile.TemporaryFile("w+") as log:
+        p = subprocess.Popen(["cloudflared", "tunnel", "--no-autoupdate", *options, "--url", "http://127.0.0.1:8123"], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        try:
+            for _ in range(30):
+                time.sleep(2)
+                log.seek(0)
+                said = log.read()
+                if (m := re.search(r"https://([a-z0-9-]+\.trycloudflare\.com)", said)) and "Registered tunnel connection" in said and ask_cloudflare(m[1]):
+                    print("cloudflared without AgentOS", *options, "gets a name that works:", m[1])
+                    return
+            print("cloudflared without AgentOS", *options, "gets no name that works either. It says:\n" + said)
+        finally:
+            p.kill()
+            site.kill()
+            p.wait()
+            site.wait()
 
 
 def load(address):
@@ -81,6 +105,8 @@ try:
             break
         dash.share.stop()
     else:
+        alone("--protocol", "http2")
+        alone()
         raise SystemExit("none of three tunnels led to the page")
     assert b"AgentOS" in page
     print("a tunnel over TCP works")
