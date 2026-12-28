@@ -1912,6 +1912,22 @@ class AdapterTests(Base):
         r = asyncio.run(run_agent(a, Turn("hello {model}", self.root), lambda *a: None))
         self.assertEqual((r.ok, r.text), (True, "hello {model}\ndone"))
 
+    def test_nothing_gets_away_before_it_is_in_a_group(self):
+        port = free_port()
+        p = subprocess.Popen([*system.shell(), f"( {serving(self.tmp, port)}\n) 2>&1"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **system.Group.SPAWN)
+        time.sleep(2)  # as if this computer was very busy just now
+        group, there, until = system.Group(p.pid), lambda: rehearse.answers(f"http://127.0.0.1:{port}"), time.time() + 40
+        try:
+            while not there() and time.time() < until:
+                time.sleep(0.05)
+            self.assertTrue(there())
+        finally:
+            group.end()
+        p.wait(10)
+        while not system.WINDOWS and there() and time.time() < until:  # there, it's over when `end` is
+            time.sleep(0.05)
+        self.assertFalse(there())
+
     def test_leftover_background_process_does_not_hang_us(self):
         start = time.time()
         ok, out = asyncio.run(run_shell("sleep 40 & echo hi", self.root))

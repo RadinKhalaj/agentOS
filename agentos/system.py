@@ -175,7 +175,13 @@ if WINDOWS:
     _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-    _PROCESS_SET_QUOTA_AND_TERMINATE = 0x0100 | 0x0001
+    _k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+    _nt = ctypes.WinDLL("ntdll")
+    _nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    _PROCESS_RIGHTS = 0x0100 | 0x0001 | 0x0800  # set quota and terminate, which a job needs, and suspend or resume
+
+    class _JobCounts(ctypes.Structure):  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        _fields_ = [("times", ctypes.c_int64 * 4), ("faults", wintypes.DWORD), ("total", wintypes.DWORD), ("active", wintypes.DWORD), ("ended", wintypes.DWORD)]
 
     class _JobLimits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
         _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
@@ -188,9 +194,10 @@ if WINDOWS:
 
 
 class Group:
-    """A process and everything it starts, so all of it can be stopped together."""
+    """A process and everything it starts, so all of it can be stopped together. Make one right after starting something with SPAWN:
+    on Windows it waits until then. Git's bash starts another at once, and that one would go on running if it was there before the group."""
 
-    SPAWN = {"creationflags": 0x00000200} if WINDOWS else {"start_new_session": True}  # new process group
+    SPAWN = {"creationflags": 0x00000200 | 0x00000004} if WINDOWS else {"start_new_session": True}  # new process group, suspended
 
     notes: Path | None = None  # where to write down what is running, so a later start can clean up after a crash
 
@@ -209,9 +216,10 @@ class Group:
             self.job = _k32.CreateJobObjectW(None, None)
             limits = _JobLimits(LimitFlags=0x2000)  # end them all if we disappear, e.g. the window is closed
             _k32.SetInformationJobObject(self.job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-            handle = _k32.OpenProcess(_PROCESS_SET_QUOTA_AND_TERMINATE, False, pid)
+            handle = _k32.OpenProcess(_PROCESS_RIGHTS, False, pid)
             if handle:
                 _k32.AssignProcessToJobObject(self.job, handle)
+                _nt.NtResumeProcess(handle)
                 _k32.CloseHandle(handle)
 
     def ask(self) -> None:
@@ -228,6 +236,9 @@ class Group:
                 self.note.unlink(missing_ok=True)
         elif self.job:
             _k32.TerminateJobObject(self.job, 1)
+            counts, until = _JobCounts(), time.monotonic() + 2  # they are told to end, and hold ports and files until they have
+            while _k32.QueryInformationJobObject(self.job, 1, ctypes.byref(counts), ctypes.sizeof(counts), None) and counts.active and time.monotonic() < until:
+                time.sleep(0.01)
             _k32.CloseHandle(self.job)
             self.job = None
 
