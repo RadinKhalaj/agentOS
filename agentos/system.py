@@ -180,8 +180,11 @@ if WINDOWS:
     _nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
     _PROCESS_RIGHTS = 0x0100 | 0x0001 | 0x0800  # set quota and terminate, which a job needs, and suspend or resume
 
-    class _JobCounts(ctypes.Structure):  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
-        _fields_ = [("times", ctypes.c_int64 * 4), ("faults", wintypes.DWORD), ("total", wintypes.DWORD), ("active", wintypes.DWORD), ("ended", wintypes.DWORD)]
+    _k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    _SYNCHRONIZE = 0x00100000
+
+    class _JobList(ctypes.Structure):  # JOBOBJECT_BASIC_PROCESS_ID_LIST
+        _fields_ = [("all", wintypes.DWORD), ("here", wintypes.DWORD), ("pids", ctypes.c_size_t * 1000)]
 
     class _JobLimits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
         _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
@@ -204,6 +207,7 @@ class Group:
     def __init__(self, pid: int):
         self.pid = pid
         self.job = None
+        self.ending: list[int] = []  # on Windows, handles of what was told to end
         self.note = None
         if Group.notes and not WINDOWS:  # Windows ends them by itself, see below
             try:
@@ -225,9 +229,17 @@ class Group:
     def ask(self) -> None:
         """Let it exit by itself. Windows has no such request, so there it is simply ended."""
         if WINDOWS:
-            _k32.TerminateJobObject(self.job, 1)
+            self._terminate()
         else:
             self._signal(signal.SIGTERM)
+
+    def _terminate(self) -> None:
+        if not self.job:  # Windows would take that for our own
+            return
+        seen = _JobList()  # from before, because the job forgets them as soon as they are told
+        _k32.QueryInformationJobObject(self.job, 3, ctypes.byref(seen), ctypes.sizeof(seen), None)
+        self.ending += filter(None, (_k32.OpenProcess(_SYNCHRONIZE, False, pid) for pid in seen.pids[:seen.here]))
+        _k32.TerminateJobObject(self.job, 1)
 
     def end(self) -> None:
         if not WINDOWS:
@@ -235,10 +247,12 @@ class Group:
             if self.note:
                 self.note.unlink(missing_ok=True)
         elif self.job:
-            _k32.TerminateJobObject(self.job, 1)
-            counts, until = _JobCounts(), time.monotonic() + 2  # they are told to end, and hold ports and files until they have
-            while _k32.QueryInformationJobObject(self.job, 1, ctypes.byref(counts), ctypes.sizeof(counts), None) and counts.active and time.monotonic() < until:
-                time.sleep(0.01)
+            self._terminate()
+            until = time.monotonic() + 2  # they hold ports and files until they have really ended
+            for handle in self.ending:
+                _k32.WaitForSingleObject(handle, max(0, int((until - time.monotonic()) * 1000)))
+                _k32.CloseHandle(handle)
+            self.ending = []
             _k32.CloseHandle(self.job)
             self.job = None
 

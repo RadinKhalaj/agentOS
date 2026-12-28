@@ -1926,7 +1926,7 @@ class AdapterTests(Base):
         p.wait(10)
         while not system.WINDOWS and there() and time.time() < until:  # there, it's over when `end` is
             time.sleep(0.05)
-        self.assertFalse(there())
+        silent(self, port)
 
     def test_leftover_background_process_does_not_hang_us(self):
         start = time.time()
@@ -3935,6 +3935,16 @@ def free_port():
         return s.getsockname()[1]
 
 
+def silent(test, port):
+    """Nothing answers there any more. If something does, say for how long, which tells one that ends slowly from one that got away."""
+    began, last = time.time(), 0.0
+    while rehearse.answers(f"http://127.0.0.1:{port}") and last < 10:
+        last = time.time() - began
+        time.sleep(0.01)
+    who = subprocess.run(["netstat", "-ano"], capture_output=True, text=True).stdout if last and system.WINDOWS else ""
+    test.assertEqual(last, 0, f"still answers after {last:.2f} s\n" + "\n".join(x for x in who.splitlines() if f":{port} " in x))
+
+
 SERVE = """import http.server, os, socketserver, sys, threading, time
 
 
@@ -4283,7 +4293,7 @@ class BoothTests(Base):
             self.do(dash.url, op="offline")
             while self.call(dash.url, "/api/hackathon")["online"] and time.time() < until:
                 time.sleep(0.05)
-        self.assertFalse(rehearse.answers(f"http://127.0.0.1:{port}"))
+        silent(self, port)
 
     def test_pictures(self):
         self.commit(app_DOT_py="1")
