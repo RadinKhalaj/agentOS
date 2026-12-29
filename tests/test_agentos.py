@@ -2400,6 +2400,112 @@ class ReviewGateTests(Base):
         s = self.go(self.make())
         self.assertEqual(s["status"], "done", s["tasks"][0]["error"])
 
+    def test_worker_cannot_weaken_the_tests(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
+                     tests=[tests("t.sh", "echo 'SH: echo true > t.sh'; false")])
+        s = self.go(self.make(max_revisions=1, max_handovers=0))
+        self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
+
+    def test_test_files_cannot_escape_or_overwrite(self):
+        bad = [tests(p, "x") for p in ("../out.sh", "a.txt")]
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[*bad, tests("ok.sh", "true")])
+        self.assertEqual(self.go(self.make())["status"], "done")
+        self.assertEqual((self.root / "a.txt").read_text(), "1\n")
+        names = ["/etc/x", "../x", ".git/hooks/x", ".GIT/x", "C:/x", "C:x", "a\\b", "", ".env"]
+        if not system.WINDOWS:  # needs a privilege there
+            (self.root / "link").symlink_to(self.tmp)
+            names.append("link/x")
+        for name in names:
+            with self.assertRaises(ValueError):
+                g.safe_new_file(self.root, name)
+
+    def test_nothing_merges_without_the_orchestrator(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; echo 'Not logged in' > $FAKE/claude.fail", "astra"))])
+        orch = self.make()
+        orch.cfg.orchestrator.update(agent="opus", fallback=[])
+        s = self.go(orch)
+        self.assertEqual((s["status"], s["landed"], s["tasks"][0]["status"]), ("failed", "", "failed"))
+        self.assertTrue(s["tasks"][0]["kept_branch"])
+        self.assertFalse((self.root / "a.txt").exists())
+
+    def test_waits_for_a_rate_limited_orchestrator(self):
+        limit = "echo 'usage limit' > $FAKE/claude.fail"
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "astra", verify=limit))])
+        orch = self.make()
+        orch.cfg.orchestrator.update(agent="opus", fallback=[])
+        with mock.patch("agentos.orchestrator.COOLDOWN", 1):
+            def lift(ev):  # the limit lifts while we wait
+                if "waiting" in ev["text"]:
+                    (self.fake / "claude.fail").unlink()
+            orch.on_event = lift
+            s = self.go(orch)
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
+
+    def test_integration_tests_guard_the_combined_result(self):
+        two = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
+        for script, status in (("test -f a.txt && test -f b.txt", "done"), ("false", "partial")):
+            with self.subTest(status):
+                for f in self.fake.iterdir():
+                    f.unlink()
+                self.replies(plan=[two], tests=[NO_TESTS, NO_TESTS, tests(f"{status}.sh", script)], review=[OK], final=[DONE])
+                s = self.go(self.make())
+                self.assertEqual((s["status"], bool(s["landed"])), (status, status == "done"))
+                self.assertIs(s["integration"]["tests"]["passed"], status == "done")
+                self.assertEqual(f"{status}.sh" in self.git("ls-files"), status == "done")
+                time.sleep(1)
+                two = plan(task("c", "SH: echo 1 > c.txt"), task("d", "SH: echo 1 > d.txt"))
+
+    def test_push_is_blocked_until_approved(self):
+        bare = self.tmp / "remote.git"
+        self.git("init", "-q", "--bare", str(bare))
+        self.git("remote", "add", "origin", str(bare))
+        self.assertEqual(g.install_hook(self.root, "pre-push"), "installed")
+
+        def push():
+            p = subprocess.run(["git", "push", "-q", "origin", "main"], cwd=self.root, capture_output=True,
+                               encoding="utf-8")
+            return p.returncode == 0, p.stdout + p.stderr
+
+        # A finished run has been approved as a whole, so it goes straight through.
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        self.assertEqual(self.go(self.make())["status"], "done")
+        before = len(self.calls())
+        self.assertEqual(push(), (True, ""))
+        self.assertEqual(len(self.calls()), before)
+
+        # A commit made by hand hasn't been.
+        (self.root / "mine.txt").write_text("x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "By hand")
+        self.replies(review=[{"verdict": "revise", "feedback": "it leaks a key", "decisions": [], "talk_with": [], "fixer": ""}], tests=[tests("t.sh", "test -f mine.txt")])
+        ok, text = push()
+        self.assertFalse(ok)
+        self.assertIn("it leaks a key", text)
+        self.assertNotIn("By hand", self.git("log", "--format=%s", "main", cwd=bare))
+        self.replies(review=[OK])
+        ok, text = push()
+        self.assertTrue(ok, text)
+        self.assertIn("By hand", self.git("log", "--format=%s", "main", cwd=bare))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+        # With no orchestrator to ask, it stays closed.
+        self.git("commit", "-q", "--allow-empty", "-m", "Another")
+        for cli in ("claude", "codex", "gemini", "grok"):
+            (self.fake / f"{cli}.fail").write_text("usage limit")
+        ok, text = push()
+        self.assertFalse(ok)
+        self.assertIn("could not be checked", text)
+
+    def test_pushed_refs(self):
+        z = "0" * 40
+        self.assertEqual(pushed([f"refs/heads/x abc refs/heads/x {z}", f"(delete) {z} refs/heads/y def"]), [("abc", "x")])
+
+
+class OwnTestsTests(Base):
+    """The tests that the orchestrator writes, and what its reviews decide."""
+
     def test_what_a_review_decides_about_an_open_point_holds_for_everyone_after_it(self):
         once = lambda way: [{"title": "Empty names", "decision": f"They are {way}", "why": "the spec doesn't say"}]
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))], tests=[tests("a.sh", "true"), tests("b.sh", "true"), tests("c.sh", "true")],
@@ -2408,12 +2514,6 @@ class ReviewGateTests(Base):
         self.assertEqual((s["status"], [d["decision"] for d in s["decisions"]]), ("done", ["They are skipped"]))  # the later one takes its place
         told = [c["prompt"] for c in self.calls() if "Empty names: They are refused" in c["prompt"]]
         self.assertEqual([sum(words in p for p in told) for words in ("Design the tests that decide", "reviewing one agent's work", "The current directory has the combined")], [2, 1, 1])
-
-    def test_worker_cannot_weaken_the_tests(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
-                     tests=[tests("t.sh", "echo 'SH: echo true > t.sh'; false")])
-        s = self.go(self.make(max_revisions=1, max_handovers=0))
-        self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
 
     def test_a_review_is_told_whose_tests_they_are_and_when_nothing_has_changed(self):
         """Else it can ask for its own tests to be deleted, again and again, while they are put back every time."""
@@ -2425,13 +2525,6 @@ class ReviewGateTests(Base):
         told = [c["prompt"] for c in self.calls() if "reviewing one agent's work" in c["prompt"]]
         self.assertEqual(["exactly the same as when you wrote the last of these" in p for p in told], [False, True, False])
         self.assertEqual(["Files: t.sh. AgentOS puts them there before every run and merges them with the work." in p for p in told], [True] * 3)
-
-    def test_wrong_tests_are_corrected_without_blaming_the_worker(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("bad.sh", "false"), tests("good.sh", "true")],
-                     review=[{"verdict": "fix_tests", "feedback": "too strict", "decisions": [], "talk_with": [], "fixer": ""}, OK])
-        s = self.go(self.make())
-        self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0))
-        self.assertEqual(self.git("ls-files").split(), ["a.txt", "good.sh"])
 
     def test_tests_that_were_written_but_not_named_are_found(self):
         unnamed = {**tests("tests/a.sh", ""), "files": []}
@@ -2500,6 +2593,37 @@ class ReviewGateTests(Base):
                                 (str(self.tmp / "elsewhere"), "", "not a path inside"), ("half.txt", "\ud800", "surrogates")):
             with self.assertRaisesRegex(ValueError, why):
                 g.written(self.root, [(name, text)])
+
+    def test_an_answer_that_leads_nowhere_is_asked_once_more(self):
+        asked = lambda: [c["prompt"].partition("# Your last answer")[2] for c in self.calls() if "Every task has finished or stopped" in c["prompt"]]
+        for n, (verify, first, why) in enumerate((("", {"done": False}, "not done, but gave nobody anything to do"), ("test -f more1.txt", {}, "done, although the checks above fail"), ("", {"done": False}, ""))):
+            for f in [f for kind in ("call", "plan", "final") for f in self.fake.glob(f"{kind}.*")]:
+                f.unlink()
+            repair = [{**DONE, "done": False, "tasks": [task("b", f"SH: echo 1 > more{n}.txt")]}, DONE] if why else []
+            self.replies(plan=[plan(task("a", f"SH: echo 1 > a{n}.txt"), verify=verify)], final=[{**DONE, **first, "summary": "the rest will come later"}, *repair])
+            s = self.go(self.make())
+            if why:
+                self.assertEqual((s["status"], [t["id"] for t in s["tasks"]], [bool(x) for x in asked()]), ("done", ["a", "b"], [False, True, False]))
+                for text in (why, "add the tasks", "the rest will come later"):
+                    self.assertIn(text, asked()[1])
+            else:  # but not for ever
+                self.assertEqual((s["status"], len(asked())), ("partial", 2))
+
+    def test_a_single_follow_up_needs_no_tests_of_how_things_fit(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], final=[{**DONE, "done": False, **staffed([task("b", "SH: test -f a.txt && echo 1 > b.txt")])}, DONE])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], s["integration"]), ("done", ["done", "done"], None))
+
+
+class CorrectionTests(Base):
+    """When one of these tests or a check is wrong itself."""
+
+    def test_wrong_tests_are_corrected_without_blaming_the_worker(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("bad.sh", "false"), tests("good.sh", "true")],
+                     review=[{"verdict": "fix_tests", "feedback": "too strict", "decisions": [], "talk_with": [], "fixer": ""}, OK])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0))
+        self.assertEqual(self.git("ls-files").split(), ["a.txt", "good.sh"])
 
     def test_a_check_that_is_wrong_itself_is_corrected(self):
         """The orchestrator wrote it before there was anything to try it on. When it fails again, it looks at both sides."""
@@ -2571,42 +2695,6 @@ class ReviewGateTests(Base):
         s = self.go(self.make(max_revisions=1, max_handovers=0))
         self.assertEqual(([x["status"] for x in s["tasks"]], stored().strip(), self.git("show", f"{s['integ']}:all.sh") if not s["landed"] else self.git("show", "HEAD:all.sh")), (["done", "done", "failed"], wants(1), wants(1)))
 
-    def test_test_files_cannot_escape_or_overwrite(self):
-        bad = [tests(p, "x") for p in ("../out.sh", "a.txt")]
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[*bad, tests("ok.sh", "true")])
-        self.assertEqual(self.go(self.make())["status"], "done")
-        self.assertEqual((self.root / "a.txt").read_text(), "1\n")
-        names = ["/etc/x", "../x", ".git/hooks/x", ".GIT/x", "C:/x", "C:x", "a\\b", "", ".env"]
-        if not system.WINDOWS:  # needs a privilege there
-            (self.root / "link").symlink_to(self.tmp)
-            names.append("link/x")
-        for name in names:
-            with self.assertRaises(ValueError):
-                g.safe_new_file(self.root, name)
-
-    def test_nothing_merges_without_the_orchestrator(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; echo 'Not logged in' > $FAKE/claude.fail", "astra"))])
-        orch = self.make()
-        orch.cfg.orchestrator.update(agent="opus", fallback=[])
-        s = self.go(orch)
-        self.assertEqual((s["status"], s["landed"], s["tasks"][0]["status"]), ("failed", "", "failed"))
-        self.assertTrue(s["tasks"][0]["kept_branch"])
-        self.assertFalse((self.root / "a.txt").exists())
-
-    def test_waits_for_a_rate_limited_orchestrator(self):
-        limit = "echo 'usage limit' > $FAKE/claude.fail"
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "astra", verify=limit))])
-        orch = self.make()
-        orch.cfg.orchestrator.update(agent="opus", fallback=[])
-        with mock.patch("agentos.orchestrator.COOLDOWN", 1):
-            def lift(ev):  # the limit lifts while we wait
-                if "waiting" in ev["text"]:
-                    (self.fake / "claude.fail").unlink()
-            orch.on_event = lift
-            s = self.go(orch)
-        self.assertEqual(s["status"], "done", s["error"])
-        self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
-
     def test_wrong_project_check_is_corrected_unless_it_is_the_users(self):
         final = {"found": [], "done": False, "summary": "the check is wrong", "decisions": [], "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
         for mine, status in (("", "done"), ("false", "partial")):
@@ -2628,40 +2716,6 @@ class ReviewGateTests(Base):
         s = self.go(self.make())
         self.assertEqual((s["status"], s["round"], s["plan"]["verify"], [t["id"] for t in s["tasks"]]), ("done", 1, "test -f b.txt", ["a", "b"]))
 
-    def test_an_answer_that_leads_nowhere_is_asked_once_more(self):
-        asked = lambda: [c["prompt"].partition("# Your last answer")[2] for c in self.calls() if "Every task has finished or stopped" in c["prompt"]]
-        for n, (verify, first, why) in enumerate((("", {"done": False}, "not done, but gave nobody anything to do"), ("test -f more1.txt", {}, "done, although the checks above fail"), ("", {"done": False}, ""))):
-            for f in [f for kind in ("call", "plan", "final") for f in self.fake.glob(f"{kind}.*")]:
-                f.unlink()
-            repair = [{**DONE, "done": False, "tasks": [task("b", f"SH: echo 1 > more{n}.txt")]}, DONE] if why else []
-            self.replies(plan=[plan(task("a", f"SH: echo 1 > a{n}.txt"), verify=verify)], final=[{**DONE, **first, "summary": "the rest will come later"}, *repair])
-            s = self.go(self.make())
-            if why:
-                self.assertEqual((s["status"], [t["id"] for t in s["tasks"]], [bool(x) for x in asked()]), ("done", ["a", "b"], [False, True, False]))
-                for text in (why, "add the tasks", "the rest will come later"):
-                    self.assertIn(text, asked()[1])
-            else:  # but not for ever
-                self.assertEqual((s["status"], len(asked())), ("partial", 2))
-
-    def test_integration_tests_guard_the_combined_result(self):
-        two = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
-        for script, status in (("test -f a.txt && test -f b.txt", "done"), ("false", "partial")):
-            with self.subTest(status):
-                for f in self.fake.iterdir():
-                    f.unlink()
-                self.replies(plan=[two], tests=[NO_TESTS, NO_TESTS, tests(f"{status}.sh", script)], review=[OK], final=[DONE])
-                s = self.go(self.make())
-                self.assertEqual((s["status"], bool(s["landed"])), (status, status == "done"))
-                self.assertIs(s["integration"]["tests"]["passed"], status == "done")
-                self.assertEqual(f"{status}.sh" in self.git("ls-files"), status == "done")
-                time.sleep(1)
-                two = plan(task("c", "SH: echo 1 > c.txt"), task("d", "SH: echo 1 > d.txt"))
-
-    def test_a_single_follow_up_needs_no_tests_of_how_things_fit(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], final=[{**DONE, "done": False, **staffed([task("b", "SH: test -f a.txt && echo 1 > b.txt")])}, DONE])
-        s = self.go(self.make())
-        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], s["integration"]), ("done", ["done", "done"], None))
-
     def test_wrong_integration_tests_are_corrected_together_with_a_follow_up(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], tests=[NO_TESTS, NO_TESTS, tests("all.sh", "false"), NO_TESTS],
                      mend=[{"SH": "echo 'test -f c.txt' > all.sh", "commands": [], "summary": "It has to look for c."}],
@@ -2676,7 +2730,7 @@ class ReviewGateTests(Base):
         change, wrong = {**DONE, "done": False, **staffed([task("c", "SH: echo 2 > a.txt")])}, {**DONE, "done": False, "fix_tests": "a.sh still wants a 1"}
         stored = lambda: json.loads((self.store.path / "tests" / "a.json").read_text())[0]["content"].strip()
         mend = {"SH": f"echo '{wants(2)}' > a.sh; echo 3 > a.txt; echo x > junk.txt", "commands": [], "summary": "a is 2 now"}
-        one, two = plan(task("a", "SH: echo 1 > a.txt")), plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
+        one, two = plan(task("a", "SH: echo 1 > a.txt")), plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))
         moved = {"SH": f"echo '{wants(2)}' > a.sh", "commands": [{"command": "sh a.sh", "better": " sh ./a.sh "}, {"command": "sh other.sh", "better": "true"}], "summary": "a is 2 now"}
         for parts, how, command, times in ((two, mend, "sh a.sh", 3), (one, mend, "sh a.sh", 3), (one, moved, "sh ./a.sh", 3)):  # with tests of how things fit, and without
             for f in [*self.fake.glob("*.[0-9]*"), *(self.root / n for n in ("a.txt", "b.txt", "a.sh", "all.sh"))]:
@@ -2703,52 +2757,6 @@ class ReviewGateTests(Base):
         self.assertEqual((s["status"], s["round"], self.git("show", "HEAD:a.sh"), (self.root / "a.txt").read_text()), ("done", 2, "grep 1 a.txt", "1\n"))
         self.assertTrue(any("left them as they are: The goal asks for a 1." in c["prompt"] for c in self.calls()))
         self.assertTrue(any(e["text"] == "its own tests stay as they are: The goal asks for a 1." for e in self.store.events))
-
-    def test_push_is_blocked_until_approved(self):
-        bare = self.tmp / "remote.git"
-        self.git("init", "-q", "--bare", str(bare))
-        self.git("remote", "add", "origin", str(bare))
-        self.assertEqual(g.install_hook(self.root, "pre-push"), "installed")
-
-        def push():
-            p = subprocess.run(["git", "push", "-q", "origin", "main"], cwd=self.root, capture_output=True,
-                               encoding="utf-8")
-            return p.returncode == 0, p.stdout + p.stderr
-
-        # A finished run has been approved as a whole, so it goes straight through.
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
-        self.assertEqual(self.go(self.make())["status"], "done")
-        before = len(self.calls())
-        self.assertEqual(push(), (True, ""))
-        self.assertEqual(len(self.calls()), before)
-
-        # A commit made by hand hasn't been.
-        (self.root / "mine.txt").write_text("x")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "By hand")
-        self.replies(review=[{"verdict": "revise", "feedback": "it leaks a key", "decisions": [], "talk_with": [], "fixer": ""}], tests=[tests("t.sh", "test -f mine.txt")])
-        ok, text = push()
-        self.assertFalse(ok)
-        self.assertIn("it leaks a key", text)
-        self.assertNotIn("By hand", self.git("log", "--format=%s", "main", cwd=bare))
-        self.replies(review=[OK])
-        ok, text = push()
-        self.assertTrue(ok, text)
-        self.assertIn("By hand", self.git("log", "--format=%s", "main", cwd=bare))
-        self.assertEqual(self.git("status", "--porcelain"), "")
-        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
-
-        # With no orchestrator to ask, it stays closed.
-        self.git("commit", "-q", "--allow-empty", "-m", "Another")
-        for cli in ("claude", "codex", "gemini", "grok"):
-            (self.fake / f"{cli}.fail").write_text("usage limit")
-        ok, text = push()
-        self.assertFalse(ok)
-        self.assertIn("could not be checked", text)
-
-    def test_pushed_refs(self):
-        z = "0" * 40
-        self.assertEqual(pushed([f"refs/heads/x abc refs/heads/x {z}", f"(delete) {z} refs/heads/y def"]), [("abc", "x")])
 
 
 class GitTests(Base):
