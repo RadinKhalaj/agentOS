@@ -41,6 +41,7 @@ button { cursor: pointer; }
 .btn.go { background: var(--good); border-color: var(--good); color: var(--ongood); font-weight: 650; }
 
 header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px 22px; padding: 11px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header > .btn { flex: none; white-space: nowrap; } header > [data-out] { display: none; }
 h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark { height: 24px; flex: none; }
 #welcome .mark { height: 92px; margin-bottom: 18px; }
@@ -109,7 +110,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 #look header { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 16px 18px 12px; }
 #look h2 { margin: 0; font-size: 18px; line-height: 1.25; } #look .sub { color: var(--soft); }
 #look .sub { grid-column: 1; } #look header .btn:not(#close) { margin-top: 8px; color: var(--ink); }
-#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .many #tools { flex-direction: row; } .many #tools .btn { padding: 4px 10px; font-size: 13px; }
+#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .many #tools { flex-flow: wrap; max-width: var(--beside, none); } .many #tools .btn { padding: 4px 10px; font-size: 13px; }
 #edit { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 18px 0; border-bottom: 1px solid var(--line); overflow: auto; }
 #edit label { display: grid; gap: 3px; font-size: 12.5px; color: var(--soft); } .wide { grid-column: 1 / -1; }
 #edit :is(input, select, textarea) { width: 100%; color: var(--ink); font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
@@ -176,12 +177,9 @@ button.tick:hover { color: var(--ink); }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: var(--onbad); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
-/* So that the rest fits. */
-@media (max-width: 1400px) { header:has(#yours:not([hidden])) #cost { display: none; } }
-@media (max-width: 1200px) { header { gap: 8px 13px; } #cost, #yours { display: none; } }
-@media (max-width: 1000px) and (min-width: 901px) { #clock { display: none; } }
+@media (max-width: 1200px) { header { gap: 8px 13px; } }
 @media (max-width: 900px) {
-  body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; gap: 8px; padding: 11px 14px; } header > h1 { flex-basis: 55%; } header > .btn { padding: 6px 12px; }
+  body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; gap: 8px; padding: 11px 14px; } header > h1 { flex-basis: 55%; } header > .btn { padding: 6px 12px; } #cost, #yours { display: none; }
   /* The question is in view here, unless something covers it. */
   body:has(:is(#board, #look):not([hidden])) #yours { display: block; position: fixed; z-index: 10; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 11px 20px; box-shadow: 0 8px 28px rgb(0 0 0 / .35); }
   #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
@@ -510,8 +508,19 @@ function timers() {
   top.hidden = !first; if (first) { top.className = hurry(first).trim(); set(top.children[0], passed(first) ? "" : ticking(first)); set(top.children[1], passed(first) ? `The ${called(passed(first))} is deciding` : "to answer"); top.title = `The ${called(first.boss)} asks for another agent. Go to the question` }
   const says = (first && !passed(first) ? ticking(first) + " " : "") + (S.status === "approval" || mine.length ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS"); if (document.title !== says) document.title = says
   if (handed !== whose) { handed = whose; stage() }  // it's somebody else's turn, which the cards show too
+  makeRoom()
 }
 setInterval(() => { if (S && timed().length) timers() }, 250)
+
+/** If the window is too narrow for everything at its top, what matters least leaves first. On a phone it takes several lines instead. */
+let roomFor = ""
+function makeRoom() {
+  const top = document.querySelector("header"), least = ["cost", "clock", "here", "count", "ends", "yours"].map($), now = innerWidth + [...top.children].map(e => e.hidden ? "" : e.id + e.textContent.length).join()
+  if (now === roomFor) return  // looking again each time would make things come and go with the width of a digit
+  roomFor = now; for (const e of least) e.toggleAttribute("data-out", false)
+  if (innerWidth > 900) for (const e of least) { if ($("goal").offsetWidth > 110 && top.scrollWidth <= top.clientWidth) break; e.toggleAttribute("data-out", true) }
+}
+addEventListener("resize", makeRoom)
 /** Another agent, which an orchestrator can't add by itself. */
 function another(a) {
   const m = S.team.find(m => m.id === a.member) || {}, only = leadOf(a.boss).only || [], on = el("select"), hard = el("select"), word = el("input"), yes = el("button", "btn go", "Add it"), no = el("button", "btn", "Don't add it"), own = S.tasks.filter(t => t.owner === m.id), takes = a.takes.map(task).filter(Boolean)

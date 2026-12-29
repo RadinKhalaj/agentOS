@@ -17,7 +17,7 @@ function leadDoes(id) {
   }
   const about = on && (S.asks || []).find(a => a.member && passed(a) === id); if (about) return { tone: "check", what: `decides about the ${name(about.member)}` }
   const quiet = id === headOf() && !crewOf(id).length ? "waiting for reports" : own.length && own.every(t => t.status === "done") ? "its part is merged" : "waiting"
-  return { tone, what: { planning: id === LEAD ? "designing the team" : "waiting for the plan", approval: id === LEAD ? "plan ready" : "ready to start", idle: id === LEAD ? "makes the plan" : leadOf(id).area ? "" : "gets its part from the plan" }[S.status]
+  return { tone, what: { planning: id === LEAD ? "designing the team" : "waiting for the plan", approval: id === LEAD ? "plan ready" : "ready to start", idle: id === LEAD ? "makes the plan" : leadOf(id).area ? "" : $("hall").clientWidth < 640 ? "part from the plan" : "gets its part from the plan" }[S.status]
     ?? (!on ? SAYS[S.status] : whole ? id === chair() ? "testing it all together" : "looking at its part" : talk ? `talking with ${others_(talk, id)}` : tests.length ? `${tests.length} ${kind}` : wanted ? "answering you" : at ? `${at} at work` : quiet) }
 }
 function agentDoes(m) {
@@ -213,7 +213,7 @@ let pen = null
 const long_ = (text, font) => { pen ||= document.createElement("canvas").getContext("2d"); pen.font = font; return pen.measureText(text).width }
 /** Everyone's place in the chart: the lead orchestrator on top, below it the others, each in a box with its own agents, and between two boxes the agents they share. */
 function plot(W, H) {
-  const phone = W < 640, top = headOf(), team = [...crew(), ...hoped()], own = id => team.filter(m => certain(m) && ledBy(m).length === 1 && ledBy(m)[0] === id), shared = team.filter(m => certain(m) && ledBy(m).length > 1), loose = team.filter(m => !certain(m))
+  const phone = W < 640, under = innerWidth > 900 ? 40 : 0 /* the buttons lie on top of it there */, top = headOf(), team = [...crew(), ...hoped()], own = id => team.filter(m => certain(m) && ledBy(m).length === 1 && ledBy(m)[0] === id), shared = team.filter(m => certain(m) && ledBy(m).length > 1), loose = team.filter(m => !certain(m))
   const direct = top && (own(top).length || shared.some(m => ledBy(m).includes(top)))  // the lead orchestrator has agents of its own only if the user wants that
   const cols = inOrder([...heads().filter(i => i !== top), ...direct ? [top] : []], shared), add = editable() && S.status !== "running" && !S.before, rects = {}, boxes = [], adds = [], follow = {}
   let lanes = cols.map((id, i) => shared.filter(m => ledBy(m).length === 2 && ledBy(m).includes(id) && ledBy(m).includes(cols[i + 1]))), foot = shared.filter(m => !lanes.some(l => l.includes(m))), y
@@ -221,15 +221,15 @@ function plot(W, H) {
   for (const id of cols) for (const m of own(id)) follow[m.id] = id
   if (phone) {
     const X = 30, w = W - X - 10, PAD = 8, AH = 50, OH = 56, small = (m, y) => rects[m.id] = { x: X + PAD + 16, y, w: w - 2 * PAD - 16, h: AH }
-    if (top) rects[top] = { x: 10, y: 10, w: W - 20, h: 68 }
-    y = top ? 92 : 50
+    if (top) rects[top] = { x: 10, y: 10 + under, w: W - 20, h: 68 }
+    y = under + (top ? 92 : 50)
     cols.forEach((id, i) => {
       const mine = own(id), h = 2 * PAD + OH + (mine.length ? 4 + mine.length * (AH + 6) : 0) + (add ? 44 : 0); boxes.push({ id, x: X, y, w, h }); rects[anchor(id)] = { x: X + PAD, y: y + PAD, w: w - 2 * PAD, h: OH }
       mine.forEach((m, j) => small(m, y + PAD + OH + 10 + j * (AH + 6))); if (add) adds.push({ id, empty: !mine.length, x: X + PAD + 16, y: y + h - PAD - 36, w: w - 2 * PAD - 16, h: 36 })
       y += h + 10; lanes[i].forEach(m => { small(m, y); y += AH + 10 })
     })
     foot.concat(loose).forEach(m => { small(m, y + 4); y += AH + 8 })
-    return { h: Math.max(H, y + 8), rects, boxes, adds, follow, cols, lanes, foot, loose, top, anchor, phone, tall: false }
+    return { h: Math.max(H, y + 8), rects, boxes, adds, follow, cols, lanes, foot, loose, top, anchor, phone, tall: false, bus: 20 + under }
   }
   const PAD = 10, GAP = 14, STEM = 18, MID = 26, sum = a => a.reduce((x, y) => x + y, 0), below = () => foot.length + loose.length ? 34 : 14
   let OH = 70; y = top ? 126 : 88
@@ -271,7 +271,8 @@ function between(a, b) {
   const right = bx > ax, p = n(right ? a.x + a.w : a.x), q = n(right ? b.x : b.x + b.w), m = n((p + q) / 2); return `M${p} ${ay}C${m} ${ay} ${m} ${by_} ${q} ${by_}`
 }
 function chart() {
-  const hall = $("hall"), W = hall.clientWidth, P = plot(W, hall.clientHeight), { top, cols, anchor, phone } = P, team = [...crew(), ...hoped()], lines = [], links = [], auto = Object.fromEntries(Object.entries(P.rects).map(([id, r]) => [isLead(id) ? seat(id) : id, r]))
+  const hall = $("hall"), W = hall.clientWidth, P = plot(W, hall.clientHeight), { top, cols, anchor, phone } = P; hall.classList.toggle("slim", phone); $("tools").style.setProperty("--beside", top && !phone && innerWidth > 900 ? W / 2 - 152 + "px" : "none")  // beside the lead orchestrator
+  const team = [...crew(), ...hoped()], lines = [], links = [], auto = Object.fromEntries(Object.entries(P.rects).map(([id, r]) => [isLead(id) ? seat(id) : id, r]))
   const how = !!lobby && S.status === "idle", h = Math.max(P.h, lowest(auto) + (how ? phone ? 74 : 50 : 10)), at = {}, mid = r => r.x + r.w / 2, half = r => r.y + r.h / 2
   // Whoever leads agents takes its box and them along.
   const by_ = (r, [x, y]) => ({ ...r, x: r.x + x, y: r.y + y }), shift = id => { const k = id === top ? "own" : seat(id), a = auto[k], b = at[k]; return [b.x - a.x, b.y - a.y] }
@@ -289,7 +290,7 @@ function chart() {
   const drawLead = id => { const x = leadOf(id), d = leadDoes(id), on = onModel(x, modelOf(id)), led = cols.filter(i => i !== top); put(card(seat(id)), at[seat(id)], `boss ${d.tone}${id === top ? " top" : ""}${on ? "" : " vacant"}`)
     const runs = on || "the first one picks its model"; says(seatOf(seat(id)), titled(id), id !== top ? runs : fit([`${runs}, leads ${listed(led.map(tag))}`, `${runs}, leads ${led.length} others`, `leads ${led.length} others`], at[seat(id)].w - 28), d.what, "", x.instructions || "", id === top ? `${runs}, leads the ${listed(led.map(called))}` : undefined) }
   const drawAgent = m => { const d = agentDoes(m), who = certain(m) ? ledBy(m) : [], b = card(m.id); if (!m.asked) set(b.querySelector(".timer"), ""); put(b, at[m.id], d.tone + (S.before ? " before" : m.asked ? " asked" : "") + (P.tight ? " tight" : ""))
-    says(b, m.role, who.length > 1 ? fit([`${d.on}, shared by ${listed(who.map(tag))}`, `${d.on}, shared by ${who.length}`, `shared by ${who.length}`], at[m.id].w - (phone ? 150 : 28)) : who.length ? d.on : fit([`${d.on}, the plan decides who leads it`, "the plan decides who leads it"], at[m.id].w - (phone ? 90 : 28)), d.what + (d.big && !d.done && !S.before ? ` ${d.big}` : ""), P.tall ? d.more : "", m.instructions || "", who.length ? `${d.on}, ${who.length > 1 ? "shared by" : "led by"} the ${listed(who.map(called))}` : undefined); return d }
+    says(b, m.role, who.length > 1 ? fit([`${d.on}, shared by ${listed(who.map(tag))}`, `${d.on}, shared by ${who.length}`, `shared by ${who.length}`], at[m.id].w - (phone ? 130 : 28)) : who.length ? d.on : fit([`${d.on}, the plan decides who leads it`, "the plan decides who leads it"], at[m.id].w - (phone ? 80 : 28)), d.what + (d.big && !d.done && !S.before ? ` ${d.big}` : ""), P.tall ? d.more : "", m.instructions || "", who.length ? `${d.on}, ${who.length > 1 ? "shared by" : "led by"} the ${listed(who.map(called))}` : undefined); return d }
   if (top) drawLead(top)
   boxes.forEach((b, i) => {
     const id = cols[i], a = A(id), mine = team.filter(m => P.follow[m.id] === id), two = !phone && mine.length > 1 && Math.abs(auto[mine[0].id].y - auto[mine[1].id].y) < 1
@@ -297,7 +298,7 @@ function chart() {
     if (id !== top) drawLead(id)
     // From whoever leads them to each orchestrator, or from what makes them equals.
     const chat = top ? id !== top && together(top, id) : talks().some(k => k.members.includes(id) && k.members.filter(isLead).length > 1), T = top && at[seat(top)], free = id === top || still(seat(id)), calm = free && (!T || still(seat(top)))
-    ranks.push([chat, phone ? calm ? bent([[18, T ? T.y + T.h : 34], [18, half(a)], [a.x, half(a)]]) : between(T || { x: 10, y: 8, w: 60, h: 30 }, a)
+    ranks.push([chat, phone ? calm ? bent([[18, T ? T.y + T.h : P.bus + 14], [18, half(a)], [a.x, half(a)]]) : between(T || { x: 10, y: P.bus - 12, w: 60, h: 30 }, a)
       : calm ? bent([...T ? [[mid(T), T.y + T.h], [mid(T), P.bus]] : [[W / 2, P.bus]], [mid(a), P.bus], [mid(a), a.y]]) : between(T || { x: W / 2 - 60, y: P.bus - 12, w: 120, h: 24 }, a)])
     // From an orchestrator to its own agents: along the side, or down the middle if there are two rows of them.
     const ties = [], tie = (m, d) => { if (m.asked) return lines.push(["path", { class: "tie asked " + agentDoes(m).tone, d }]); const back = returned(m), chat = ledBy(m).some(i => together(i, m.id)); if (back || chat) lines.push(["path", { class: "tie " + (back ? "back" : "chat"), d }]); else ties.push(d) }
@@ -329,7 +330,7 @@ function chart() {
 function ranked(P, W, own) {
   const box = $("rank"), open_ = S.head !== "none"; box.hidden = !!P.top; $("ownhead").hidden = !own; if (own) $("ownhead").style.cssText = `left:${own.x}px;top:${own.y}px;width:${own.w}px;height:${own.h}px`
   if (P.top) return
-  box.style.top = (P.phone ? 20 : P.bus) + "px"; set($("ranksays"), open_ ? "Who leads the others: the first one decides" : "Equals: they decide together"); set($("rankset"), open_ ? "Choose" : "Choose a lead"); $("rankset").hidden = !editable()
+  box.style.top = P.bus + "px"; set($("ranksays"), open_ ? "Who leads the others: the first one decides" : "Equals: they decide together"); set($("rankset"), open_ ? "Choose" : "Choose a lead"); $("rankset").hidden = !editable()
 }
 let newFor = ""  // whose agent the next one is going to be
 function hire(id = "") { newFor = id; look = null; $("edit").dataset.for = ""; open("+"); $("erole").focus() }

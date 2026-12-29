@@ -112,6 +112,9 @@ jobs:
       - name: The app
         if: "!cancelled()"
         run: python tests/real_phone.py ${{ matrix.browser }} shots
+      - name: The window, on a computer and a phone at once
+        if: "!cancelled()"
+        run: python tests/real_window.py ${{ matrix.browser }} shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
