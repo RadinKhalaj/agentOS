@@ -115,9 +115,9 @@ class Hiring:
         self.store.save()
 
     def start_clock(self, a: dict) -> None:
-        """`until` is when somebody else decides, `then` who, and `turn` is set once they do."""
+        """`minutes` is how long the user has, `until` when that's over, `then` who decides after it, and `turn` is set once they do."""
         wait = self.patience()
-        a.update(until=None if wait is None else time.time() + wait * 60, then=self.stand_in(a["boss"]), turn="")
+        a.update(minutes=wait, until=None if wait is None else time.time() + wait * 60, then=self.stand_in(a["boss"]), turn="")
 
     def mind_requests(self) -> None:
         """What was asked for and isn't needed any more is dropped, and what has waited long enough gets decided."""
@@ -134,6 +134,9 @@ class Hiring:
                 a["turn"] = a["then"]
                 late.setdefault(a["then"], []).append(a)
         for who, those in late.items():
+            if waited := self.patience():
+                self.log("ask", f"No answer within {P.span(waited)}, so the {self.called(who)} decides now about the {listed([self.member({'owner': a['member']})['role'] for a in those])}",
+                         boss=who, ask=those[0]["id"], now=self.called(who), tell=(notices.INFO, f"It's up to the {self.called(who)} now"))
             self.aside(self.decide_for_user(who, those))
 
     def drop_request(self, a: dict, m: dict) -> None:

@@ -48,7 +48,7 @@ h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overfl
 dialog { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 20px 22px; } dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin: 0 0 6px; font-size: 19px; } dialog p { margin: 0 0 14px; color: var(--soft); } dialog .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } dialog .acts .last { margin-left: auto; }
 dialog h3 { font-size: 14px; margin: 18px 0 2px; } dialog ol { margin: 6px 0; padding-left: 20px; } dialog a.btn { text-decoration: none; color: inherit; } #cloudyes .dim { margin-top: 10px; } dialog .guest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 12px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } dialog .guest label { display: inline; margin: 0; font-weight: 400; } dialog .guest input { flex: none; } dialog .guest .btn { margin-left: auto; } #print { overflow-wrap: anywhere; font-size: 12px; } dialog { max-height: 90vh; overflow: auto; }
-dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad, #usenote { color: var(--bad); } #sharebad { margin-top: 12px; } #usenote:empty { display: none; } #uselist > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); } #uselist > .cols { border: 0; color: var(--soft); font-size: 12.5px; } .cols > span + span, #uselist select { flex: none; width: 156px; max-width: 50%; } #uselist label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 9px; margin: 0; padding: 7px 0; font-weight: 400; } #uselist select { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 5px 8px; font-size: 13.5px; } #uselist input { flex: none; } #uselist i { font-style: normal; color: var(--soft); }
+dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row { display: flex; gap: 8px; margin-top: 4px; } dialog input { flex: 1; min-width: 0; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } #sharebad, #usenote { color: var(--bad); } #sharebad { margin-top: 12px; } dialog #notyet { color: var(--work); font-weight: 600; } #soon b { color: var(--ink); } #usenote:empty { display: none; } #uselist > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); } #uselist > .cols { border: 0; color: var(--soft); font-size: 12.5px; } .cols > span + span, #uselist select { flex: none; width: 156px; max-width: 50%; } #uselist label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 9px; margin: 0; padding: 7px 0; font-weight: 400; } #uselist select { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 5px 8px; font-size: 13.5px; } #uselist input { flex: none; } #uselist i { font-style: normal; color: var(--soft); }
 .said.you b { color: var(--soft); }
 .stat { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stat b { color: var(--ink); font-weight: 650; }
@@ -157,10 +157,14 @@ button.tick:hover { color: var(--ink); }
 #hint { white-space: nowrap; } #say #from { min-width: 0; flex: 0 1 auto; max-width: 190px; } #more li .dim { color: var(--soft); } #say small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--soft); margin: 7px 4px 0; font-size: 12px; } #leads { max-width: 200px; } #use { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #say select { field-sizing: content; } #say :is(select, #use, #headsopen) { border: 1px solid var(--line); border-radius: 6px; background: var(--raise); padding: 2px 4px; }
 /* A question only you can answer stays in view until you do. */
 #asks { max-height: 60%; overflow: auto; flex: none; border-top: 1px solid var(--line); background: var(--raise); } #asks:empty { display: none; }
-#asks > div { padding: 12px 18px; } #asks > div + div { border-top: 1px solid var(--line); } #asks p { margin: 2px 0 8px; } #asks .btn { margin: 0 8px 0 0; } #asks .btn:not(.go) { background: var(--panel); } #asks textarea { width: 100%; margin: 8px 0; min-height: 58px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
-#asks summary { cursor: pointer; margin-bottom: 8px; color: var(--soft); } #asks > div:focus { outline: 2px solid var(--work); outline-offset: -2px; }
+#asks > div { position: relative; padding: 12px 18px; } #asks > div + div { border-top: 1px solid var(--line); } #asks p { margin: 2px 0 8px; } #asks .btn { margin: 0 8px 0 0; } #asks .btn:not(.go) { background: var(--panel); } #asks textarea { width: 100%; margin: 8px 0; min-height: 58px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }
+#asks summary { cursor: pointer; margin-bottom: 8px; color: var(--soft); } #asks > div:focus { outline: 0; } #asks > div:focus::after { content: ""; position: absolute; inset: 0; z-index: 2; border: 2px solid var(--work); pointer-events: none; }
 .whom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0 6px; } .whom b { flex: 1 0 100%; font-size: 15.5px; } .whom select { flex: 0 1 auto; min-width: 0; max-width: 62%; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 5px 8px; }
 .another input { width: 100%; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; } .another small { display: block; margin-top: 9px; color: var(--soft); font-size: 12.5px; font-variant-numeric: tabular-nums; } .another details p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.left { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 11px; margin: -12px -18px 10px; padding: 10px 18px 6px; font-size: 13px; background: var(--raise); background: color-mix(in srgb, var(--due) 13%, var(--panel)); line-height: 1.35; }
+.left b { flex: none; font-size: 24px; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--due); } .left b:empty { display: none; } .left span { text-wrap: balance; } .left i { position: absolute; left: 0; top: 0; height: 4px; background: var(--due); }
+:is(.left, .timer, #yours) { --due: var(--work); } :is(.left, .timer, #yours).soon { --due: var(--bad); } :is(.left, .timer, #yours).passed { --due: var(--check); }
+#yours { border: 0; border-radius: 99px; padding: 3px 13px; background: var(--due); color: var(--panel); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; } #yours b { font-weight: 750; }
 .another .acts { position: sticky; bottom: 0; margin: -8px -18px -12px; padding: 8px 18px 12px; background: linear-gradient(transparent, var(--raise) 8px); }  /* however long the rest is */ .diff { margin: 0 0 10px; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 0; font: 12px/1.55 var(--mono); } .diff div { padding: 0 10px; white-space: pre; width: max-content; min-width: 100%; }
 .diff .add { background: color-mix(in srgb, var(--good) 16%, transparent); } .diff .del { background: color-mix(in srgb, var(--bad) 14%, transparent); } .diff .at { color: var(--soft); }
 /* The project's versions, newest first. */
@@ -172,8 +176,14 @@ button.tick:hover { color: var(--ink); }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: var(--onbad); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 
+/* So that the rest fits. */
+@media (max-width: 1400px) { header:has(#yours:not([hidden])) #cost { display: none; } }
+@media (max-width: 1200px) { header { gap: 8px 13px; } #cost, #yours { display: none; } }
+@media (max-width: 1000px) and (min-width: 901px) { #clock { display: none; } }
 @media (max-width: 900px) {
-  body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; gap: 8px; padding: 11px 14px; } header > h1 { flex-basis: 55%; } header > .btn { padding: 6px 12px; } #cost { display: none; }
+  body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; gap: 8px; padding: 11px 14px; } header > h1 { flex-basis: 55%; } header > .btn { padding: 6px 12px; }
+  /* The question is in view here, unless something covers it. */
+  body:has(:is(#board, #look):not([hidden])) #yours { display: block; position: fixed; z-index: 10; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 11px 20px; box-shadow: 0 8px 28px rgb(0 0 0 / .35); }
   #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
   #stage { flex: 0 1 45dvh; overflow: hidden; grid-template-rows: minmax(0, 1fr) auto auto; } #tools { position: static; flex-direction: row; padding: 0 10px 8px; background: var(--floor); } #tools:not(:has(button:not([hidden]))) { display: none; } #tools .btn { padding: 4px 10px; font-size: 13px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .round:not(#lead) { width: 122px; } .round:not(#lead, .small) .now { display: none; } #lead small { max-width: 58px; } #look { position: fixed; z-index: 9; }
 }
@@ -185,7 +195,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <header>
   <svg class="mark" viewBox="1 17 62 40" role="img" aria-label="AgentOS"><g stroke-width="2.6" stroke-linejoin="round"><path d="M2.7 47.4A29.4 29.4 0 0 1 7.0 34.0L12.0 37.0A23.6 23.6 0 0 0 8.5 47.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M9.5 30.6A29.4 29.4 0 0 1 20.9 22.3L23.1 27.6A23.6 23.6 0 0 0 13.9 34.3Z" style="fill:var(--good);stroke:var(--good)"/><path d="M24.9 21.0A29.4 29.4 0 0 1 39.1 21.0L37.7 26.6A23.6 23.6 0 0 0 26.3 26.6Z" style="fill:var(--check);stroke:var(--check)"/><path d="M43.1 22.3A29.4 29.4 0 0 1 54.5 30.6L50.1 34.3A23.6 23.6 0 0 0 40.9 27.6Z" style="fill:var(--good);stroke:var(--good)"/><path d="M57.0 34.0A29.4 29.4 0 0 1 61.3 47.4L55.5 47.8A23.6 23.6 0 0 0 52.0 37.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M15.1 47.3A17 17 0 0 1 21.6 36.0L24.9 40.3A11.6 11.6 0 0 0 20.5 48.0Z" style="fill:var(--check);stroke:var(--check)"/><path d="M25.5 33.8A17 17 0 0 1 38.5 33.8L36.4 38.8A11.6 11.6 0 0 0 27.6 38.8Z" style="fill:var(--good);stroke:var(--good)"/><path d="M42.4 36.0A17 17 0 0 1 48.9 47.3L43.5 48.0A11.6 11.6 0 0 0 39.1 40.3Z" style="fill:var(--good);stroke:var(--good)"/></g><circle cx="32" cy="49.5" r="6" style="fill:var(--work)"/></svg>
   <h1 id="goal">AgentOS</h1>
-  <span class="stat" id="pretend" title="The agents only pretend. Nothing here costs anything." hidden>Simulation</span><span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span><button class="stat" id="ends" hidden></button>
+  <span class="stat" id="pretend" title="The agents only pretend. Nothing here costs anything." hidden>Simulation</span><span class="stat" id="status"></span><span class="stat" id="count"></span><span class="stat" id="clock"></span><button class="stat" id="ends" hidden></button><button id="yours" hidden><b></b> <span></span></button>
   <span class="stat" id="cost" title="Only some CLIs report a dollar cost, so this is not the whole bill"></span>
   <button class="btn" id="home" hidden>Projects</button><span id="here" aria-label="Here now"></span><button class="btn" id="mineown" hidden>Use my accounts</button><button class="btn" id="share" hidden>Share</button><button class="btn" id="dash" aria-expanded="false" hidden>Dashboard</button><button class="icon" id="bell" aria-label="Notifications" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg><span id="unread" hidden></span></button><button class="icon" id="theme"></button><button class="btn" id="stop" hidden>Stop</button>
 </header>
@@ -218,7 +228,10 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 </section>
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
   <div id="closed"><p>Your teammates open a link in any browser and see this session live. Everything keeps running on this computer.</p><div class="acts"><button class="btn go" data-share="wifi">On the same Wi-Fi</button><button class="btn go" data-share="internet">From anywhere</button></div></div>
-  <div id="opened" hidden><p>Anyone with the first link can direct agents that run commands on this computer. Send it only to your team. These links work until you stop sharing. The next time you get new ones.</p>
+  <div id="soon" hidden><p><b>Your links are on their way.</b> Cloudflare has given this session an address and is making it known. That takes seconds, or when it's busy 2 to 20 minutes. You get the links here as soon as they work.</p>
+    <p class="dim">Waiting for <span id="soonfor"></span>. You can close this and go on. If you stop and share again, a new address waits from the beginning.</p>
+    <div class="acts"><button class="btn" data-share="wifi">Use the same Wi-Fi instead</button><button class="btn" id="early">Show the links already</button></div></div>
+  <div id="opened" hidden><p id="notyet" hidden>These links don't work yet. Whoever opens one now gets an error, and has to try again in a few minutes.</p><p>Anyone with the first link can direct agents that run commands on this computer. Send it only to your team. These links work until you stop sharing. The next time you get new ones.</p>
     <label>Take part<div class="row"><input id="teamlink" readonly><button class="btn go" data-copy="teamlink">Copy</button></div></label><label>Only watch<div class="row"><input id="watchlink" readonly><button class="btn" data-copy="watchlink">Copy</button></div></label>
     <details id="scan"><summary>Take part from a phone</summary><p>Point its camera at this. It has the first link in it, so show it only to your team.</p><div id="qr"></div></details>
     <details id="machines"><summary>Use another computer of yours</summary><p>It takes work like this one does, with the agents that are signed in there. With AgentOS installed on it, run this there and keep it open:</p><div class="row"><input id="machinecmd" readonly aria-label="Command"><button class="btn" data-copy="machinecmd">Copy</button></div></details>
@@ -472,12 +485,33 @@ function feed() {
 /** Takes you to a question, if there is one with this id that you can answer. */
 function question(id) {
   const d = [...$("asks").children].find(d => d.dataset.id === id); if (!d) return false
+  if (innerWidth <= 900) { boardShut(); if (look) shut() }  // on a phone they cover it
   d.scrollIntoView({ block: "nearest" }); d.tabIndex = -1; d.focus({ preventScroll: true }); return true
 }
 /** Who wants another agent and why, for those who can only watch. */
 const wish = a => a ? `The ${called(a.boss)} asks for this agent${a.why ? ": " + a.why : "."}` : ""
-/** What happens if nobody answers, and when. */
-const until_ = a => a.turn ? `The ${called(a.turn)} is deciding now. If you're quicker, your answer counts.` : a.until ? `If you don't answer, the ${called(a.then)} decides in ${clock_(Math.max(0, Math.ceil(a.until - clock())))}. Everything else goes on meanwhile.` : "Only this work waits for your answer. Everything else goes on."
+/** Requests for another agent that somebody else decides about if you don't, the most urgent first. */
+const timed = () => S && !S.ended ? (S.asks || []).filter(a => a.until).sort((a, b) => a.until - b.until) : []
+const leftFor = a => a.until - clock()
+/** Whose turn it is since your time was up. Nobody's as long as it's yours. */
+const passed = a => a.turn || (a.until && leftFor(a) <= 0 ? a.then : "")
+const ticking = a => leftFor(a) < 3600 ? clock_(Math.ceil(leftFor(a))) : span(leftFor(a))
+const hurry = a => passed(a) ? " passed" : leftFor(a) <= 30 ? " soon" : ""
+let handed = ""
+/** Everything that counts down: on top of the question, on the agent in the picture, on top of the window and in the title of its tab. */
+function timers() {
+  const mine = toDecide(), first = timed().find(a => mine.includes(a)), top = $("yours"), whose = timed().map(a => a.id + passed(a)).join()
+  for (const a of (S.asks || []).filter(a => a.member)) {
+    const who = passed(a), e = [...$("asks").children].find(d => d.dataset.id === a.id)?.querySelector(".left"), tag = seatOf(a.member)?.querySelector(".timer")
+    if (e) e.hidden = !a.until; if (!a.until) { if (tag) set(tag, ""); continue }
+    if (e) { e.className = "left" + hurry(a); set(e.children[0], who ? "" : ticking(a)); set(e.children[1], who ? `The ${called(who)} is deciding now. If you're quicker, your answer counts.` : `to answer. Then the ${called(a.then)} decides.`); e.children[2].style.width = who ? "100%" : `${100 * leftFor(a) / a.minutes / 60}%` }
+    if (tag) { tag.className = "timer" + hurry(a); set(tag, who ? "" : ticking(a)) }
+  }
+  top.hidden = !first; if (first) { top.className = hurry(first).trim(); set(top.children[0], passed(first) ? "" : ticking(first)); set(top.children[1], passed(first) ? `The ${called(passed(first))} is deciding` : "to answer"); top.title = `The ${called(first.boss)} asks for another agent. Go to the question` }
+  const says = (first && !passed(first) ? ticking(first) + " " : "") + (S.status === "approval" || mine.length ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS"); if (document.title !== says) document.title = says
+  if (handed !== whose) { handed = whose; stage() }  // it's somebody else's turn, which the cards show too
+}
+setInterval(() => { if (S && timed().length) timers() }, 250)
 /** Another agent, which an orchestrator can't add by itself. */
 function another(a) {
   const m = S.team.find(m => m.id === a.member) || {}, only = leadOf(a.boss).only || [], on = el("select"), hard = el("select"), word = el("input"), yes = el("button", "btn go", "Add it"), no = el("button", "btn", "Don't add it"), own = S.tasks.filter(t => t.owner === m.id), takes = a.takes.map(task).filter(Boolean)
@@ -485,13 +519,13 @@ function another(a) {
   on.replaceChildren(...[...new Set([m.agent, ...Object.keys(models()).filter(n => allows(n) && (!only.length || only.includes(n)))])].map(n => new Option(n, n))); on.ariaLabel = "What it runs on"; hard.ariaLabel = "How hard it thinks"; on.onchange = () => effortList(hard, on.value, ownEffort(m, on.value), usualOf(on.value), true); on.onchange()
   word.placeholder = word.ariaLabel = "Anything to tell them? (optional)"; word.maxLength = 4000; yes.onclick = () => reply(true); no.onclick = () => reply(false); word.onkeydown = e => { if (e.key === "Enter") e.preventDefault() }
   const work = el("details", "", el("summary", "", `What it would do: ${listed([...own.map(t => t.title), ...takes.map(t => `${t.title} (now with the ${name(t.owner)})`)])}`), ...own.map(t => el("p", "", el("b", "", t.title), "\n" + t.prompt)), m.instructions && el("p", "", el("b", "", "Its brief"), "\n" + m.instructions))
-  return el("div", "another", el("b", "", `The ${called(a.boss)} asks for another agent`), el("div", "whom", el("b", "", m.role), on, hard), a.why && el("p", "", a.why), work, word, el("div", "acts", yes, no, el("small", "until")))
+  const left = el("div", "left", el("b"), el("span"), el("i")); left.role = "timer"
+  return el("div", "another", left, el("b", "", `The ${called(a.boss)} asks for another agent`), el("div", "whom", el("b", "", m.role), on, hard), a.why && el("p", "", a.why), work, word, el("div", "acts", yes, no, el("small", "", "Everything else goes on meanwhile.")))
 }
 function asks() {
   const box = $("asks"), list = toDecide(), key = list.map(a => a.id).join()
   document.body.classList.toggle("asking", list.length > 0)
   if (box.dataset.for !== key) questions(box, list, key)  // only then, or it would undo what's being typed
-  for (const a of list) { const e = a.kind === "agent" && [...box.children].find(d => d.dataset.id === a.id)?.querySelector(".until"); if (e) set(e, until_(a)) }
 }
 function questions(box, list, key) {
   box.dataset.for = key
@@ -552,7 +586,6 @@ function draw() {
   asks(); versions(); boardDraw()
   $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, and this page keeps trying. If sharing was stopped, ask for a new link.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
   set($("goal"), S.goal ? line(goal().text, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = goal().text
-  document.title = (S.status === "approval" || toDecide().length ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS")
   $("pretend").hidden = !(S.simulated || lobby?.simulated)
   const idle = S.status === "idle", listening = live && connected && may("chat") && (!S.ended || !!lobby)
   stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
@@ -562,7 +595,7 @@ function draw() {
   countdown(due); $("ends").disabled = role === "watch" || $("tab-hackathon").hidden
   $("home").hidden = !home && !(role && role !== "host" && inApp && !inPhone); set($("home"), home ? "Projects" : "Leave")
   $("mineown").hidden = !guest() || !can.includes("lend"); set($("mineown"), lends ? "Your agents are in" : inPhone ? "Use my API keys" : "Connect my agents"); $("phoneapp").href = `${app}#${encodeURIComponent(`${location.origin}/#${token}`)}`; $("phonewifi").hidden = $("cloudno").hidden = !token.includes("."); $("cloudyes").hidden = token.includes("."); $("owncmd").value = `agentos join "${location.origin}/#${token}"`
-  $("share").hidden = !share; set($("share"), !share || share.mode === "off" ? "Share" : share.error ? "Share again" : "Shared"); sharing()
+  $("share").hidden = !share; sharing()
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
   $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; 
@@ -589,7 +622,7 @@ function draw() {
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
   const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.leads, S.head, S.lines, S.lead, S.orchestrator, !lobby, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), S.efforts, look, openTask, live, S.status, connected])
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
-  stage(); log()
+  stage(); log(); timers()
 }
 async function poll() {
   try {
@@ -614,16 +647,20 @@ addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.s
 /* ---- working together ---- */
 const inPhone = parent !== window  // our phone app shows us inside it, and has its own screen for keys. The server lets no other page do that
 const guest = () => role ? role !== "host" : location.protocol === "https:" || !["127.0.0.1", "localhost"].includes(location.hostname)
-let sharebusy = false, shareturn = 0
+let sharebusy = false, shareturn = 0, early = false, arrived = false
 const changed = async (path, body) => { const d = await api(path, body); shareturn++; return d }
 function shared(now, turn) {  // it can also end by itself, and whoever is in then waits for a new link
   if (sharebusy || turn !== shareturn) return  // asked before something was changed here, so it may still have the links from before
-  const ended = share && share.mode !== "off" && now?.mode === "off" && now.error; share = now
+  const ended = share && share.mode !== "off" && now?.mode === "off" && now.error, works = share?.soon && now?.mode === share.mode && !now.soon; share = now
+  if (works) { arrived = !$("sharing").open; nudge("Your links work now", "Press Share to copy them.") } else if (!now || now.mode === "off" || now.soon) arrived = false
   if (ended) { nudge("Sharing has ended", now.error); if (!$("sharing").open) tell(now.error) }
 }
 function sharing() {
   if (!share || sharebusy) return
-  const on = share.mode !== "off"; $("closed").hidden = on; $("opened").hidden = $("unshare").hidden = !on
+  $("share").classList.toggle("go", arrived); set($("share"), share.mode === "off" ? "Share" : share.error ? "Share again" : share.soon ? "Getting links" : arrived ? "Your links work" : "Shared")
+  const on = share.mode !== "off", soon = on && share.soon; if (!soon) early = false
+  $("closed").hidden = on; $("soon").hidden = !soon || early; $("opened").hidden = !on || !!soon && !early; $("notyet").hidden = !soon; $("unshare").hidden = !on
+  if (soon) set($("soonfor"), clock_(Math.max(0, Math.round(clock() - soon))))
   $("sharebad").hidden = !share.error; set($("sharebad"), share.error)
   set($("print"), share.fingerprint ? `Browsers warn once about the certificate, because this computer made it itself, just for these links. To check it, compare its SHA-256: ${share.fingerprint.match(/.{4}/g).join(" ")}` : "")
   $("scan").hidden = !share.qr; if (share.qr && $("qr").dataset.for !== share.team) { $("qr").dataset.for = share.team; $("qr").replaceChildren(code(share.qr)) }
@@ -642,7 +679,8 @@ const copy = async (text, b) => { const was = b.textContent; try { await navigat
 $("ownlink").onclick = e => copy(`${location.origin}/#${token}`, e.target)
 $("mineown").onclick = () => { if (inPhone) parent.postMessage("keys", new URL(app).origin); else $("own").showModal() }; $("owndone").onclick = () => $("own").close()
 $("ends").onclick = () => boardOpen("hackathon")
-$("share").onclick = () => $("sharing").showModal(); $("sharedone").onclick = () => $("sharing").close()
+$("yours").onclick = () => { const a = timed().find(a => toDecide().includes(a)); if (a) question(a.id) }
+$("share").onclick = () => { arrived = false; $("sharing").showModal(); sharing() }; $("early").onclick = () => { early = true; sharing(); $("teamlink").focus() }; $("sharedone").onclick = () => $("sharing").close()
 for (const b of document.querySelectorAll("[data-share]")) b.onclick = async () => {
   const label = b.textContent; sharebusy = true; b.textContent = b.dataset.share === "off" ? "Stopping" : "Opening"; for (const x of document.querySelectorAll("[data-share]")) x.disabled = true
   try { share = await changed("/api/share", { text: b.dataset.share }) } catch (e) { share = { ...share, error: "That didn't work: " + e.message } }

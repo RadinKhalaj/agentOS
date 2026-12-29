@@ -407,7 +407,7 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
 KINDS = (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
          ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("part", "ready"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
          ("start", "start"), ("kit", "tagline"), ("permit", "requests"), ("check", "instead"))
-THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "ideas": 3, "jury": 3, "kit": 3}
+THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "permit": 4, "ideas": 3, "jury": 3, "kit": 3}
 
 
 def main() -> None:

@@ -30,7 +30,7 @@ jobs:
 
   containers:  # the image we make for projects' commands, on a real Docker
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45  # most of it for Cloudflare, which can take 20 minutes to make a new address known
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

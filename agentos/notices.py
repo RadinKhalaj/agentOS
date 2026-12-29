@@ -3,6 +3,8 @@ computer and those on phones alike."""
 
 from __future__ import annotations
 
+from .prompts import span
+
 NEEDS, BAD, GOOD, REPLY, INFO = "needs", "bad", "good", "reply", "info"
 RANK = (NEEDS, BAD, GOOD, REPLY)  # what may interrupt you, most important first. The rest waits under the bell
 
@@ -34,4 +36,7 @@ def news(events: list[dict]) -> tuple[str, str] | None:
         return None
     e = min(reversed(found), key=lambda e: RANK.index(e["tell"][0]))  # the latest of the most important
     text = "Look at it and approve it, or ask for changes." if e["kind"] == "plan" else e["text"].removeprefix("orchestrator: ").removeprefix(e["tell"][1] + ". ")
+    if e.get("wait"):  # somebody else decides after that
+        long = span(e["wait"])
+        text = f"{long[:1].upper()}{long[1:]} to answer. {text}"
     return e["tell"][1], text

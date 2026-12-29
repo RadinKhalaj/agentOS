@@ -15,12 +15,16 @@ function leadDoes(id) {
     const [big, what] = !on ? ["", SAYS[S.status]] : whole ? ["", "testing it all together"] : tests.length ? [tests.length, kind] : chat ? [chat, "talking"] : [at, "at work"]
     return { tone, big, what }
   }
+  const about = on && (S.asks || []).find(a => a.member && passed(a) === id); if (about) return { tone: "check", what: `decides about the ${name(about.member)}` }
   const quiet = id === headOf() && !crewOf(id).length ? "waiting for reports" : own.length && own.every(t => t.status === "done") ? "its part is merged" : "waiting"
   return { tone, what: { planning: id === LEAD ? "designing the team" : "waiting for the plan", approval: id === LEAD ? "plan ready" : "ready to start", idle: id === LEAD ? "makes the plan" : leadOf(id).area ? "" : "gets its part from the plan" }[S.status]
     ?? (!on ? SAYS[S.status] : whole ? id === chair() ? "testing it all together" : "looking at its part" : talk ? `talking with ${others_(talk, id)}` : tests.length ? `${tests.length} ${kind}` : wanted ? "answering you" : at ? `${at} at work` : quiet) }
 }
 function agentDoes(m) {
-  if (m.asked) return { tone: "work", on: onModel(m, m.agent), big: "", what: toDecide().some(a => a.member === m.id) ? "needs your yes" : "asked for", more: S.tasks.find(t => t.owner === m.id)?.title || "" }
+  if (m.asked) {
+    const wish_ = (S.asks || []).find(a => a.member === m.id), who = wish_ && passed(wish_)
+    return { tone: who ? "check" : "work", on: onModel(m, m.agent), big: "", what: who ? `${who === headOf() ? "the lead" : "the " + called(who)} decides` : toDecide().includes(wish_) ? "needs your yes" : "asked for", more: S.tasks.find(t => t.owner === m.id)?.title || "" }
+  }
   const mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), next = mine.filter(t => t.status === "pending"), done = mine.length > 0 && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
   const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id), s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
   const after = next.length && next[0].depends_on.map(d => task(d)).filter(d => d && d.status !== "done").map(d => d.title)
@@ -281,10 +285,10 @@ function chart() {
   const put = (b, r, cls) => { b.className = `player plate ${cls}${spotOf(b.dataset.id) ? " put" : ""}${grip?.on && grip.id === b.dataset.id ? " held" : ""}`; b.style.cssText = `left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;width:${r.w.toFixed(1)}px;height:${r.h}px`; ids.push(b.dataset.id) }
   const says = (b, name, on, state, now_, title, all = on) => { for (const [k, v] of [["name", name], ["on", on], ["state", state], ["now", now_]]) set(b.querySelector("." + k), v || ""); const full = [name, all, state, now_].filter(Boolean).join(", "); if (b.title !== title) b.title = title; if (b.ariaLabel !== full) b.ariaLabel = full }
   const fit = (texts, w, font = "12px system-ui, sans-serif") => texts.find(t => long_(t, font) <= w) ?? texts.at(-1), ranks = [], tag = i => i === top ? "the lead" : leadOf(i).area || `the ${nth(i)}`
-  const card = id => player(id, "plate", el("span", "name"), el("span", "on"), el("span", "state"), el("span", "now"))
+  const card = id => player(id, "plate", el("span", "name"), el("span", "on"), el("span", "state"), el("span", "now"), el("span", "timer"))
   const drawLead = id => { const x = leadOf(id), d = leadDoes(id), on = onModel(x, modelOf(id)), led = cols.filter(i => i !== top); put(card(seat(id)), at[seat(id)], `boss ${d.tone}${id === top ? " top" : ""}${on ? "" : " vacant"}`)
     const runs = on || "the first one picks its model"; says(seatOf(seat(id)), titled(id), id !== top ? runs : fit([`${runs}, leads ${listed(led.map(tag))}`, `${runs}, leads ${led.length} others`, `leads ${led.length} others`], at[seat(id)].w - 28), d.what, "", x.instructions || "", id === top ? `${runs}, leads the ${listed(led.map(called))}` : undefined) }
-  const drawAgent = m => { const d = agentDoes(m), who = certain(m) ? ledBy(m) : [], b = card(m.id); put(b, at[m.id], d.tone + (S.before ? " before" : m.asked ? " asked" : "") + (P.tight ? " tight" : ""))
+  const drawAgent = m => { const d = agentDoes(m), who = certain(m) ? ledBy(m) : [], b = card(m.id); if (!m.asked) set(b.querySelector(".timer"), ""); put(b, at[m.id], d.tone + (S.before ? " before" : m.asked ? " asked" : "") + (P.tight ? " tight" : ""))
     says(b, m.role, who.length > 1 ? fit([`${d.on}, shared by ${listed(who.map(tag))}`, `${d.on}, shared by ${who.length}`, `shared by ${who.length}`], at[m.id].w - (phone ? 150 : 28)) : who.length ? d.on : fit([`${d.on}, the plan decides who leads it`, "the plan decides who leads it"], at[m.id].w - (phone ? 90 : 28)), d.what + (d.big && !d.done && !S.before ? ` ${d.big}` : ""), P.tall ? d.more : "", m.instructions || "", who.length ? `${d.on}, ${who.length > 1 ? "shared by" : "led by"} the ${listed(who.map(called))}` : undefined); return d }
   if (top) drawLead(top)
   boxes.forEach((b, i) => {
@@ -296,7 +300,7 @@ function chart() {
     ranks.push([chat, phone ? calm ? bent([[18, T ? T.y + T.h : 34], [18, half(a)], [a.x, half(a)]]) : between(T || { x: 10, y: 8, w: 60, h: 30 }, a)
       : calm ? bent([...T ? [[mid(T), T.y + T.h], [mid(T), P.bus]] : [[W / 2, P.bus]], [mid(a), P.bus], [mid(a), a.y]]) : between(T || { x: W / 2 - 60, y: P.bus - 12, w: 120, h: 24 }, a)])
     // From an orchestrator to its own agents: along the side, or down the middle if there are two rows of them.
-    const ties = [], tie = (m, d) => { if (m.asked) return lines.push(["path", { class: "tie asked", d }]); const back = returned(m), chat = ledBy(m).some(i => together(i, m.id)); if (back || chat) lines.push(["path", { class: "tie " + (back ? "back" : "chat"), d }]); else ties.push(d) }
+    const ties = [], tie = (m, d) => { if (m.asked) return lines.push(["path", { class: "tie asked " + agentDoes(m).tone, d }]); const back = returned(m), chat = ledBy(m).some(i => together(i, m.id)); if (back || chat) lines.push(["path", { class: "tie " + (back ? "back" : "chat"), d }]); else ties.push(d) }
     for (const m of mine) { drawAgent(m); const r = at[m.id], x = two ? mid(a) : a.x + (phone ? 7 : 9), left = two && mid(r) < x, over_ = m.asked && Math.max(...mine.filter(o => !o.asked && home(o.id) && half(at[o.id]) < half(r)).map(o => half(at[o.id]))); tie(m, home(m.id) ? bent([[x, over_ > 0 ? over_ : a.y + a.h], [x, half(r)], [left ? r.x + r.w : r.x, half(r)]]) : between(a, r)) }
     P.lanes[i].forEach((m, j) => { drawAgent(m); const n = A(cols[i + 1]), r = at[m.id], x = mid(r), calm = still(m.id) && [id, cols[i + 1]].every(k => k === top || still(seat(k)))
       if (!calm) { tie(m, between(a, r)); tie(m, between(n, r)) } else if (phone) tie(m, `M${r.x + 24} ${b.y + b.h}V${r.y}M${r.x + 24} ${r.y + r.h}V${boxes[i + 1].y}`)

@@ -4,6 +4,10 @@ There is one link to take part and one to only watch. Whoever opens one gets a k
 host can see who is in, decide what each of them may do, and put someone out without disturbing the rest. On Wi-Fi the
 connection is encrypted with a certificate of our own; the links carry its fingerprint. Ending the share ends all keys, and
 nothing of it is used again: the next one has other links, another certificate and another port or address on the internet.
+
+Cloudflare gives out an address at once, but at busy times it takes minutes until the rest of the world knows it. Until then
+nobody can open a link, and whoever tries is told for a while longer that it doesn't exist. So we look by ourselves, and only
+then say that the links work.
 """
 from __future__ import annotations
 
@@ -20,10 +24,13 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import system
 
 TUNNEL_WAIT = 40  # seconds for cloudflared to give us an address
+LOOK_AGAIN = 3, 8, 1  # seconds until the next look at whether others can open it yet: in the first half minute, later, and once it works
+SURE = 6  # looks in a row that have to find it if one came too early: Cloudflare's machines go on saying no for up to a minute to whoever asks the same one
 
 
 def lan_address() -> str:
@@ -63,6 +70,23 @@ def certificate(home: Path) -> tuple[Path, Path, str]:
     return cert, key, hashlib.sha256(ssl.PEM_cert_to_DER_cert(system.read(cert))).hexdigest()
 
 
+def opens(address: str) -> bool | None:
+    """Whether an address that Cloudflare has given out leads here by now. None if that can't be found out from here.
+
+    Its name isn't looked up for that, because the answer that there is no such name would be remembered. All these names lead
+    to the same machines, so those are asked, and they know the way here or answer with an error 530."""
+    host = urlsplit(address).hostname or ""
+    try:
+        with socket.create_connection((host.split(".", 1)[1], 443), 8) as plain, ssl.create_default_context().wrap_socket(plain, server_hostname=host) as s:
+            s.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: agentos\r\nConnection: close\r\n\r\n".encode())
+            said = b""
+            while len(said) < 12 and (more := s.recv(99)):
+                said += more
+        return int(said.split()[1]) != 530
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 CAN = {"chat": "talk to the orchestrator", "approve": "approve plans and merges", "team": "change the team", "lend": "use their own agents and accounts"}
 
 
@@ -79,7 +103,7 @@ class Person:
     kept: bool = False  # stays when sharing ends, because it came in another way
 
 
-OFF = {"mode": "off", "team": "", "watch": "", "machine": "", "error": "", "fingerprint": ""}
+OFF = {"mode": "off", "team": "", "watch": "", "machine": "", "error": "", "fingerprint": "", "soon": 0}  # `soon`: since when we wait for the links to work
 
 
 class Tunnel:
@@ -138,6 +162,21 @@ class Tunnel:
             return found[0], "", False
         return "", next((x for x in reversed(said) if " ERR " in x or "failed" in x), ""), bool(blocked)
 
+    def _until_it_opens(self, address: str, tunnel) -> bool:
+        """Wait until others can open the address. No if it's gone before that. A new one would have to wait all over again, so this one is kept."""
+        began, good, blind, enough, pause = time.time(), 0, 0, 1, LOOK_AGAIN[0]
+        while self.tunnel is tunnel and not self.over:
+            try:
+                tunnel.wait(pause)
+                return False
+            except subprocess.TimeoutExpired:
+                there = opens(address)
+            good, blind, enough = good + 1 if there else 0, blind + 1 if there is None else 0, SURE if there is False else enough
+            if good == enough or blind == SURE:  # if we can't look from here, it most likely works
+                return True
+            pause = LOOK_AGAIN[2 if good else time.time() > began + 30]
+        return False
+
     def _end_tunnel(self) -> None:
         if self.group:
             self.group.ask()
@@ -150,11 +189,12 @@ class Tunnel:
 
 
 class Share(Tunnel):
-    def __init__(self, serve, gone=lambda person: None, out=lambda person: None, lost=print):
+    def __init__(self, serve, gone=lambda person: None, out=lambda person: None, lost=print, ready=lambda state: None):
         self.serve = serve  # (host, certificate) -> a running HTTP server that lets guests in
         self.gone = gone  # called with the name of someone who may no longer lend agents
         self.out = out  # called with someone who was put out
         self.lost = lost  # called with what to say when sharing has ended by itself
+        self.ready = ready  # called once others can open the links, if that wasn't so from the start
         self.lock = threading.RLock()
         self.state = dict(OFF)
         self.invites: dict[str, str] = {}  # token -> role
@@ -249,9 +289,20 @@ class Share(Tunnel):
                 self._stop(str(e))
                 return self.state
             self.base = base
-            self.state = {**OFF, "mode": mode, "fingerprint": fingerprint}
+            self.state = {**OFF, "mode": mode, "fingerprint": fingerprint, "soon": time.time() if self.tunnel else 0}
             self._invite()
+            if self.tunnel:
+                threading.Thread(target=self._wait, args=(base, self.tunnel), daemon=True).start()
             return self.state
+
+    def _wait(self, base: str, tunnel) -> None:
+        if not self._until_it_opens(base, tunnel):
+            return
+        with self.lock:
+            if self.tunnel is not tunnel:
+                return
+            state = self.state = {**self.state, "soon": 0}
+        self.ready(state)
 
     def _stop(self, why: str = "") -> None:
         for p in self.guests.values():

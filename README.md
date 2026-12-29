@@ -214,7 +214,8 @@ Building is only half of it. The rest is in **Dashboard**, **Hackathon**, and al
    internet. You see what a judge will see, and what goes wrong: a package that nobody added to `package.json`, a key that isn't in the
    repository, an empty page. It needs Chrome or Edge for the pictures.
 5. **Put it online** for judges who want to try it: an address and a QR code that work as long as your computer runs it. It needs
-   `cloudflared`, like sharing [from anywhere](#your-whole-hackathon-team-in-one-session).
+   `cloudflared`, like sharing [from anywhere](#your-whole-hackathon-team-in-one-session). At busy times it also takes as long, so do it
+   well before the judges come.
 6. **Write the pitch.** You get the text to hand in, what to say and show in the minutes you have, answers to what they may ask, and what
    to do if the demo fails. Change what you like, then practise with a clock. It's a script, not slides. It's kept as `.agentos/pitch.md` and
    `.agentos/submission.md` on the host's computer. Git ignores that folder, so neither is in your repository.
@@ -332,8 +333,10 @@ above the chat box: who it would be, why, and what it would do. Change its model
 **Add it** or **Don't add it**. Until then the agent stands in the picture with a dashed outline. Only its own work waits, and everything
 else goes on.
 
-- **You have two minutes.** If you haven't answered by then, the lead orchestrator decides in your place, so that nothing stands still
-  while you're away. If they are equals, one of the others does. Your answer still counts if it comes first.
+- **You have two minutes, and a timer shows them:** on top of the question, on the agent in the picture and at the top of the window.
+  In the last half minute it turns red. Click it at the top to get to the question.
+- **When the time is up, the request goes to the lead orchestrator.** It decides in your place and says why in the chat, so nothing stands
+  still while you're away. If they are equals, one of the others decides. Your answer still counts if it comes first.
 - **After a no**, the work goes to the agents there are, and nobody asks for the same one again.
 - **If you ask for another agent yourself**, it joins right away.
 - **Another time to answer** is one line in the [settings](#configure): `answer_minutes` under `[orchestrator]`. With `0` it waits for
@@ -378,6 +381,9 @@ people write at once, the orchestrator handles the messages one after the other,
   kind of network you're on. Many campus and venue networks keep computers apart; then use the other one.
 - **From anywhere** goes through a free [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/),
   which needs no account. On a network that blocks UDP it goes over TCP instead. Install it once: `winget install --id Cloudflare.cloudflared` or `brew install cloudflared`.
+  Cloudflare makes each new address known within seconds, or at busy times within 2 to 20 minutes, and nobody can open a link before
+  that. So AgentOS looks by itself, and gives you the links once they work. Share a while before you need them, and don't stop and
+  share again while you wait: a new address waits from the beginning. On the same Wi-Fi there is no such wait.
 
 Teammates who have AgentOS themselves can also paste the link under **Join a teammate's session** in the desktop app. They
 don't need any agents or logins for that.
@@ -398,7 +404,7 @@ teammates have to choose to continue; **Share** shows the fingerprint to compare
 connection is encrypted up to Cloudflare and from there to you.
 
 From a terminal: `agentos run --share`, `agentos run --share internet`, or during a run `agentos share`,
-`agentos share internet` and `agentos share off`.
+`agentos share internet` and `agentos share off`. There too, links from anywhere come once they work.
 
 #### Everyone on their own accounts
 
@@ -449,9 +455,9 @@ It shows the session, and does what you ask for on your keys' accounts:
 - Your phone doesn't push to GitHub, so finished work goes out from the host's computer, unless you're also connected from a computer.
 
 Add it to your home screen to open it like any other app: in Chrome with **Install the app** on its first page, in Safari with **Share >
-Add to Home Screen**. **Notify me** then tells you when the plan is ready, the orchestrator writes or the project is finished, also while
-the app is closed. On an iPhone that takes iOS 17.4 or later and the app on the home screen. It starts empty there, so add your keys in that one.
-In Chrome on Android you can also share a session's link to it.
+Add to Home Screen**. **Notify me** then tells you when the plan is ready, an orchestrator asks for another agent (and how long you have to
+answer) or the project is finished, also while the app is closed. On an iPhone that takes iOS 17.4 or later and the app on the home screen.
+It starts empty there, so add your keys in that one. In Chrome on Android you can also share a session's link to it.
 
 On the same Wi-Fi the host's computer uses a certificate of its own, and a phone's browser may not let the app connect to it.
 
@@ -695,7 +701,7 @@ same file at `~/.config/agentos/config.toml` (Windows: `%APPDATA%\agentos\config
 agent = "openai"                      # or leave it on "auto"
 instructions = "Keep the team small"  # how it should lead
 count = 1                             # how many orchestrators. 0, the default, leaves it to the first one
-answer_minutes = 5                    # how long you have to answer when one asks for another agent. 2 unless you change it
+answer_minutes = 5                    # how long the timer runs when one asks for another agent. 2 unless you change it
 
 [run]
 max_agents = 8                        # the most the orchestrator may hire

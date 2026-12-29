@@ -132,6 +132,8 @@ def print_event(ev: dict, verbose: bool, here: bool = False) -> None:
 
 def how_to_answer(ev: dict) -> str:
     """To a question in the run's terminal. About another agent there's only so much time, and with --yes none."""
+    if "now" in ev:
+        return ". If you're quicker, your yes or no counts."
     if "wait" not in ev:
         return " Type yes or no, or see the changes in the window."
     if ev["wait"] == 0:
@@ -224,20 +226,27 @@ def project(root: Path) -> dict:
     return {"repo": g.remote_repo(root), "branch": g.branch_name(root)}
 
 
-def show_share(start, mode: str) -> None:
-    got = start(mode)
+def show_share(got: dict) -> None:
     if got["error"]:
         print(paint(f"Not shared: {got['error']}", "yellow"))
     elif got["mode"] == "off":
         print("Sharing has ended. The links no longer work.")
+    elif got["soon"]:
+        print("Your links are on their way. Cloudflare is making their address known, which takes seconds, or when it's busy 2 to 20 minutes.\n"
+              "They come here as soon as they work. On the same Wi-Fi there is no wait: agentos share wifi", flush=True)
     else:
         print(f"Teammates can take part:  {paint(got['team'], 'bold')}\n"
               f"Or only watch:            {got['watch']}\n"
               "Whoever has the first link can direct agents on this computer, so send it only to your team.\n"
-              f"To work with their own agents and accounts, they run:  agentos join \"{got['team']}\"")
+              f"To work with their own agents and accounts, they run:  agentos join \"{got['team']}\"", flush=True)
         if got["fingerprint"]:
             print("Browsers warn about the certificate, because this computer made it itself. That's expected: choose to continue.\n"
                   f"To be sure it's this computer, compare the certificate's SHA-256: {got['fingerprint']}")
+
+
+def share_from_the_start(share, mode: str) -> None:
+    share.ready = show_share
+    show_share(share.start(mode))
 
 
 async def window(root: Path, cfg: config.Config, args, before: Store | None = None, goal: str = "", says: str = "The last run here was cut off. Picking it up where it was") -> int:
@@ -284,7 +293,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 code = 0
                 print(f"Dashboard: {paint(dash.url, 'bold')}" if goal else f"Open {paint(dash.url, 'bold')} and tell the orchestrator what to build. Ctrl-C to quit.")
                 if args.share:
-                    await asyncio.to_thread(show_share, dash.share.start, args.share)
+                    await asyncio.to_thread(share_from_the_start, dash.share, args.share)
                 if not args.no_open:
                     webbrowser.open(dash.url)
             else:
@@ -561,7 +570,7 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
     if own_window:
         print(f"Dashboard: {paint(dash.url, 'bold')}")
         if args.share:
-            await asyncio.to_thread(show_share, dash.share.start, args.share)
+            await asyncio.to_thread(share_from_the_start, dash.share, args.share)
     if own_window and not args.no_open and sys.stdout.isatty():
         webbrowser.open(dash.url)
 
@@ -1660,7 +1669,19 @@ def cmd_share(args) -> int:
     info = live_info(repo())
     if not info:
         raise Fail("no active run in this repo. You can also share from the start: agentos run --share")
-    show_share(lambda mode: ask(info, "/api/share", {"text": mode}, timeout=60), args.how)
+    show_share(got := ask(info, "/api/share", {"text": args.how}, timeout=60))
+    if not got["soon"]:
+        return 0
+    try:
+        while got["soon"]:
+            time.sleep(1)
+            got = ask(info, "/api/state?since=999999999")["share"]
+    except KeyboardInterrupt:
+        print("It stays shared. Under Share, the window shows the links once they work.")
+        return 0
+    except OSError:
+        raise Fail("AgentOS isn't running any more, so nothing is shared") from None
+    show_share(got)
     return 0
 
 

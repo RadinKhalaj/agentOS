@@ -290,8 +290,14 @@ async def online(root: Path, cfg: Config, how: dict, say, up) -> None:
             say("opening an address on the internet")
             try:
                 # Many dev servers only answer to the name they know themselves by, and only at the newer or the older kind of address behind it.
-                up(await asyncio.to_thread(tunnel._open_tunnel, st.url, "--http-host-header", at.netloc, *(["--no-tls-verify"] if at.scheme == "https" else [])))
-                await asyncio.wait([st.job, asyncio.create_task(asyncio.to_thread(tunnel.tunnel.wait))], return_when=asyncio.FIRST_COMPLETED)
+                address = await asyncio.to_thread(tunnel._open_tunnel, st.url, "--http-host-header", at.netloc, *(["--no-tls-verify"] if at.scheme == "https" else []))
+                say("Cloudflare is making the address known. That takes seconds, or when it's busy 2 to 20 minutes")
+                ends = [st.job, asyncio.create_task(asyncio.to_thread(tunnel.tunnel.wait))]
+                known = asyncio.create_task(asyncio.to_thread(tunnel._until_it_opens, address, tunnel.tunnel))
+                await asyncio.wait([*ends, known], return_when=asyncio.FIRST_COMPLETED)
+                if known.done() and known.result():
+                    up(address)
+                    await asyncio.wait(ends, return_when=asyncio.FIRST_COMPLETED)
                 raise Trouble("it stopped by itself:\n" + _screen("\n".join(st.out))[-1500:] if st.job.done() else
                               "the connection to Cloudflare has ended by itself, and the address is gone with it. Put it online again for a new one")
             except OSError as e:

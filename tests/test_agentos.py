@@ -44,6 +44,8 @@ from agentos.memory import Memory, Record
 from agentos.orchestrator import Orchestrator, Store, chains, edit_team, new_state, new_task, overlap, runs_dir
 from agentos.server import Dashboard, Server
 
+opens, share.opens, share.LOOK_AGAIN = share.opens, lambda address: True, (0.05, 0.05, 0.05)  # a test's address isn't one that Cloudflare knows
+
 NODE, BROWSER = shutil.which("node"), desktop.browser()  # before tests change where programs are looked for
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "decisions": [], "talk_with": [], "fixer": ""}
@@ -1670,6 +1672,7 @@ class HiringTests(Hiring):
         a, before = self.seen["ask"], self.seen["team"][-1]
         self.assertEqual((a["boss"], a["why"], a["takes"], a["then"], a["turn"]), (self.B, "Nobody here knows databases", [], self.A, ""))
         self.assertAlmostEqual(a["until"] - a["t"], 120, delta=2)
+        self.assertEqual(a["minutes"], 2)  # a window draws how much of that is left
         self.assertEqual((before["gone"], before["asked"], before["leads"], self.seen["crew"]), (True, "open", [self.B], ["b-dev", "c-dev"]))
         m, t = s["team"][-1], s["tasks"][-1]
         self.assertEqual((m["id"], m.get("gone"), m.get("asked"), m["leads"], m["agent"]), ("db", None, None, [self.B], "grok"))
@@ -1680,6 +1683,7 @@ class HiringTests(Hiring):
         (e,) = [e for e in self.store.events if e["kind"] == "ask"]
         self.assertEqual((e["text"], e["tell"], e["wait"], e["then"], e["boss"]), ("The Backend orchestrator asks for another agent. Database engineer, on grok. Nobody here knows databases",
                          ("needs", "The Backend orchestrator asks for another agent"), 2, "lead orchestrator", self.B))
+        self.assertEqual(notices.news([e]), ("The Backend orchestrator asks for another agent", "2 minutes to answer. Database engineer, on grok. Nobody here knows databases"))
         self.assertFalse(self.prompts("asks for a Database engineer"))  # nobody else had to decide
         (asked,) = self.heard("is the database covered?", self.B)
         self.assertIn("You can't add an agent by yourself, but you can ask for one", asked["prompt"])
@@ -1879,6 +1883,7 @@ class HiringTests(Hiring):
         self.assertEqual([cli.how_to_answer({**ev, **x}) for x in ({}, {"text": "Another agent. Painter, on grok"}, {"wait": None}, {"wait": 0})],
                          [" Type yes or no. If you don't within 2 minutes, the lead orchestrator decides.", ". Type yes or no. If you don't within 2 minutes, the lead orchestrator decides.", " Type yes or no.", ""])
         self.assertEqual(cli.how_to_answer({"kind": "ask", "text": "Two changed it."}), " Type yes or no, or see the changes in the window.")
+        self.assertEqual(cli.how_to_answer({"kind": "ask", "text": "The lead orchestrator decides now", "now": "lead orchestrator"}), ". If you're quicker, your yes or no counts.")
         for here in (True, False):  # elsewhere, such as in `agentos watch`, nobody can type an answer
             with contextlib.redirect_stdout(io.StringIO()) as said:
                 cli.print_event({"t": 0, "task": "", "agent": "", **ev}, False, here=here)
@@ -1899,7 +1904,7 @@ class HiringTests(Hiring):
 
 
 class StandInTests(Hiring):
-    """You haven't answered in time, nobody leads the others, or something else changes until then."""
+    """You haven't answered in time, or nobody leads the others."""
 
     def test_the_lead_orchestrator_decides_if_you_do_not(self):
         orch = self.make(auto=False)
@@ -1913,12 +1918,43 @@ class StandInTests(Hiring):
         said = s["chat"][-1]
         self.assertEqual((said["who"], said.get("boss", self.A), said["text"]), (self.A, self.A, "You didn't answer within 1 second, so I decided: the Backend orchestrator gets the Database engineer it asked for, on grok. It pays off"))
         self.assertIn((self.A, [self.B], "Yes to the Database engineer. It pays off"), self.msgs())
+        first, then = [e for e in self.store.events if e["kind"] == "ask"]
+        self.assertEqual((then["text"], then["now"], then["ask"], then["boss"], then["tell"], "wait" in then), ("No answer within 1 second, so the lead orchestrator decides now about the Database engineer", "lead orchestrator",
+                         first["ask"], self.A, ("info", "It's up to the lead orchestrator now"), False))
+        self.assertLess(then["n"], next(e["n"] for e in self.store.events if "so I decided" in e["text"]))
+        self.assertGreaterEqual(then["t"] - first["t"], 1)
+        self.assertIsNone(notices.news([then]))  # nothing you have to do
+
+    def test_it_says_once_who_decides_about_several(self):
+        two = self.extra()
+        two["team"].append({**member("paint", "grok"), "role": "Painter", "why": "", "user_asked": False})
+        two["tasks"].append({k: v for k, v in task("look", "SH: echo 1 > look.txt", owner="paint").items() if k != "_model"})
+        self.replies(**{f"steer-{self.B}": [two, self.steer()]})
+        orch = self.make(auto=False)
+        orch.cfg.orchestrator["answer_minutes"] = 0.01
+        s = self.asks(orch)
+        self.assertEqual((s["status"], self.crew(s), len(self.prompts("asks for a Painter"))), ("done", ["b-dev", "c-dev", "db", "paint"], 1), self.texts("warn"))
+        self.assertEqual(self.texts("ask")[2:], ["No answer within 1 second, so the lead orchestrator decides now about the Database engineer and Painter"])
+
+    def test_without_a_limit_it_waits_for_you(self):
+        orch = self.make(auto=False)
+        orch.cfg.orchestrator["answer_minutes"] = 0
+
+        async def later(orch):
+            await asyncio.sleep(1)
+            self.answers(True)(orch)
+        s = self.asks(orch, later)
+        a = self.seen["ask"]
+        self.assertEqual((s["status"], self.crew(s), a["minutes"], a["until"], a["turn"]), ("done", ["b-dev", "c-dev", "db"], None, None, ""), self.texts("warn"))
+        (e,) = [e for e in self.store.events if e["kind"] == "ask"]
+        self.assertEqual((e["wait"], notices.news([e])[1]), (None, "Database engineer, on grok. Nobody here knows databases"))
 
     def test_the_lead_orchestrator_can_say_no(self):
         self.replies(permit=[{"add": False, "why": "They have time"}])
         s = self.asks(self.make())  # with --yes nobody waits for you
         self.assertEqual((s["status"], self.crew(s), s["tasks"][-1]["owner"]), ("done", ["b-dev", "c-dev"], "b-dev"), self.texts("warn"))
         self.assertEqual(s["chat"][-1]["text"], "I decided: the Backend orchestrator does not get the Database engineer it asked for. They have time. The work goes to b-dev expert")
+        self.assertFalse([x for x in self.texts() if "No answer within" in x])
         self.assertIn("nobody is there to answer, so you decide", self.prompts("asks for a Database engineer")[0]["prompt"])
         (e,) = [e for e in self.store.events if e["kind"] == "ask"]
         self.assertEqual((e["wait"], e["tell"][0]), (0, "info"))
@@ -1979,6 +2015,10 @@ class StandInTests(Hiring):
         s = self.asks(self.make(auto=False, many=2), self.answers(True), first=("only", "[]"))
         self.assertEqual((s["status"], self.seen["ask"]["boss"], self.seen["ask"]["then"], self.crew(s), (self.root / "tables.txt").exists()), ("done", self.A, self.B, ["a-dev", "b-dev", "db"], True), self.texts("warn"))
 
+
+class MeanwhileTests(Hiring):
+    """Something else changes until it's decided."""
+
     def test_taking_the_orchestrator_off_does_not_lose_its_question(self):
         async def off(orch):
             orch.submit("team", json.dumps({"op": "remove", "id": self.B}))
@@ -2017,6 +2057,7 @@ class StandInTests(Hiring):
             while again.s["status"] != "running" or again.s["asks"][0]["until"] == 1:
                 await asyncio.sleep(0.01)
             self.assertAlmostEqual(again.s["asks"][0]["until"], time.time() + 120, delta=5)
+            self.assertEqual((again.s["asks"][0]["minutes"], again.s["asks"][0]["turn"]), (2, ""))
             self.answers(True)(again)
             await within(job, 40)
         asyncio.run(on())
@@ -4259,6 +4300,131 @@ class ShareTests(Base):
         self.assertEqual([c["by"] for c in s["chat"] if c["who"] == "you"], ["Bo", "Zoë"])
 
 
+class LinkTests(Base):
+    """Cloudflare gives out an address at once, but at busy times others can only open it minutes later."""
+    dashboard, cloudflared, call = ShareTests.dashboard, ShareTests.cloudflared, ShareTests.call
+
+    def shared(self, *looks):
+        """What the window is told while looking finds this, one after the other. The last one is found again and again."""
+        dash, ready, asked, seen = self.dashboard([]), [], [], []
+
+        def look(address):
+            asked.append(address)
+            return looks[min(len(asked), len(looks)) - 1]
+        dash.share.ready = ready.append
+        with self.cloudflared(), mock.patch.object(share, "opens", look):
+            first, until = self.call(dash.url, "/api/share", "internet"), time.time() + 30
+            while not ready and len(asked) < 40 and time.time() < until:
+                seen.append(self.call(dash.url, "/api/state")["share"])
+        return dash, first, asked, seen, ready
+
+    def test_it_says_when_the_links_work(self):
+        began = time.time()
+        looks = [False, False, *[None] * 5, True, True, False, *[True] * 5, False]  # not every machine of theirs knows it at the same moment
+        dash, first, asked, seen, ready = self.shared(*looks, True)
+        now = self.call(dash.url, "/api/state")["share"]
+        self.assertAlmostEqual(first["soon"], began, delta=20)
+        self.assertEqual((first["mode"], first["error"], now["soon"], len(ready), len(asked), {*asked}), ("internet", "", 0, 1, len(looks) + share.SURE, {first["team"].split("/#")[0]}))
+        for s in [*seen, now, *ready]:  # they are the same ones all the time
+            self.assertEqual([s[k] for k in ("mode", "team", "watch", "machine")], [first[k] for k in ("mode", "team", "watch", "machine")])
+            self.assertIn(s["soon"], (first["soon"], 0))
+        self.call(dash.url, "/api/share", "off")
+
+    def test_usually_they_work_at_once(self):
+        _, first, asked, _, ready = self.shared(True)
+        self.assertEqual((bool(first["soon"]), len(asked), len(ready)), (True, 1, 1))
+
+    def test_if_it_cannot_look(self):
+        dash, first, asked, _, ready = self.shared(None)
+        self.assertEqual((len(asked), len(ready), dash.share.state["soon"], bool(first["soon"])), (share.SURE, 1, 0, True))
+
+    def test_stopped_before_they_work(self):
+        dash, first, asked, seen, ready = self.shared(False)
+        self.assertEqual((len(asked) >= 40, ready, {s["soon"] for s in seen}), (True, [], {first["soon"]}))
+        with mock.patch.object(share, "opens", lambda address: asked.append(address)):
+            self.assertEqual([self.call(dash.url, "/api/share", "off")[k] for k in ("mode", "soon", "team")], ["off", 0, ""])
+            time.sleep(0.3)
+            del asked[:]
+            time.sleep(0.3)
+        self.assertEqual((asked, ready), ([], []))  # nobody looks any more
+        with self.cloudflared(), mock.patch.object(share, "opens", lambda address: False), mock.patch.object(share, "LOOK_AGAIN", (99, 99, 99)):
+            dash.share.start("internet")
+            waiting = next(t for t in threading.enumerate() if getattr(t, "_target", None) == dash.share._wait)
+            dash.share.stop()
+            waiting.join(20)
+        self.assertFalse(waiting.is_alive())  # and nobody waits until it would have been time to look again
+
+    def test_on_the_same_network_they_work_at_once(self):
+        dash = self.dashboard([])
+        with mock.patch("agentos.share.lan_address", return_value="localhost"), mock.patch.object(share, "opens", side_effect=AssertionError):
+            self.assertEqual((dash.share.start("wifi")["mode"], dash.share.state["soon"]), ("wifi", 0))
+
+    def test_how_it_looks(self):
+        """Without looking up the name, which would be remembered as one that isn't there."""
+        cert, key, _ = share.certificate(self.tmp)
+        ours_, theirs = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ours_.load_cert_chain(cert, key)
+        theirs.check_hostname, theirs.verify_mode = False, ssl.CERT_NONE
+        names, to, real, answer = [], [], socket.create_connection, b""
+        ours_.sni_callback = lambda s, name, context: names.append(name)
+        with socket.create_server(("127.0.0.1", 0)) as door:
+            def serve():
+                while True:
+                    try:
+                        with door.accept()[0] as plain, ours_.wrap_socket(plain, server_side=True) as s:
+                            names.append(s.recv(999).split(b"\r\n")[1].decode())
+                            for part in answer:
+                                s.sendall(part)
+                    except OSError:
+                        if door.fileno() < 0:
+                            return
+            threading.Thread(target=serve, daemon=True).start()
+            with mock.patch("agentos.share.socket.create_connection", lambda at, timeout: to.append(at) or real(door.getsockname(), timeout)), mock.patch("agentos.share.ssl.create_default_context", lambda: theirs):
+                for answer, says in (([b"HTTP/1.1 530 \r\n\r\nerror code: 1033"], False), ([b"HTTP/1.1 200 OK\r\n\r\n"], True), ([b"HTTP/1.1 4", b"03 Forbidden\r\n\r\n"], True), ([], None), ([b"what is this"], None)):
+                    self.assertIs(opens("https://some-words.trycloudflare.com"), says, answer)
+        self.assertEqual(({*to}, {*names}), ({("trycloudflare.com", 443)}, {"some-words.trycloudflare.com", "Host: some-words.trycloudflare.com"}))
+        with mock.patch("agentos.share.socket.create_connection", side_effect=TimeoutError):
+            self.assertIsNone(opens("https://some-words.trycloudflare.com"))
+        self.assertIsNone(opens("nonsense"))
+
+    def test_in_the_terminal(self):
+        dash = self.dashboard([])
+        dash.publish(self.root / ".agentos" / "live.json")
+        there, looked = [False], []
+
+        def look(address):
+            looked.append(address)
+            return there[0]
+
+        def said(do):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                do()
+            return out.getvalue()
+
+        def in_a_while():
+            time.sleep(1.5)
+            there[0] = True
+        with self.cloudflared(), mock.patch.object(share, "opens", look), mock.patch.object(cli, "repo", return_value=self.root):
+            threading.Thread(target=in_a_while).start()
+            text = said(lambda: cli.cmd_share(argparse.Namespace(how="internet")))  # it waits for them
+            link = dash.share.state["team"]
+            self.assertRegex(text, r"^Your links are on their way\. .*\n.*agentos share wifi\nTeammates can take part: +" + re.escape(link) + "\n")
+            there[0] = False
+            with mock.patch("agentos.cli.time", types.SimpleNamespace(sleep=mock.Mock(side_effect=KeyboardInterrupt))):  # Ctrl-C only ends the waiting
+                text = said(lambda: cli.cmd_share(argparse.Namespace(how="internet")))
+            self.assertEqual((text.splitlines()[-1], dash.share.state["mode"]), ("It stays shared. Under Share, the window shows the links once they work.", "internet"))
+            self.assertEqual(said(lambda: cli.cmd_share(argparse.Namespace(how="off"))), "Sharing has ended. The links no longer work.\n")
+            heard, until = [], time.time() + 30  # a run that is shared from the start doesn't wait for them
+            with mock.patch.object(cli, "show_share", heard.append):
+                cli.share_from_the_start(dash.share, "internet")
+                self.assertEqual([bool(x["soon"]) for x in heard], [True])
+                there[0] = True
+                while len(heard) < 2 and time.time() < until:
+                    time.sleep(0.05)
+            self.assertEqual([(bool(x["soon"]), x["team"]) for x in heard], [(True, dash.share.state["team"]), (False, dash.share.state["team"])])
+        self.assertTrue(looked)
+
+
 class LendTests(Base):
     """Teammates working with their own accounts, from their own computers."""
 
@@ -6131,6 +6297,20 @@ class RehearsalTests(Base):
                     asyncio.run(within(rehearse.online(self.root, cfg, hackathon.tidy_start(how), lambda text: None, seen.append), 60))
             with self.assertRaisesRegex(coach.Trouble, "connection to Cloudflare has ended by itself"):
                 asyncio.run(within(rehearse.online(self.root, cfg, hackathon.tidy_start({"start": self.serve, "address": self.address}), lambda text: None, lambda url: asked[-1][2].tunnel.kill()), 60))
+            looks, says, up = [], [], []  # it isn't said to be online before others can open it
+
+            def look(address):
+                looks.append((address, says[-1], len(up)))
+                if len(looks) == 14:
+                    asked[-1][2].tunnel.kill()
+                return 4 <= len(looks) < 10
+            how = hackathon.tidy_start({"start": self.serve, "address": self.address})
+            with mock.patch.object(share, "opens", look), self.assertRaisesRegex(coach.Trouble, "connection to Cloudflare has ended by itself"):
+                asyncio.run(within(rehearse.online(self.root, cfg, how, says.append, lambda url: (up.append(url), asked[-1][2].tunnel.kill())), 60))
+            self.assertEqual((looks, up), ([("https://some-words.trycloudflare.com", "Cloudflare is making the address known. That takes seconds, or when it's busy 2 to 20 minutes", 0)] * 9, ["https://some-words.trycloudflare.com"]))
+            with mock.patch.object(share, "opens", look), self.assertRaisesRegex(coach.Trouble, "connection to Cloudflare has ended by itself"):
+                asyncio.run(within(rehearse.online(self.root, cfg, how, says.append, up.append), 60))
+            self.assertEqual((len(looks), len(up)), (14, 1))
         self.assertFalse(rehearse.answers(self.address))
 
     def test_before_it_is_handed_in(self):
