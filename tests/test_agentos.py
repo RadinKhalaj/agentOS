@@ -6359,10 +6359,11 @@ class HiddenTests(Benchmark):
                     self.assertTrue(any(self.hidden.grade(task, work).values()), change)
 
     def test_no_two_servers_get_the_same_port(self):
-        with mock.patch.object(self.hidden, "PORTS", range(23100, 23108, 2)), socket.socket() as other, ThreadPoolExecutor(1) as pool:
-            other.bind(("127.0.0.1", 23104))
+        first = 10000 + os.getpid() % 1000 * 8  # nobody else's, even if the suite runs twice at the same time
+        with mock.patch.object(self.hidden, "PORTS", range(first, first + 8, 2)), socket.socket() as other, ThreadPoolExecutor(1) as pool:
+            other.bind(("127.0.0.1", first + 4))
             ports, holds = zip(*(self.hidden.own_port() for _ in range(3)))
-            self.assertEqual({*ports}, {23100, 23102, 23106})
+            self.assertEqual({*ports}, {first, first + 2, first + 6})
             later = pool.submit(self.hidden.own_port)
             time.sleep(0.3)
             self.assertFalse(later.done())
