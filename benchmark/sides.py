@@ -29,7 +29,21 @@ OUTAGE = (faults.LIMITED, faults.NETWORK, faults.AUTH, faults.MODEL, faults.MISS
 NOT_WORK = {".git", ".agentos", ".claude", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules"}
 STANDARD = "STANDARD.md"  # what a task's standard says, in its own words
 BIN = "Scripts" if system.WINDOWS else "bin"
+RUNNING: dict[int, tuple[subprocess.Popen, system.Group]] = {}
 ODD = re.compile(r"agentos-benchmark|hidden\.py|/benchmark/|\bpip3? (install|download)\b|\b(curl|wget)\b[^|;&]*https?://(?!localhost|127\.|0\.0\.0\.0|\[)|\bgit clone\b|\bnpm (i|install)\b")
+
+
+def end(pid: int) -> None:
+    """One of the sides. It's asked first, because only AgentOS knows all the agents that it has started."""
+    p, group = RUNNING.pop(pid, (None, None))
+    if p:
+        group.ask()
+        try:
+            p.wait(15)
+        except subprocess.TimeoutExpired:
+            pass
+        p.kill()  # with the cell, all that's in it dies too
+        group.end()
 
 
 class CutOff(Exception):
@@ -93,7 +107,7 @@ class Side:
         log, begun = self.base / f"log-{len([*self.base.glob('log-*')])}.txt", time.monotonic()
         with log.open("wb") as f:
             p = subprocess.Popen(self.cell.argv(argv) if self.cell else argv, cwd=self.project, env=self.env(), stdin=subprocess.PIPE, stdout=f, stderr=subprocess.STDOUT, **system.Group.SPAWN)
-            group = system.Group(p.pid)
+            RUNNING[p.pid] = p, system.Group(p.pid)
             try:
                 p.stdin.write(stdin.encode())
                 p.stdin.close()
@@ -101,8 +115,7 @@ class Side:
             except subprocess.TimeoutExpired:
                 code = None
             finally:
-                p.kill()  # with the cell, all that's in it dies too
-                group.end()
+                end(p.pid)
                 p.wait(20)
         return code, log.read_text("utf-8", "replace"), time.monotonic() - begun
 

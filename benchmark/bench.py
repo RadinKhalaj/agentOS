@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -28,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cell  # noqa: E402
 import hidden  # noqa: E402
 import report  # noqa: E402
+import sides  # noqa: E402
 import suites  # noqa: E402
 from sides import AGAIN, HERE, ROOT, WORDS, CutOff, Side, kit, who  # noqa: E402
 
@@ -36,7 +39,7 @@ from agentos import __version__, system  # noqa: E402
 TASKS, RESULTS = HERE / "tasks", HERE / "results"
 MOST = 40  # goes of one agent, whatever is left to spend
 SIDES = ("one", "kept", "team")
-talking = threading.Lock()
+talking, saving = threading.Lock(), threading.RLock()
 
 
 class Later(Exception):
@@ -73,12 +76,14 @@ def grade(task: str, files: dict[str, bytes]) -> dict:
 
 
 def pack(path: Path, sources: dict[str, dict[str, bytes]]) -> None:
-    with tarfile.open(path, "w:xz") as t:
+    new = path.with_suffix(".new")
+    with tarfile.open(new, "w:xz") as t:
         for side, files in sources.items():
             for name, data in files.items():
                 info = tarfile.TarInfo(f"{side}/{name}")
                 info.size = len(data)
                 t.addfile(info, io.BytesIO(data))
+    new.replace(path)
 
 
 def unpack(path: Path) -> dict[str, dict[str, bytes]]:
@@ -146,11 +151,13 @@ def match(out: Path, task: str, n: int, a, args, tools: Path, facts: dict) -> No
                 shutil.rmtree(base, ignore_errors=True)
         record |= {**facts, "begun": record.get("begun", begun), **found}
         sources |= files
-        pack(half.with_suffix(".tar.xz"), sources)
-        write(half, record)
+        with saving:
+            pack(half.with_suffix(".tar.xz"), sources)
+            write(half, record)
     record["score"] = {s: grade(task, sources[s]) for s in SIDES}
-    write(out / f"{name}.json", record)
-    half.unlink()
+    with saving:
+        write(out / f"{name}.json", record)
+        half.unlink()
     say(f"{name}: " + ", ".join(f"{report.NAMES[s]} {record['score'][s]['passed']} of {record['score'][s]['of']}" for s in SIDES))
 
 
@@ -216,7 +223,8 @@ def regrade(args) -> int:
         record["score"] = {s: grade(record["task"], sources[s]) for s in SIDES}
         say(path.stem, ", ".join(f"{report.NAMES[s]} {record['score'][s]['passed']} of {record['score'][s]['of']}" for s in SIDES), "" if {s: x["passed"] for s, x in before.items()} == {
             s: x["passed"] for s, x in record["score"].items()} else "(it was different before)")
-        write(path, record)
+        with saving:
+            write(path, record)
     return 0
 
 
@@ -242,6 +250,22 @@ def mistakes(names: list[str]) -> int:
         print(f"{path.name:<10} {len(changes)} mistakes, {len(changes) - len(quiet)} noticed", *(f"\n    not noticed: {c[2].strip()[:100]!r}" + (f", because {c[3]}" if len(c) > 3 else "") for c in quiet), flush=True)
         missed += sum(len(c) < 4 for c in quiet)
     return int(bool(missed))
+
+
+def stoppable() -> None:
+    """If someone stops this, nothing it has started goes on, because that would only cost money."""
+    def over(*_):
+        saving.acquire(timeout=2)  # what's cut off now must not count
+        for _, group in [*sides.RUNNING.values()]:
+            group.ask()
+        for pid in [*sides.RUNNING]:
+            sides.end(pid)
+        for p in [*hidden.RUNNING.values()]:
+            hidden.stop(p)
+        os.write(1, b"Stopped. The same command goes on where this ended.\n")
+        os._exit(130)
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, over)
 
 
 def main(argv=None) -> int:
@@ -294,4 +318,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    stoppable()
     sys.exit(main())

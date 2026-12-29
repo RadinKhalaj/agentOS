@@ -85,8 +85,8 @@ Each task is built three times. What counts is how many of the hidden tests pass
 python3 benchmark/bench.py run my-run --agent sonnet --times 3
 ```
 
-`--agent` is any agent that AgentOS knows, `--effort` is low to max, and `--tasks split` tries it with the smallest one. What's finished is kept, so the same command goes on where it was cut off. Shutting the sides off takes
-Linux and root. On other computers it works too, but then it's up to the models not to look anywhere else. This uses real models and costs real money, or a part of your plan's limits.
+`--agent` is any agent that AgentOS knows, `--effort` is low to max, and `--tasks split` tries it with the smallest one. What's finished is kept, so you can stop it with Ctrl+C, and the same command goes on from there. Shutting
+the sides off takes Linux and root. On other computers it works too, but then it's up to the models not to look anywhere else. This uses real models and costs real money, or a part of your plan's limits.
 
 ```bash
 python3 benchmark/bench.py report my-run

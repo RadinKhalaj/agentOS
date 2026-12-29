@@ -37,10 +37,9 @@ RUNNING: dict[int, subprocess.Popen] = {}
 def start(argv: list, **how) -> subprocess.Popen:
     """What was built may have an endless loop that eats all the memory there is. So somebody keeps an eye on it, except on Windows.
     It's about memory in use: a server with a hundred threads may well reserve much more than that."""
-    p = subprocess.Popen(argv, start_new_session=os.name != "nt", **how)
+    p = RUNNING[p.pid] = subprocess.Popen(argv, start_new_session=os.name != "nt", **how)
     p.greedy = False
     if os.name != "nt":
-        RUNNING[p.pid] = p
         with LOCK:
             if not any(t.name == "memory" for t in threading.enumerate()):
                 threading.Thread(target=watch, name="memory", daemon=True).start()
@@ -57,7 +56,7 @@ def stop(p: subprocess.Popen) -> None:
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             pass
-        RUNNING.pop(p.pid, None)
+    RUNNING.pop(p.pid, None)
     p.kill()
     p.wait(10)
 

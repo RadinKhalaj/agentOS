@@ -25,7 +25,7 @@ PORT = 47113  # inside, where the only way out begins
 SERVICES = {"claude": ("anthropic.com", "claude.ai", "claude.com"), "codex": ("openai.com", "chatgpt.com"), "grok": ("x.ai", "grok.com"),
             "gemini": ("googleapis.com", "google.com"), "agy": ("googleapis.com", "google.com")}
 LOGS = ("datadoghq.com", "sentry.io", "statsig.com", "statsigapi.net")  # where the CLIs report to about themselves, which says nothing about who works with them
-OWN = ["unshare", "--mount", "--pid", "--net", "--fork", "--kill-child", "--mount-proc"]
+OWN = ["setpriv", "--pdeathsig", "KILL", "unshare", "--mount", "--pid", "--net", "--fork", "--kill-child", "--mount-proc"]  # if we're gone, it's over in there too
 COVER = """set -e
 mount --bind "$1" /mnt; shift
 for d in /etc /usr /opt; do mount --rbind $d $d; mount -o remount,ro,bind $d; done

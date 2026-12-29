@@ -6417,6 +6417,27 @@ class BenchmarkTests(Benchmark):
         self.assertEqual(({k: v["passed"] for k, v in r["score"].items()}, r["agent"]["model"]), ({"one": 0, "kept": 16, "team": 16}, "claude-sonnet-5-6"))
         self.assertEqual(sorted(p.name for p in out.iterdir()), ["cut-off.jsonl", "split-1.json", "split-1.tar.xz"])
 
+    def test_nothing_goes_on_after_a_stop(self):
+        here, beats = str(Path(self.bench.__file__).parent), "while True: open('beat', 'a').write('.'); time.sleep(0.1)"
+        self.replies(plan=[{"SH": f"'{Path(sys.executable).as_posix()}' -c \"import time\n{beats}\""}])
+        whole = f"import bench, pathlib; bench.RESULTS = pathlib.Path({str(self.tmp / 'results')!r}); bench.stoppable(); bench.main(['run', 'x', '--agent', 'sonnet', '--tasks', 'split', '--open', '--folder', {str(self.tmp / 'place')!r}])"
+        shut = f"import bench, sides, pathlib; t = pathlib.Path({str(self.tmp / 'shut')!r}); sides.Side(t / 'side', bench.TASKS / 'split', sides.kit(t / 'kit'), sides.who('sonnet'), []).run('-c', {'import time' + chr(10) + beats!r})"
+        for code, end in ((whole, "terminate"), *([(shut, "kill")] if self.cell.possible() else [])):  # shut off, they end with us whatever happens
+            p = subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, {here!r}); {code}"], stdout=subprocess.DEVNULL)
+            self.addCleanup(p.kill)
+            for _ in range(400):
+                if found := [*self.tmp.rglob("beat")]:
+                    break
+                time.sleep(0.1)
+            getattr(p, end)()
+            p.wait(20)
+            time.sleep(0.5)
+            size = found[0].stat().st_size
+            time.sleep(0.5)
+            self.assertEqual(found[0].stat().st_size, size)
+            found[0].unlink()
+        self.assertEqual([*(self.tmp / "results" / "x").iterdir()], [])  # and what was cut off doesn't count
+
     def records(self, *apart):
         """Eight tasks, built three times each: how many points AgentOS is ahead on each of them."""
         return [{"task": f"t{i}", "n": n, "score": {"one": {"passed": 500, "of": 1000}, "kept": {"passed": 500, "of": 1000}, "team": {"passed": 500 + round(10 * x) + n - 2, "of": 1000}}} for i, x in enumerate(apart) for n in (1, 2, 3)]
