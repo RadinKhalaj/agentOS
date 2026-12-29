@@ -220,9 +220,10 @@ class Talks:
         talk["outcome"] = d["outcome"].strip()
         o.send(chair, talk["members"], talk["outcome"], talk["id"])
         o.log("talk", f"{'settled' if settled else f'decided by the {o.called(chair)}'}: {talk['outcome']}")
-        # Only work that is already merged needs a new task; anything else its owner still changes.
-        merged = any(t["status"] == "done" for t in o.s["tasks"])
-        new, recruits = o.adopt(d["tasks"], d["team"], own) if merged and hands else ([], [])
+        new, recruits = [], []
+        if hands:  # only merged work needs a new task, because anything else its owner still changes. Unless somebody was missing for it
+            merged, missing = any(t["status"] == "done" for t in o.s["tasks"]), {m["id"] for m in d["team"]}
+            new, recruits = o.adopt([t for t in d["tasks"] if merged or t["owner"] in missing], d["team"], own)
         o.s["tasks"] += new
         o.hire(recruits, new, who=chair)
 

@@ -148,13 +148,13 @@ function beats(b, id) {
 }
 function places(n, W, H) {
   if (W < 640) {  // narrow: small, in rows of up to three, orchestrator underneath
-    const per = n === 4 ? 2 : 3, rows = Math.ceil(n / per), row = 128, top = n ? rows * row + 12 : 196  // with nobody yet, the welcome is above it
-    return { h: Math.max(H, top + 156), d: 62, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, r * row + 12] } }
+    const per = n === 4 ? 2 : 3, rows = Math.ceil(n / per), row = 134, top = n ? rows * row + 12 : 196  // with nobody yet, the welcome is above it
+    return { h: Math.max(H, top + 156), w: Math.min(122, Math.floor(W / Math.max(1, Math.min(per, n)))), d: 56, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, r * row + 12] } }
   }
   const two = n > 5, h = Math.max(H, two ? 640 : 500), lead = [W / 2, h - 236], out = two ? Math.ceil(n * .56) : n
   const arc = (i, k, rx, ry, wide) => { const a = Math.PI / 2 + (k === 1 ? 0 : (.5 - i / (k - 1)) * wide); return [W / 2 + rx * Math.cos(a), lead[1] - ry * Math.sin(a)] }
   const rx = Math.min(W / 2 - 100, 560), ry = lead[1] - 18
-  return { h, d: two ? 78 : 104, big: 138, lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * .8)) : arc(i - out, n - out, rx * .66, ry * .42, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
+  return { h, w: 176, d: two ? 78 : 104, big: 138, lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * .8)) : arc(i - out, n - out, rx * .66, ry * .42, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
 }
 function face(b, big, small, name, on, doing) {
   const c = b.querySelector(".dial > span"), key = big + "|" + small
@@ -162,9 +162,9 @@ function face(b, big, small, name, on, doing) {
   set(b.querySelector(".name"), name); set(b.querySelector(".on"), on); set(b.querySelector(".now"), doing || "")
 }
 function dials() {
-  const team = crew(), hall = $("hall"), W = hall.clientWidth, phone = W < 640, P = places(team.length, W, hall.clientHeight), auto = {}, w = phone ? 122 : 176
+  const team = crew(), hall = $("hall"), W = hall.clientWidth, phone = W < 640, P = places(team.length, W, hall.clientHeight), auto = {}
   const seatAt = ([x, y], w, h) => ({ x: x - w / 2, y, w, h }); auto.lead = seatAt(P.lead, phone ? 220 : 280, P.big + 74)
-  team.forEach((m, i) => auto[m.id] = seatAt(P.at(i), w, P.d + (phone ? 52 : 62)))
+  team.forEach((m, i) => auto[m.id] = seatAt(P.at(i), P.w, P.d + (phone ? 74 : 62)))
   const h = Math.max(P.h, lowest(auto) + 6), at = {}, mid = r => r.x + r.w / 2, put = (b, r, d) => b.style.cssText = `left:${mid(r).toFixed(1)}px;top:${r.y.toFixed(1)}px;--d:${d}px`
   for (const id in auto) at[id] = settled(id, () => Object.keys(auto).every(o => o === id || spotOf(o) || apart(placed(id, auto[id], W, h), auto[o]))) ? placed(id, auto[id], W, h) : auto[id]
   $("players").style.height = h + "px"; $("rank").hidden = $("ownhead").hidden = $("how").hidden = true
@@ -173,8 +173,8 @@ function dials() {
   face(lead, big, what, titled(LEAD), on ? `${on}${S.agents[on] ? ", " + S.agents[on].model : ""}` : "", last && !S.ended ? line(last.text, 80) : ""); beats(lead, "lead")
   const wires = [], tall = $("lead").offsetHeight
   for (const m of team) {
-    const b = dial(m.id), r = at[m.id], x = mid(r), d = agentDoes(m); put(b, r, P.d); b.className = `player round ${d.tone}${S.before ? " before" : ""}${grip?.on && grip.id === m.id ? " held" : ""}`; b.title = m.instructions || ""
-    face(b, S.before ? "" : d.big, S.before ? "last time" : d.what, m.role, d.on, d.more); beats(b, m.id)
+    const b = dial(m.id), r = at[m.id], x = mid(r), d = agentDoes(m), word = S.before ? "last time" : d.what; put(b, r, P.d); if (phone) b.style.width = P.w + "px"; b.className = `player round ${d.tone}${phone ? " small" : ""}${S.before ? " before" : ""}${grip?.on && grip.id === m.id ? " held" : ""}`; b.title = m.instructions || ""
+    face(b, S.before ? "" : d.big, phone ? "" : word, m.role, d.on, phone ? word : d.more); beats(b, m.id)  // a small dial has no room for the word
     // From under its name to the orchestrator, whose dial covers the end. If it was moved, from whichever side is nearer.
     const low = r.y + b.offsetHeight + 5, c = [mid(L), L.y + P.big / 2], below = r.y > L.y + tall, side = !below && low > c[1] - 8, from = below ? [x, r.y + 2] : side ? [x, r.y + P.d / 2] : [x, low], to = below ? [c[0], L.y + tall + 4] : c
     const bend = below || side ? [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2] : [(from[0] + to[0]) / 2 + (from[0] - to[0]) * .2, Math.max((from[1] + to[1]) / 2 + 24, from[1])], back = returned(m)

@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from agentos import config
+from agentos import __version__, config
 from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
@@ -48,6 +48,11 @@ OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
 STEER = {"reply": "ok", "allow": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
+
+
+def within(work, seconds):
+    """Nothing may get stuck. How long it takes is no part of any test, and on Windows every program takes longer to start."""
+    return asyncio.wait_for(work, seconds * (3 if system.WINDOWS else 1))
 
 
 def tests(path, script, command=None):
@@ -148,7 +153,7 @@ class Base(unittest.TestCase):
 
     def go(self, orch):
         async def main():
-            await asyncio.wait_for(orch.execute(), 60)
+            await within(orch.execute(), 60)
         asyncio.run(main())
         return orch.s
 
@@ -160,7 +165,7 @@ class Base(unittest.TestCase):
                 await asyncio.sleep(0.02)
             for e in edits:
                 orch.submit(*(e if isinstance(e, tuple) else ("team", json.dumps(e))))
-            await asyncio.wait_for(job, 40)
+            await within(job, 40)
         asyncio.run(run())
         return orch.s
 
@@ -288,7 +293,7 @@ class RunTests(Base):
                 await asyncio.sleep(0.05)
             await asyncio.sleep(0.5)
             orch.submit("message", "do b instead")
-            await asyncio.wait_for(job, 25)
+            await within(job, 25)
         asyncio.run(main())
         t = self.by_id(orch.s)
         self.assertEqual((t["a"]["status"], t["b"]["status"], orch.s["status"]), ("cancelled", "done", "done"))
@@ -310,7 +315,7 @@ class RunTests(Base):
                 await asyncio.sleep(0.02)
             await asyncio.sleep(0.2)
             await orch.cancel(orch.s["tasks"][0], "changed my mind")
-            await asyncio.wait_for(job, 20)
+            await within(job, 20)
         with mock.patch.object(g, "advance", slow):
             asyncio.run(main())
         self.assertEqual((orch.s["tasks"][0]["status"], orch.s["status"]), ("done", "done"))
@@ -336,7 +341,7 @@ class RunTests(Base):
             orch.submit("stop")
             with self.assertRaises(asyncio.CancelledError):
                 await job
-        asyncio.run(asyncio.wait_for(main(), 30))
+        asyncio.run(within(main(), 30))
         self.assertEqual((orch.s["status"], orch.s["tasks"][0]["status"]), ("stopped", "pending"))
         orch.store.save()
         store = Store.open(orch.store.path)
@@ -477,7 +482,7 @@ class EditedTeamTests(Base):
             while not asked:
                 await asyncio.sleep(0.02)
             orch.submit("team", json.dumps({"op": "change", "id": "orchestrator", "model": "grok"}))
-            await asyncio.wait_for(job, 40)
+            await within(job, 40)
             return orch.s, asked
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
         s, asked = asyncio.run(run())
@@ -743,7 +748,7 @@ class TalkTests(Base):
     def test_review_and_chat_can_start_one(self):
         self.replies(plan=[plan(task("a", "SH: echo x >> a.txt"), task("b", "SH: sleep 4; echo 1 > b.txt"))],
                      review=[{"verdict": "revise", "feedback": "SH: echo y >> a.txt", "talk_with": ["b-dev"], "fixer": ""}, OK],
-                     talk=[self.say("ok", True)], conclude=[self.conclude("Settled.")],
+                     talk=[self.say("ok", True)], conclude=[self.conclude("Settled.", b="go on\nSH: echo 1 > b.txt")],
                      steer=[{**STEER, "talks": [{"members": ["a-dev", "b-dev"], "topic": "from the chat"}]}])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["talks"][0]["by"], s["talks"][0]["members"]), ("done", "orchestrator", ["a-dev", "b-dev"]))
@@ -751,7 +756,8 @@ class TalkTests(Base):
             n.unlink()
         (self.root / "a.txt").unlink()
         self.git("commit", "-qam", "again")
-        self.replies(review=[OK], plan=[plan(task("a", "SH: sleep 2; echo 2 > a2.txt"), task("b", "SH: sleep 2; echo 2 > b2.txt"))])
+        self.replies(review=[OK], plan=[plan(task("a", "SH: sleep 2; echo 2 > a2.txt"), task("b", "SH: sleep 2; echo 2 > b2.txt"))],
+                     conclude=[self.conclude("Settled.", a="go on\nSH: echo 2 > a2.txt", b="go on\nSH: echo 2 > b2.txt")])
         s = self.go_and(self.make(), ("message", "have them talk"))
         self.assertEqual((s["status"], s["talks"][0]["topic"]), ("done", "from the chat"))
 
@@ -934,7 +940,7 @@ class LeadsTests(Several):
                 while orch.s["status"] != "approval" or len(self.store.events) and self.texts("plan") == [] or len(self.texts("plan")) <= n:
                     await asyncio.sleep(0.02)
                 orch.submit(kind, text)
-            await asyncio.wait_for(job, 40)
+            await within(job, 40)
         asyncio.run(main())
         self.assertEqual((orch.s["status"], orch.leads(), orch.s["many"]), ("done", [self.A], 1))
 
@@ -1168,7 +1174,8 @@ class LeadTalkTests(Several):
 
     def test_the_lead_has_an_orchestrator_call_its_agents_together(self):
         p = self.split(*(task(i, f"SH: sleep 3; echo 1 > {i}.txt") for i in "bcd"), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")], head=self.A, own="", b=[self.B], c=[self.B], d=[self.C])
-        self.replies(plan=[p], **{f"steer-{self.A}": [self.steer(talks=[{"members": ["b-dev", "c-dev"], "topic": "Which port?"}])]})
+        on = [{"member": f"{i}-dev", "what": f"use 8000\nSH: echo 1 > {i}.txt"} for i in "bc"]
+        self.replies(plan=[p], **{f"steer-{self.A}": [self.steer(talks=[{"members": ["b-dev", "c-dev"], "topic": "Which port?"}])], f"conclude-{self.B}": [{"outcome": "Ports: 8000.", "changes": on, "team": [], "tasks": []}]})
         s = self.go_and(self.make(), ("message", "have them agree on a port"))
         talk = s["talks"][1]
         self.assertEqual((s["status"], talk["by"], talk["members"]), ("done", self.B, ["b-dev", "c-dev"]), self.texts("warn"))
@@ -1351,7 +1358,7 @@ class Hiring(Several):
                 await asyncio.sleep(0.01)
             if after := then(orch):
                 await after
-            await asyncio.wait_for(job, 40)
+            await within(job, 40)
         asyncio.run(run())
         return orch.s
 
@@ -1470,12 +1477,30 @@ class HiringTests(Hiring):
         """Two of its own agents have talked something over, and find that somebody is missing."""
         p = self.split(task("b", "SH: sleep 1.5; echo 1 > b.txt"), task("b2", "SH: sleep 1.5; echo 1 > b2.txt"), task("c", "SH: echo 1 > c.txt"), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")], head=self.A, own="",
                        b=[self.B], b2=[self.B], c=[self.C])
-        found = self.extra()
-        self.replies(plan=[p], **{f"steer-{self.B}": [self.steer(talks=[{"topic": "who stores it?", "members": ["b-dev", "b2-dev"], "wait": False}])],
-                                  f"conclude-{self.B}": [{"outcome": "Nobody can.", "changes": [], "team": found["team"], "tasks": found["tasks"], "tell": []}]})
+        found, on = self.extra(), [{"member": f"{i}-dev", "what": f"write it\nSH: echo 1 > {i}.txt"} for i in ("b", "b2")]
+        self.replies(plan=[p], **{f"steer-{self.B}": [self.steer(talks=[{"topic": "who stores it?", "members": ["b-dev", "b2-dev"], "wait": False}]), self.steer()],
+                                  f"conclude-{self.B}": [{"outcome": "Nobody can.", "changes": on, "team": found["team"], "tasks": found["tasks"], "tell": []}]})
         s = self.asks(self.make(auto=False), self.answers(True), first=("message", "@backend: who stores it?"))
         self.assertEqual((s["status"], self.seen["ask"]["boss"], self.crew(s)), ("done", self.B, ["b-dev", "b2-dev", "c-dev", "db"]), self.texts("warn"))
         self.assertEqual([t["status"] for t in s["tasks"]], ["done"] * 4)
+
+    def test_after_a_conversation_before_anything_is_merged(self):
+        """Tasks for those who are there are left out then, because they still change their own work. The one for whoever is missing isn't."""
+        asked = self.tmp / "asked"
+        waits = f"SH: until [ -e '{asked.as_posix()}' ]; do sleep 0.1; done; echo 1 > "
+        p = self.split(task("b", waits + "b.txt"), task("b2", waits + "b2.txt"), task("c", "SH: echo 1 > c.txt", deps=["b"]), leads=[self.one(model="opus"), self.one(self.C, "App", "grok")], head=self.A, own="", b=[self.B], b2=[self.B], c=[self.C])
+        found, on = self.extra(), [{"member": f"{i}-dev", "what": f"write it\nSH: echo 1 > {i}.txt"} for i in ("b", "b2")]
+        again = {k: v for k, v in task("b-again", "SH: echo 2 > b.txt", owner="b-dev").items() if k != "_model"}
+        self.replies(plan=[p], **{f"steer-{self.B}": [self.steer(talks=[{"topic": "who stores it?", "members": ["b-dev", "b2-dev"], "wait": False}]), self.steer()],
+                                  f"conclude-{self.B}": [{"outcome": "Nobody can.", "changes": on, "team": found["team"], "tasks": [again, {**found["tasks"][0], "depends_on": ["b-again"]}], "tell": []}]})
+
+        def then(orch):
+            asked.touch()
+            return self.answers(True)(orch)
+        s = self.asks(self.make(auto=False), then, first=("message", "@backend: who stores it?"))
+        self.assertNotIn("done", [t["status"] for t in self.seen["tasks"]])
+        self.assertEqual((s["status"], self.crew(s), [(t["id"], t["owner"], t["status"]) for t in s["tasks"]]), ("done", ["b-dev", "b2-dev", "c-dev", "db"], [
+            ("b", "b-dev", "done"), ("b2", "b2-dev", "done"), ("c", "c-dev", "done"), ("tables", "db", "done")]), self.texts("warn"))
 
     def started(self, stdin):
         """`agentos run` as a program of its own. Its agents go on once there is a file `go`. Returns what it prints, and a way to wait for something."""
@@ -1699,7 +1724,7 @@ class StandInTests(Hiring):
                 await asyncio.sleep(0.01)
             self.assertAlmostEqual(again.s["asks"][0]["until"], time.time() + 120, delta=5)
             self.answers(True)(again)
-            await asyncio.wait_for(job, 40)
+            await within(job, 40)
         asyncio.run(on())
         self.assertEqual((s["status"], self.crew(s), [t["status"] for t in s["tasks"]]), ("done", ["b-dev", "c-dev", "db"], ["done"] * 3))
 
@@ -1939,7 +1964,7 @@ class MemoryTests(Base):
                 await asyncio.sleep(0.05)
             job.cancel()
             await asyncio.gather(job, return_exceptions=True)
-        asyncio.run(asyncio.wait_for(main(), 30))
+        asyncio.run(within(main(), 30))
         (r,) = Memory(self.root).runs
         self.assertEqual((r["status"], r["landed"], [b["title"] for b in r["built"]], [x["title"] for x in r["left"]]), ("stopped", False, ["A"], ["B"]))
         text = P.story([r], 9000)
@@ -2442,8 +2467,8 @@ class MainlineTests(Base):
                     self.assertFalse(job.done(), orch.s["error"] or orch.s["status"])
                     await asyncio.sleep(0.03)
                 do()
-            await asyncio.wait_for(job, 40)
-        asyncio.run(asyncio.wait_for(main(), 60))
+            await within(job, 40)
+        asyncio.run(within(main(), 60))
         return orch.s
 
     def said(self, kind):
@@ -2689,7 +2714,7 @@ class FileTests(Base):
             while orch.s["status"] != "running":
                 await asyncio.sleep(0.05)
             orch.submit("message", files.attach("And this", ["late.txt"]), "Bo")
-            await asyncio.wait_for(job, 40)
+            await within(job, 40)
         asyncio.run(main())
         s = orch.s
         self.assertEqual((s["status"], s["files"]), ("done", ["logo.svg", "late.txt"]), s["error"])
@@ -3183,7 +3208,8 @@ class GoOnTests(Base):
         s = self.go(orch)
         self.assertEqual((s["status"], [(c["who"], c["text"]) for c in s["chat"]], s["error"]), ("answered", [("orchestrator", "It runs with python app.py.")], ""))
         self.assertFalse(g.has_branch(self.root, s["integ"]) or orch.integ_wt.exists())
-        last = cli.only_asked(self.root, types.SimpleNamespace(path=runs_dir(self.root) / first["id"], state=first), types.SimpleNamespace(path=self.store.path, state=s))
+        self.store.close()  # as at the end of every run
+        last = cli.only_asked(self.root, types.SimpleNamespace(path=runs_dir(self.root) / first["id"], state=first), self.store)
         self.assertEqual([(c["who"], c["text"]) for c in last.state["chat"]], [("you", "how do I run it?"), ("orchestrator", "It runs with python app.py.")])
         self.assertEqual([e["text"] for e in last.events[-2:]], ["you: how do I run it?", "orchestrator: It runs with python app.py."])
         self.assertFalse(self.store.path.exists())
@@ -3207,7 +3233,7 @@ class GoOnTests(Base):
             self.assertEqual((orch.s["status"], [t["id"] for t in orch.s["tasks"]], [m["id"] for m in orch.s["team"]]), ("approval", ["a"], ["a-dev"]))
             orch.submit("approve", "")
             await job
-        asyncio.run(asyncio.wait_for(main(), 40))
+        asyncio.run(within(main(), 40))
         self.assertEqual(orch.s["status"], "done", orch.s["error"])
 
     def test_what_the_window_shows_when_it_opens_again(self):
@@ -3369,8 +3395,10 @@ class ShareTests(Base):
         key = push.Key()
         said, sig = key.token("https://web.push.apple.com", "https://example.com/").rsplit(".", 1)
         raw = lambda x: base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
-        number = lambda b: b"\x02" + bytes([len(b)]) + b
-        r, s = (number((b"\0" if h[0] > 127 else b"") + h.lstrip(b"\0")) if h[0] else number(int.from_bytes(h, "big").to_bytes(33, "big")) for h in (raw(sig)[:32], raw(sig)[32:]))
+        def number(b):  # openssl wants it as short as it can be
+            n = int.from_bytes(b, "big")
+            return b"\x02" + bytes([n.bit_length() // 8 + 1]) + n.to_bytes(n.bit_length() // 8 + 1, "big")
+        r, s = number(raw(sig)[:32]), number(raw(sig)[32:])
         (self.tmp / "sig").write_bytes(b"\x30" + bytes([len(r + s)]) + r + s)
         (self.tmp / "said").write_bytes(said.encode())
         head = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
@@ -3610,7 +3638,7 @@ class LendTests(Base):
             run = asyncio.create_task(orch.execute())
             if during:
                 await during(jobs)
-            await asyncio.wait_for(run, 60)
+            await within(run, 60)
             for j in jobs:
                 j.cancel()
             await asyncio.gather(*jobs, return_exceptions=True)
@@ -3949,7 +3977,7 @@ class PhoneTests(Base):
             until = time.time() + 20
             while not dash.helpers.summary() and time.time() < until:
                 await asyncio.sleep(0.02)
-            await asyncio.wait_for(orch.execute(), 60)
+            await within(orch.execute(), 60)
         asyncio.run(go())
         return orch.s
 
@@ -4375,6 +4403,15 @@ class MiscTests(Base):
         path.parent.mkdir()
         path.write_text(config.TEMPLATE)
         self.assertEqual(config.load(self.root), config.build(config.DEFAULTS))
+
+    def test_the_guide_and_the_readme_fit_this_version(self):
+        here = Path(config.__file__).parent.parent
+        guide, readme = (here / "guide" / "source" / "guide.html").read_text(encoding="utf-8"), (here / "README.md").read_text(encoding="utf-8")
+        pages = len(re.findall(rb"/Type /Page\b", (here / "guide" / "AgentOS-Guide.pdf").read_bytes()))
+        self.assertIn(f"The guide (PDF, {pages} pages)", readme)
+        self.assertIn(f"For version {__version__},", guide)
+        self.assertEqual({*re.findall(r"pictures/([\w-]+\.jpg)", guide)}, {p.name for p in (here / "guide" / "source" / "pictures").iterdir()})
+        self.assertEqual([x for x in re.findall(r"assets/[\w-]+\.\w+", readme) if not (here / x).exists()], [])
 
     def test_changing_a_loaded_config_leaves_defaults_alone(self):
         config.load(None).run["max_revisions"] = 99
@@ -4966,7 +5003,7 @@ class CoachTests(Base):
         cfg.run.update(limits)
         before = self.git("worktree", "list")
         try:
-            return asyncio.run(asyncio.wait_for(make(self.root, cfg, lambda text: None), 60))
+            return asyncio.run(within(make(self.root, cfg, lambda text: None), 60))
         finally:
             self.assertEqual((self.git("status", "--porcelain"), self.git("worktree", "list"), [*(self.root / ".agentos" / "checks").glob("*")]), ("", before, []))
 
@@ -5115,7 +5152,7 @@ class CoachTests(Base):
 
         async def main():
             await asyncio.gather(*(one(name) for name in "abcabcabcccc"))
-        asyncio.run(asyncio.wait_for(main(), 20))
+        asyncio.run(within(main(), 20))
         self.assertEqual(([max(x) for x in zip(*most)], len(most), here), ([4, 1, 2], 12, []))
 
     def test_judges_see_what_is_merged_already(self):
@@ -5241,7 +5278,7 @@ class RehearsalTests(Base):
         g.ensure_commit(self.root)
         g.add_excludes(self.root)
         with mock.patch.object(desktop, "browser", return_value=BROWSER if look else ""):
-            d = asyncio.run(asyncio.wait_for(rehearse.rehearse(self.root, config.load(self.root), hackathon.tidy_start({"start": self.serve, **how}), lambda text: None), 120))
+            d = asyncio.run(within(rehearse.rehearse(self.root, config.load(self.root), hackathon.tidy_start({"start": self.serve, **how}), lambda text: None), 120))
         self.assertEqual((len(self.git("worktree", "list").splitlines()), self.git("status", "--porcelain"), rehearse.answers(self.address)), (1, "", False))
         self.assertEqual(hackathon.load(self.root)["rehearsed"][-1]["id"], d["id"])
         return d, {s["title"]: s for s in d["steps"]}
@@ -5318,7 +5355,7 @@ class RehearsalTests(Base):
             job.cancel()
             await asyncio.gather(job, return_exceptions=True)
             return job.cancelled()
-        self.assertTrue(asyncio.run(asyncio.wait_for(main(), 60)))
+        self.assertTrue(asyncio.run(within(main(), 60)))
         self.assertEqual((len(self.git("worktree", "list").splitlines()), hackathon.load(self.root)["rehearsed"], [*system.cache_dir().rglob("here")]), (1, [], []))
 
     @unittest.skipUnless(BROWSER, "needs Chrome or Edge")
@@ -5361,15 +5398,15 @@ class RehearsalTests(Base):
             job.cancel()
             await asyncio.gather(job, return_exceptions=True)
         with mock.patch.object(share.Tunnel, "_open_tunnel", opened):
-            asyncio.run(asyncio.wait_for(main(), 60))
+            asyncio.run(within(main(), 60))
             self.assertEqual((seen, asked[0][:2]), (["https://some-words.trycloudflare.com", 200], (self.address, ("--http-host-header", f"127.0.0.1:{self.port}"))))
             self.assertEqual((rehearse.answers(self.address), len(self.git("worktree", "list").splitlines())), (False, 1))
             for how, why in (({"start": "true"}, "doesn't serve any pages"), ({"start": "echo no; exit 1", "address": self.address}, "ends right away\nno"),
                              ({"start": serving(self.tmp, self.port, 4), "address": self.address}, "it stopped by itself")):
                 with self.assertRaisesRegex(coach.Trouble, why):
-                    asyncio.run(asyncio.wait_for(rehearse.online(self.root, cfg, hackathon.tidy_start(how), lambda text: None, seen.append), 60))
+                    asyncio.run(within(rehearse.online(self.root, cfg, hackathon.tidy_start(how), lambda text: None, seen.append), 60))
             with self.assertRaisesRegex(coach.Trouble, "connection to Cloudflare has ended by itself"):
-                asyncio.run(asyncio.wait_for(rehearse.online(self.root, cfg, hackathon.tidy_start({"start": self.serve, "address": self.address}), lambda text: None, lambda url: asked[-1][2].tunnel.kill()), 60))
+                asyncio.run(within(rehearse.online(self.root, cfg, hackathon.tidy_start({"start": self.serve, "address": self.address}), lambda text: None, lambda url: asked[-1][2].tunnel.kill()), 60))
         self.assertFalse(rehearse.answers(self.address))
 
     def test_before_it_is_handed_in(self):
