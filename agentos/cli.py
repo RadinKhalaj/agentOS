@@ -231,7 +231,7 @@ def show_share(got: dict) -> None:
         print(paint(f"Not shared: {got['error']}", "yellow"))
     elif got["mode"] == "off":
         print("Sharing has ended. The links no longer work.")
-    elif got["soon"]:
+    elif got.get("soon"):  # one that has been running since before an update doesn't say it
         print("Your links are on their way. Cloudflare is making their address known, which takes seconds, or when it's busy 2 to 20 minutes.\n"
               "They come here as soon as they work. On the same Wi-Fi there is no wait: agentos share wifi", flush=True)
     else:
@@ -1670,10 +1670,10 @@ def cmd_share(args) -> int:
     if not info:
         raise Fail("no active run in this repo. You can also share from the start: agentos run --share")
     show_share(got := ask(info, "/api/share", {"text": args.how}, timeout=60))
-    if not got["soon"]:
+    if not got.get("soon"):
         return 0
     try:
-        while got["soon"]:
+        while got.get("soon"):
             time.sleep(1)
             got = ask(info, "/api/state?since=999999999")["share"]
     except KeyboardInterrupt:

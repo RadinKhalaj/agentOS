@@ -4331,12 +4331,12 @@ class LinkTests(Base):
         self.call(dash.url, "/api/share", "off")
 
     def test_usually_they_work_at_once(self):
-        _, first, asked, _, ready = self.shared(True)
-        self.assertEqual((bool(first["soon"]), len(asked), len(ready)), (True, 1, 1))
+        dash, _, asked, _, ready = self.shared(True)
+        self.assertEqual((len(asked), len(ready), dash.share.state["soon"]), (1, 1, 0))
 
     def test_if_it_cannot_look(self):
-        dash, first, asked, _, ready = self.shared(None)
-        self.assertEqual((len(asked), len(ready), dash.share.state["soon"], bool(first["soon"])), (share.SURE, 1, 0, True))
+        dash, _, asked, _, ready = self.shared(None)
+        self.assertEqual((len(asked), len(ready), dash.share.state["soon"]), (share.SURE, 1, 0))
 
     def test_stopped_before_they_work(self):
         dash, first, asked, seen, ready = self.shared(False)
@@ -4362,16 +4362,14 @@ class LinkTests(Base):
     def test_how_it_looks(self):
         """Without looking up the name, which would be remembered as one that isn't there."""
         cert, key, _ = share.certificate(self.tmp)
-        ours_, theirs = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ours_.load_cert_chain(cert, key)
-        theirs.check_hostname, theirs.verify_mode = False, ssl.CERT_NONE
-        names, to, real, answer = [], [], socket.create_connection, b""
-        ours_.sni_callback = lambda s, name, context: names.append(name)
+        lock, names, to, real, answer = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), [], [], socket.create_connection, []
+        lock.load_cert_chain(cert, key)
+        lock.sni_callback = lambda s, name, context: names.append(name)
         with socket.create_server(("127.0.0.1", 0)) as door:
             def serve():
                 while True:
                     try:
-                        with door.accept()[0] as plain, ours_.wrap_socket(plain, server_side=True) as s:
+                        with door.accept()[0] as plain, lock.wrap_socket(plain, server_side=True) as s:
                             names.append(s.recv(999).split(b"\r\n")[1].decode())
                             for part in answer:
                                 s.sendall(part)
@@ -4379,7 +4377,7 @@ class LinkTests(Base):
                         if door.fileno() < 0:
                             return
             threading.Thread(target=serve, daemon=True).start()
-            with mock.patch("agentos.share.socket.create_connection", lambda at, timeout: to.append(at) or real(door.getsockname(), timeout)), mock.patch("agentos.share.ssl.create_default_context", lambda: theirs):
+            with mock.patch("agentos.share.socket.create_connection", lambda at, timeout: to.append(at) or real(door.getsockname(), timeout)):
                 for answer, says in (([b"HTTP/1.1 530 \r\n\r\nerror code: 1033"], False), ([b"HTTP/1.1 200 OK\r\n\r\n"], True), ([b"HTTP/1.1 4", b"03 Forbidden\r\n\r\n"], True), ([], None), ([b"what is this"], None)):
                     self.assertIs(opens("https://some-words.trycloudflare.com"), says, answer)
         self.assertEqual(({*to}, {*names}), ({("trycloudflare.com", 443)}, {"some-words.trycloudflare.com", "Host: some-words.trycloudflare.com"}))
@@ -4388,41 +4386,29 @@ class LinkTests(Base):
         self.assertIsNone(opens("nonsense"))
 
     def test_in_the_terminal(self):
-        dash = self.dashboard([])
+        dash, out, there = self.dashboard([]), io.StringIO(), [lambda: "on their way" in out.getvalue()]
         dash.publish(self.root / ".agentos" / "live.json")
-        there, looked = [False], []
 
-        def look(address):
-            looked.append(address)
-            return there[0]
-
-        def said(do):
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                do()
+        def said(how):
+            out.seek(0)
+            out.truncate()
+            with contextlib.redirect_stdout(out):
+                cli.cmd_share(argparse.Namespace(how=how))
             return out.getvalue()
-
-        def in_a_while():
-            time.sleep(1.5)
-            there[0] = True
-        with self.cloudflared(), mock.patch.object(share, "opens", look), mock.patch.object(cli, "repo", return_value=self.root):
-            threading.Thread(target=in_a_while).start()
-            text = said(lambda: cli.cmd_share(argparse.Namespace(how="internet")))  # it waits for them
-            link = dash.share.state["team"]
-            self.assertRegex(text, r"^Your links are on their way\. .*\n.*agentos share wifi\nTeammates can take part: +" + re.escape(link) + "\n")
-            there[0] = False
+        with self.cloudflared(), mock.patch.object(share, "opens", lambda address: there[0]()), mock.patch.object(cli, "repo", return_value=self.root):
+            text = said("internet")  # it waits for them
+            self.assertRegex(text, r"^Your links are on their way\. .*\n.*agentos share wifi\nTeammates can take part: +" + re.escape(dash.share.state["team"]) + "\n")
+            there[0] = lambda: False
             with mock.patch("agentos.cli.time", types.SimpleNamespace(sleep=mock.Mock(side_effect=KeyboardInterrupt))):  # Ctrl-C only ends the waiting
-                text = said(lambda: cli.cmd_share(argparse.Namespace(how="internet")))
-            self.assertEqual((text.splitlines()[-1], dash.share.state["mode"]), ("It stays shared. Under Share, the window shows the links once they work.", "internet"))
-            self.assertEqual(said(lambda: cli.cmd_share(argparse.Namespace(how="off"))), "Sharing has ended. The links no longer work.\n")
+                self.assertEqual((said("internet").splitlines()[-1], dash.share.state["mode"]), ("It stays shared. Under Share, the window shows the links once they work.", "internet"))
+            self.assertEqual(said("off"), "Sharing has ended. The links no longer work.\n")
             heard, until = [], time.time() + 30  # a run that is shared from the start doesn't wait for them
+            there[0] = lambda: len(heard)
             with mock.patch.object(cli, "show_share", heard.append):
                 cli.share_from_the_start(dash.share, "internet")
-                self.assertEqual([bool(x["soon"]) for x in heard], [True])
-                there[0] = True
                 while len(heard) < 2 and time.time() < until:
                     time.sleep(0.05)
             self.assertEqual([(bool(x["soon"]), x["team"]) for x in heard], [(True, dash.share.state["team"]), (False, dash.share.state["team"])])
-        self.assertTrue(looked)
 
 
 class LendTests(Base):

@@ -75,9 +75,10 @@ def opens(address: str) -> bool | None:
 
     Its name isn't looked up for that, because the answer that there is no such name would be remembered. All these names lead
     to the same machines, so those are asked, and they know the way here or answer with an error 530."""
-    host = urlsplit(address).hostname or ""
+    host, free = urlsplit(address).hostname or "", ssl.create_default_context()
+    free.check_hostname, free.verify_mode = False, ssl.CERT_NONE  # nothing secret is said, and some Macs' Python knows no certificates
     try:
-        with socket.create_connection((host.split(".", 1)[1], 443), 8) as plain, ssl.create_default_context().wrap_socket(plain, server_hostname=host) as s:
+        with socket.create_connection((host.split(".", 1)[1], 443), 8) as plain, free.wrap_socket(plain, server_hostname=host) as s:
             s.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: agentos\r\nConnection: close\r\n\r\n".encode())
             said = b""
             while len(said) < 12 and (more := s.recv(99)):

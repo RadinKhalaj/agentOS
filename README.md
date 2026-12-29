@@ -214,8 +214,8 @@ Building is only half of it. The rest is in **Dashboard**, **Hackathon**, and al
    internet. You see what a judge will see, and what goes wrong: a package that nobody added to `package.json`, a key that isn't in the
    repository, an empty page. It needs Chrome or Edge for the pictures.
 5. **Put it online** for judges who want to try it: an address and a QR code that work as long as your computer runs it. It needs
-   `cloudflared`, like sharing [from anywhere](#your-whole-hackathon-team-in-one-session). At busy times it also takes as long, so do it
-   well before the judges come.
+   `cloudflared`, like sharing [from anywhere](#your-whole-hackathon-team-in-one-session). At busy times it takes up to 20 minutes
+   until the address works, so do it well before the judges come.
 6. **Write the pitch.** You get the text to hand in, what to say and show in the minutes you have, answers to what they may ask, and what
    to do if the demo fails. Change what you like, then practise with a clock. It's a script, not slides. It's kept as `.agentos/pitch.md` and
    `.agentos/submission.md` on the host's computer. Git ignores that folder, so neither is in your repository.
