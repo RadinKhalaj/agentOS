@@ -1719,6 +1719,12 @@ class Orchestrator(Leads, Hiring, Mainline):
         self.log("opinion", f"second opinion from {name}: {n or 'no'} finding{'s' * (n != 1)}\n{text}", t["id"], lead=True)
         return text
 
+    def followed(self) -> bool:
+        """There has been a follow-up for what QA found. One before QA has looked at anything doesn't count, or its first report would be ignored."""
+        if not (qa := self.s.get("qa")):
+            return self.s["round"] > 0
+        return bool(qa.get("before") or qa["problems"] and self.s["round"] > qa.get("round", 0))
+
     async def quality(self, checked: str) -> str:
         """An agent uses the combined result like a person would, in a copy that is thrown away."""
         how, s = self.cfg.run["qa"], self.s
@@ -1746,7 +1752,8 @@ class Orchestrator(Leads, Hiring, Mainline):
             if not r.ok:
                 raise ValueError(r.error[:300])
             text = P.qa_report(name, r.data)
-            s["qa"] = {**{k: r.data[k] for k in ("tried", "problems", "summary")}, "agent": name, "merged": [t["id"] for t in merged], "sha": g.out(self.integ_wt, "rev-parse", "HEAD")}
+            s["qa"] = {**{k: r.data[k] for k in ("tried", "problems", "summary")}, "agent": name, "merged": [t["id"] for t in merged],
+                       "sha": g.out(self.integ_wt, "rev-parse", "HEAD"), "round": s["round"], "before": bool(last) and self.followed()}
         except (ValueError, KeyError, TypeError, g.GitError) as e:
             self.log("warn", f"nobody tried out the result: {e}")
             return ""
@@ -2346,7 +2353,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                     d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
                                                  self.models(),
                                                  verified, self.clock(), left, self.s["size"],
-                                                 "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, s["round"] > 0, stuck),
+                                                 "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, self.followed(), stuck),
                                          P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt)
                     mend, todo = not ok and not cut_short and test_fixes < TEST_FIXES, bool(d.get("tasks") or d.get("tell")) and left > 0
                     fix_tests = d["fix_tests"].strip() if mend and s["integration"] else ""

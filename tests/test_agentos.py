@@ -2204,6 +2204,20 @@ class TeamworkTests(Base):
         self.assertEqual([e["text"] for e in self.store.events if e["kind"] == "qa"][1], f"what becomes of these problems:\n{said}")
         self.assertEqual([("There has been a follow-up already" in c["prompt"], "gets fixed, however small" in c["prompt"]) for c in self.prompts("The current directory has the combined")], [(False, True), (True, False)])
 
+    def test_what_qa_finds_first_always_counts(self):
+        """There can have been a follow-up before QA has looked at all, because the tests of how the pieces work together failed. That one doesn't count."""
+        follow = lambda n: {**DONE, "done": False, **staffed([task(n, f"SH: echo 1 > {n}.txt")])}
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], tests=[NO_TESTS, NO_TESTS, tests("all.sh", "test -f c.txt"), NO_TESTS], qa=[self.report],
+                     final=[follow("c"), follow("d"), DONE])
+        o = self.make(qa="auto")
+        s = self.go(o)
+        self.assertEqual((s["status"], s["round"], len(self.prompts("You are the QA engineer"))), ("done", 2, 2))
+        self.assertEqual([("There has been a follow-up already" in c["prompt"], "gets fixed, however small" in c["prompt"]) for c in self.prompts("The current directory has the combined")],
+                         [(False, True), (False, True), (True, False)])
+        for qa, followed in ((None, True), ({"problems": [1], "round": 2}, False), ({"problems": [1], "round": 1}, True), ({"problems": [], "round": 1}, False), ({"problems": [], "round": 2, "before": True}, True)):
+            s["qa"] = qa
+            self.assertEqual(o.followed(), followed, qa)
+
     def test_whoever_is_done_goes_over_it_once_more(self):
         """In the same session, before anybody else looks at it. What is sent back later isn't gone over again."""
         def one(name, difficulty):

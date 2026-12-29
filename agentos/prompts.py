@@ -1467,7 +1467,7 @@ def stuck(d, ok, more, mend, hands) -> str:
 
 
 def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="", went="", lessons=(), event="", parts="", leads=False, hands=True, asks="", again=False, stuck="") -> str:
-    """`leads` for a lead orchestrator of others, `hands` if it has agents of its own, `asks` how it gets more, `again` if there has been a follow-up round, and `stuck` if nothing would come of its last answer."""
+    """`leads` for a lead orchestrator of others, `hands` if it has agents of its own, `asks` how it gets more, `again` if there has been a follow-up for what QA found, and `stuck` if nothing would come of its last answer."""
     back = f"""
 # Versions you can go back to
 Each passed its own checks when it was merged. Going back undoes every task merged after it.
