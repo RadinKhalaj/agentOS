@@ -1,6 +1,6 @@
 # JSON Schema validator
 
-A validator that follows the standard, JSON Schema draft 2020-12, to the letter.
+A validator that follows the standard, JSON Schema draft 2020-12, to the letter. The standard's text is in `STANDARD.md`.
 
 - The file `jsv.py` has a function `valid(schema, instance, documents=None) -> bool`: whether the instance fits the schema. Both are
   what `json.loads` makes of a text.

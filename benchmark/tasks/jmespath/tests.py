@@ -8,6 +8,10 @@ ABOUT = "JMESPath queries"
 MODULE = "jmes"
 
 
+def standard() -> str:
+    return suites.fetch("jmespath-text").decode()
+
+
 def cases() -> list[dict]:
     found = []
     for name, raw in suites.files("jmespath").items():

@@ -360,14 +360,14 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
         others = heard(schema)
         failed = re.search(r"^`[^`\n]+` FAILED", between(prompt, "# Your tests\n"), re.M)
         tell = [{"to": others[0], "what": "The form trims names now, so your side only ever gets clean ones."}] if others and "\n# Task: App logic" in prompt and not failed else []
-        return {**({"tell": tell} if others else {}), "verdict": "revise" if failed else "approve", "talk_with": [], "fixer": "",
+        return {**({"tell": tell} if others else {}), "verdict": "revise" if failed else "approve", "decisions": [], "talk_with": [], "fixer": "",
                 "feedback": "A name that is only spaces is added as an empty entry. Trim it, and ignore it if nothing is left." if failed else "It does what the task asks, and the tests pass."}
     if kind == "final":
         bad = "FAILED" in between(prompt, "# Checks on the combined result\n")
-        return {"done": not bad, "summary": "That's done too. Open index.html in the simulated project: what you asked for is noted there. Say what's next, and it goes on from here with whoever fits." if "\nWhat happened in this project before:\n" in prompt else
+        return {"found": [], "done": not bad, "summary": "That's done too. Open index.html in the simulated project: what you asked for is noted there. Say what's next, and it goes on from here with whoever fits." if "\nWhat happened in this project before:\n" in prompt else
                 "The simulation is over. The pretend team planned, built, tested and merged a small page, and it landed as real commits in a project of its own. "
                 "Open index.html there to see it. In a real run, this is where the orchestrator tells you what was built and how to run it. You can go on from here: say what's next.", "fix_tests": "", "fix_check": "", "rollback": "",
-                "lessons": [], "team": [], "tasks": [], "tell": []}
+                "decisions": [], "lessons": [], "team": [], "tasks": [], "tell": []}
     if kind == "steer":
         return steer(prompt, schema)
     if kind == "permit":

@@ -625,17 +625,17 @@ from your last commit.
 ## Nothing gets through unchecked
 
 - **Your words are the measure:** the goal, and every document it points to. The plan is only the team's reading of them, so whoever builds,
-  tests or reviews goes back to what you wrote.
+  tests or reviews goes back to what you wrote. Where it leaves something open that has to be decided, the orchestrator decides it once and writes
+  it down with its other decisions, so nobody sees it differently later.
 - **Agents go over their work once more** before anyone else looks at it, unless it was easy. They still have everything in mind, so that's quick,
   and it finds what was forgotten. `self_review = "always"` or `"off"` changes that.
 - **Every task** gets edge-case tests written by the orchestrator, from what was asked for and not just from what was
-  built. It tries them out while it writes them. Code without tests is
-  never merged, and a failing test can't be overruled by a good review. The agents can't change these tests: the originals are put
-  back before every run. They are committed with the work, so you keep them.
+  built. It tries them out while it writes them. Code without tests is never merged, and a failing test can't be overruled by a good
+  review. The agents can't change these tests: the originals are put back before every run. They are committed with the work, so you keep them.
 - **Tasks line up to be merged.** Whoever is first gets everyone else's finished work, and its checks run again on exactly that. So
   work that only breaks together with someone else's never gets in, and every version of the project was tested as it is.
 - **What works has to keep working.** Once the project's own check and its linters pass, work that breaks them is sent back.
-- **The whole project** gets tests of how the pieces work together, and every task's tests run again on the merged result, in a
+- **Pieces built side by side** get tests of how they work together, and every task's tests run again on the merged result, in a
   fresh checkout with nothing left over from earlier work (and in a container, if you have Docker or Podman).
 - **Dependencies are looked up** at [osv.dev](https://osv.dev) by their exact version in the lock file (npm, yarn, pnpm, Python, Rust, Go, Ruby, PHP).
   Work that adds one with a serious known hole goes back once to have it replaced; after that the orchestrator decides. Known
@@ -645,9 +645,9 @@ from your last commit.
   `min_coverage = 60` under `[checks]`. Click the orchestrator to see this and the dependencies.
 - **Hard tasks get a second reviewer:** another model, from another company if you have one, that isn't told who built it. The
   orchestrator checks what it finds and decides. `second_review = "always"` does this for every task.
-- **A QA agent uses the result** like a person would, in a copy that is thrown away, and goes through what you asked for sentence by sentence. What it
-  finds goes into the final review. It stays out if there was only one task and that was easy or had no code, or if less than ten minutes are left. `qa = "always"` or `"off"`
-  changes that.
+- **A QA agent uses the result** like a person would, in a copy that is thrown away, and goes through what you asked for sentence by sentence. The
+  orchestrator has to answer every problem it finds: it gets fixed, or the log says why it can stay. QA is left out if there was only one task and
+  that was easy or had no code, or if less than ten minutes are left. `qa = "always"` or `"off"` changes that.
 - **Every push** goes through a git `pre-push` hook. Commits from a completed run pass straight through. Anything else, such
   as your own commits, is tested and reviewed first, which takes a few minutes. If it isn't approved, the push is blocked
   and you're told why.

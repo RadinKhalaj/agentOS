@@ -171,8 +171,9 @@ def run(args) -> int:
     if unknown := [x for x in chosen if x not in have]:
         raise SystemExit(f"There is no task called {unknown[0]!r}. There are: {', '.join(have)}")
     for name in chosen:  # so that nothing has to be downloaded in the middle of it
-        if hasattr(have[name], "cases"):
-            have[name].cases()
+        for part in ("standard", "cases"):
+            if hasattr(have[name], part):
+                getattr(have[name], part)()
     hidden.bare_python()
     tools = kit(Path(tempfile.mkdtemp(prefix="kit-", dir=args.folder)))
     git = lambda *argv: subprocess.run(["git", *argv], cwd=ROOT, capture_output=True, text=True).stdout.strip()

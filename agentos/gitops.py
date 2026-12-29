@@ -387,13 +387,16 @@ def safe_new_file(wt: Path, name: str, mine=()) -> Path:
     return path
 
 
+def unsaved(wt: Path, which: str = "-o") -> list[str]:
+    """Files that aren't committed: new ones, or with "-m" those that were changed."""
+    return [n for n in git(wt, "ls-files", which, "--exclude-standard", "-z").stdout.split("\0") if n]
+
+
 def written(wt: Path, listed: list[tuple[str, str]], mine=()) -> list[dict]:
     """The new files someone says they have written in this worktree, and what's in them. They can also hand one in as text. `mine` are those
     they had written before."""
-    def names(which):
-        return {n for n in git(wt, "ls-files", which, "--exclude-standard", "-z").stdout.split("\0") if n}
-    new, home, found = names("-o"), wt.resolve(), []
-    changed = new | names("-m")
+    new, home, found = {*unsaved(wt)}, wt.resolve(), []
+    changed = new | {*unsaved(wt, "-m")}
     for name, text in listed:
         if Path(name).is_absolute() and Path(name).resolve().is_relative_to(home):
             name = Path(name).resolve().relative_to(home).as_posix()

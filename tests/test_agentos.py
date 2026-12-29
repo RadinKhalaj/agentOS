@@ -45,8 +45,8 @@ from agentos.server import Dashboard, Server
 
 NODE, BROWSER = shutil.which("node"), desktop.browser()  # before tests change where programs are looked for
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
-OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
-DONE = {"done": True, "summary": "built it", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
+OK = {"verdict": "approve", "feedback": "fine", "decisions": [], "talk_with": [], "fixer": ""}
+DONE = {"found": [], "done": True, "summary": "built it", "decisions": [], "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
 STEER = {"reply": "ok", "allow": [], "efforts": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
@@ -219,7 +219,7 @@ class RunTests(Base):
 
     def test_failed_check_and_review_are_sent_back_in_the_same_session(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify="test -f fixed || (echo 'SH: touch fixed'; false)"))],
-                     review=[{"verdict": "revise", "feedback": "SH: touch reviewed", "talk_with": [], "fixer": ""}, OK])
+                     review=[{"verdict": "revise", "feedback": "SH: touch reviewed", "decisions": [], "talk_with": [], "fixer": ""}, OK])
         s = self.go(self.make())
         self.assertEqual(s["status"], "done")
         self.assertEqual(self.by_id(s)["a"]["revisions"], 2)
@@ -1035,7 +1035,7 @@ class TalkTests(Base):
 
     def test_review_and_chat_can_start_one(self):
         self.replies(plan=[plan(task("a", "SH: echo x >> a.txt"), task("b", "SH: sleep 4; echo 1 > b.txt"))],
-                     review=[{"verdict": "revise", "feedback": "SH: echo y >> a.txt", "talk_with": ["b-dev"], "fixer": ""}, OK],
+                     review=[{"verdict": "revise", "feedback": "SH: echo y >> a.txt", "decisions": [], "talk_with": ["b-dev"], "fixer": ""}, OK],
                      talk=[self.say("ok", True)], conclude=[self.conclude("Settled.", b="go on\nSH: echo 1 > b.txt")],
                      steer=[{**STEER, "talks": [{"members": ["a-dev", "b-dev"], "topic": "from the chat"}]}])
         s = self.go(self.make())
@@ -1075,7 +1075,7 @@ class TalkTests(Base):
 
     def test_briefs_handoffs_and_send_backs_are_on_the_record(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
-                     review=[{"verdict": "revise", "feedback": "SH: echo 2 > a.txt", "talk_with": [], "fixer": ""}, OK])
+                     review=[{"verdict": "revise", "feedback": "SH: echo 2 > a.txt", "decisions": [], "talk_with": [], "fixer": ""}, OK])
         self.go(self.make())
         self.assertEqual([(e["sender"], e["to"]) for e in self.store.events if e["kind"] == "msg"], [
             ("orchestrator", ["everyone"]), ("orchestrator", ["a-dev"]), ("a-dev", ["orchestrator"]),
@@ -2077,7 +2077,7 @@ class HandoverTests(Base):
 
     def test_reviewer_names_the_fixer(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"), task("b", "SH: echo 1 > b.txt", "astra", deps=["a"]))],
-                     review=[{"verdict": "revise", "feedback": "SH: echo 2 > a.txt", "talk_with": [], "fixer": "b-dev"}, OK])
+                     review=[{"verdict": "revise", "feedback": "SH: echo 2 > a.txt", "decisions": [], "talk_with": [], "fixer": "b-dev"}, OK])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["tasks"][0]["owner"], s["tasks"][0]["agent"]), ("done", "b-dev", "astra"))
         self.assertEqual((self.root / "a.txt").read_text().strip(), "2")
@@ -2188,6 +2188,18 @@ class TeamworkTests(Base):
         self.go(self.make(qa="auto"))
         self.assertEqual(len(self.prompts("You are the QA engineer")), 2)
 
+    def test_qa_starts_with_what_it_found_the_last_time(self):
+        found = [{"problem": "the page is blank", "real": True, "then": "c fills it"}, {"problem": "no colours", "real": False, "then": "nobody asked for them"}]
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], qa=[self.report, {**self.report, "problems": []}],
+                     final=[{**DONE, "done": False, "found": found, **staffed([task("c", "SH: echo 1 > c.txt")])}, DONE])
+        s = self.go(self.make(qa="auto"))
+        self.assertEqual((s["status"], s["qa"]["problems"]), ("done", []))
+        first, second = [c["prompt"] for c in self.prompts("You are the QA engineer")]
+        self.assertNotIn("What was found the last time", first)
+        said = "- the page is blank: c fills it\n- no colours: not a real problem. nobody asked for them"
+        self.assertIn(f"{said}\nSince then this was merged: C\n", second)
+        self.assertEqual([e["text"] for e in self.store.events if e["kind"] == "qa"][1], f"what becomes of these problems:\n{said}")
+
     def test_whoever_is_done_goes_over_it_once_more(self):
         """In the same session, before anybody else looks at it. What is sent back later isn't gone over again."""
         def one(name, difficulty):
@@ -2195,7 +2207,7 @@ class TeamworkTests(Base):
             p["tasks"][0]["difficulty"] = difficulty
             return p
         self.replies(plan=[one("a", "normal"), one("b", "easy"), one("c", "easy"), one("d", "hard")], work=["echo 2 >> a.txt", "true"], opinion=[self.opinion],
-                     review=[{"verdict": "revise", "feedback": "SH: echo 3 >> a.txt", "talk_with": [], "fixer": ""}, OK])
+                     review=[{"verdict": "revise", "feedback": "SH: echo 3 >> a.txt", "decisions": [], "talk_with": [], "fixer": ""}, OK])
         s = self.go(self.make(self_review="auto"))
         self.assertEqual((s["status"], (self.root / "a.txt").read_text().split()), ("done", ["1", "2", "3"]), s["error"])
         [asked] = self.prompts(P.look_again())
@@ -2366,6 +2378,15 @@ class ReviewGateTests(Base):
         s = self.go(self.make())
         self.assertEqual(s["status"], "done", s["tasks"][0]["error"])
 
+    def test_what_a_review_decides_about_an_open_point_holds_for_everyone_after_it(self):
+        once = lambda way: [{"title": "Empty names", "decision": f"They are {way}", "why": "the spec doesn't say"}]
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))], tests=[tests("a.sh", "true"), tests("b.sh", "true"), tests("c.sh", "true")],
+                     review=[{**OK, "decisions": once("refused")}, OK], final=[{**DONE, "decisions": once("skipped")}])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], [d["decision"] for d in s["decisions"]]), ("done", ["They are skipped"]))  # the later one takes its place
+        told = [c["prompt"] for c in self.calls() if "Empty names: They are refused" in c["prompt"]]
+        self.assertEqual([sum(words in p for p in told) for words in ("Design the tests that decide", "reviewing one agent's work", "The current directory has the combined")], [2, 1, 1])
+
     def test_worker_cannot_weaken_the_tests(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))],
                      tests=[tests("t.sh", "echo 'SH: echo true > t.sh'; false")])
@@ -2374,10 +2395,19 @@ class ReviewGateTests(Base):
 
     def test_wrong_tests_are_corrected_without_blaming_the_worker(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("bad.sh", "false"), tests("good.sh", "true")],
-                     review=[{"verdict": "fix_tests", "feedback": "too strict", "talk_with": [], "fixer": ""}, OK])
+                     review=[{"verdict": "fix_tests", "feedback": "too strict", "decisions": [], "talk_with": [], "fixer": ""}, OK])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0))
         self.assertEqual(self.git("ls-files").split(), ["a.txt", "good.sh"])
+
+    def test_tests_that_were_written_but_not_named_are_found(self):
+        unnamed = {**tests("tests/a.sh", ""), "files": []}
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[{**unnamed, "SH": "mkdir tests; echo 'test -s a.txt' > tests/a.sh; echo x > junk.txt"}, {**unnamed, "SH": "echo 'test -s b.txt' >> tests/a.sh"}],
+                     review=[{"verdict": "fix_tests", "feedback": "b is missing", "decisions": [], "talk_with": [], "fixer": ""}, {"verdict": "revise", "feedback": "SH: echo 2 > b.txt", "decisions": [], "talk_with": [], "fixer": ""}, OK])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], self.git("ls-files").split()), ("done", ["a.txt", "b.txt", "tests/a.sh"]), s["tasks"][0]["error"])
+        self.assertEqual(len([c for c in self.calls() if "Design the tests" in c["prompt"]]), 2)
+        self.assertEqual((self.root / "tests/a.sh").read_text().split("\n")[:2], ["test -s a.txt", "test -s b.txt"])
 
     def test_the_orchestrator_writes_its_tests_where_it_can_run_them(self):
         """Only the tests it lists stay. What it did to the work is thrown away."""
@@ -2385,7 +2415,7 @@ class ReviewGateTests(Base):
         both = [{"path": p, "content": ""} for p in ("tests/a.sh", "tests/help.sh")]
         first = {**tests("tests/a.sh", ""), "SH": write, "files": [{"path": "test/a.sh", "content": ""}]}
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[first, {**tests("tests/a.sh", ""), "files": both}, {**tests("tests/a.sh", ""), "SH": "echo 'same a.txt 1' >> tests/a.sh", "files": both}],
-                     review=[{"verdict": "fix_tests", "feedback": "look twice", "talk_with": [], "fixer": ""}, OK])
+                     review=[{"verdict": "fix_tests", "feedback": "look twice", "decisions": [], "talk_with": [], "fixer": ""}, OK])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0), s["tasks"][0]["error"])
         asked = [c["prompt"] for c in self.calls() if "Design the tests" in c["prompt"]]
@@ -2462,7 +2492,7 @@ class ReviewGateTests(Base):
         self.assertTrue(any("waiting" in e["text"] for e in self.store.events))
 
     def test_wrong_project_check_is_corrected_unless_it_is_the_users(self):
-        final = {"done": False, "summary": "the check is wrong", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
+        final = {"found": [], "done": False, "summary": "the check is wrong", "decisions": [], "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
         for mine, status in (("", "done"), ("false", "partial")):
             self.replies(plan=[{**plan(task("a", f"SH: echo '{mine}' > a.txt")), "verify": "false"}],
                          final=[{**final, "fix_check": "test -f a.txt"}, {**final, "done": True}])
@@ -2483,6 +2513,18 @@ class ReviewGateTests(Base):
                 self.assertEqual(f"{status}.sh" in self.git("ls-files"), status == "done")
                 time.sleep(1)
                 two = plan(task("c", "SH: echo 1 > c.txt"), task("d", "SH: echo 1 > d.txt"))
+
+    def test_a_single_follow_up_needs_no_tests_of_how_things_fit(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], final=[{**DONE, "done": False, **staffed([task("b", "SH: test -f a.txt && echo 1 > b.txt")])}, DONE])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], s["integration"]), ("done", ["done", "done"], None))
+
+    def test_wrong_integration_tests_are_corrected_together_with_a_follow_up(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], tests=[NO_TESTS, NO_TESTS, tests("all.sh", "false"), NO_TESTS, tests("all.sh", "test -f c.txt")],
+                     final=[{**DONE, "done": False, "fix_tests": "it always fails", **staffed([task("c", "SH: echo 1 > c.txt")])}, DONE])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["round"], s["integration"]["tests"]["passed"]), ("done", 1, True))
+        self.assertIn("test -f c.txt", self.git("show", "HEAD:all.sh"))
 
     def test_push_is_blocked_until_approved(self):
         bare = self.tmp / "remote.git"
@@ -2506,7 +2548,7 @@ class ReviewGateTests(Base):
         (self.root / "mine.txt").write_text("x")
         self.git("add", "-A")
         self.git("commit", "-qm", "By hand")
-        self.replies(review=[{"verdict": "revise", "feedback": "it leaks a key", "talk_with": [], "fixer": ""}], tests=[tests("t.sh", "test -f mine.txt")])
+        self.replies(review=[{"verdict": "revise", "feedback": "it leaks a key", "decisions": [], "talk_with": [], "fixer": ""}], tests=[tests("t.sh", "test -f mine.txt")])
         ok, text = push()
         self.assertFalse(ok)
         self.assertIn("it leaks a key", text)
@@ -4076,7 +4118,7 @@ class LendTests(Base):
         self.assertEqual(set(s["lent"]), {"Bo", "Cy"})
 
     def test_what_a_teammates_agents_have_used_is_counted_once(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))], review=[{"verdict": "revise", "feedback": "SH: touch more", "talk_with": [], "fixer": ""}, OK])
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))], review=[{"verdict": "revise", "feedback": "SH: touch more", "decisions": [], "talk_with": [], "fixer": ""}, OK])
         orch, dash = self.shared("Bo")
         lender, = self.lending(dash, Bo=(["opus"], ""))
         s = self.play(orch, [lender], dash)
@@ -5155,6 +5197,11 @@ class ProjectTests(Base):
         self.go(self.make(docs="auto"))
         self.assertIn("# How it works", self.prompts("Write down how it is built")[-1]["prompt"])
         self.assertEqual((self.root / "ARCHITECTURE.md").read_text(), "# How it works\n")
+
+    def test_the_architecture_is_not_written_again_after_somebody_took_it_out(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], docs=[{"text": "# How it works"}], final=[{**DONE, "done": False, **staffed([task("b", "SH: rm ARCHITECTURE.md; echo 1 > b.txt")])}, DONE])
+        s = self.go(self.make(docs="auto"))
+        self.assertEqual((s["status"], (self.root / "b.txt").exists(), (self.root / "ARCHITECTURE.md").exists(), len(self.prompts("Write down how it is built"))), ("done", True, False, 1))
 
     def test_a_version_nothing_ran_on_is_not_called_broken(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], docs=[{"text": "# How it works"}], tests=[NO_TESTS, NO_TESTS, tests("t.sh", "true")])
@@ -6246,6 +6293,22 @@ class HiddenTests(Benchmark):
             for name, test in self.hidden.tests_of(module).items():
                 self.assertIn(" ".join((test.__doc__ or "nothing").split()), spec, f"{path.name}: {name}")
 
+    def test_standards_come_without_the_tests(self):
+        import suites
+        fence = "`" * 32
+        texts = {"spec.txt": f"# Tabs\n\nTabs count.\n\n{fence} example\na\n.\n<p>a</p>\n{fence}\n\nMore.\n", **{f"specs/{p}.json": json.dumps({"overview": "Said.\n", "tests": ["secret"]}) for p in (
+            "comments", "delimiters", "interpolation", "inverted", "partials", "sections", "~inheritance", "~dynamic-names")}}
+        with mock.patch.object(suites, "files", lambda name: texts):
+            self.assertEqual(self.hidden.load(self.bench.TASKS / "commonmark").standard(), "# Tabs\n\nTabs count.\n\n(example)\n\nMore.\n")
+            self.assertIn("Said.\n\n# Inheritance\n\nSaid.\n\n# Dynamic names\n\nSaid.\n", self.hidden.load(self.bench.TASKS / "mustache").standard())
+        draft = ('<?xml version="1.0"?><!DOCTYPE rfc [<!ENTITY RFC1 SYSTEM "x">\n]><rfc><front><title>T</title></front><middle><section title="A" anchor="a"><t>One\n  <xref target="b">two</xref>.<list><t hangText="x:">y</t>'
+                 '<t>z &lt; 1</t></list>After, see <xref target="b"/>.</t><figure><artwork><![CDATA[\n{\n  "a": 1\n}\n]]></artwork></figure><section title="B" anchor="b"><t>Yes.</t></section></section></middle>'
+                 '<back><references>&RFC1;</references><section title="ChangeLog"><t>No.</t></section></back></rfc>')
+        self.assertEqual(self.hidden.load(self.bench.TASKS / "jsonschema").prose(draft).split("\n\n"),
+                         ["# T", "## A", "One two.", "- x: y", "- z < 1", "After, see B.", '```\n{\n  "a": 1\n}\n```', "### B", "Yes.\n"])
+        for path in self.bench.TASKS.iterdir():
+            self.assertEqual("STANDARD.md" in (path / "SPEC.md").read_text("utf-8"), hasattr(self.hidden.load(path), "standard"), path.name)
+
     def test_a_program_that_never_ends_or_breaks_everything(self):
         work = self.tmp / "work"
         work.mkdir()
@@ -6298,7 +6361,10 @@ class BenchmarkTests(Benchmark):
 
     def test_outages_do_not_count(self):
         (self.fake / "claude.fail").write_text("Claude usage limit reached. Try again in 3 hours")
-        side = self.sides.Side(self.tmp / "side", self.bench.TASKS / "split", self.sides.kit(self.tmp / "kit"), self.sides.who("sonnet"))
+        with mock.patch.object(self.sides, "load", lambda task: types.SimpleNamespace(standard=lambda: "Every rule.\n")):
+            side = self.sides.Side(self.tmp / "side", self.bench.TASKS / "split", self.sides.kit(self.tmp / "kit"), self.sides.who("sonnet"))
+        self.assertEqual((side.project / "STANDARD.md").read_text("utf-8"), "Every rule.\n")
+        self.assertEqual([*side.files()], ["SPEC.md"])  # it isn't their work, so it isn't kept
         with self.assertRaisesRegex(self.sides.CutOff, "limited"):
             side.go("Do it")
         tries = []

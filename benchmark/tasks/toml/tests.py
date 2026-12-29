@@ -10,6 +10,10 @@ MODULE = "tomlread"
 FORBIDDEN = ("tomllib",)
 
 
+def standard() -> str:
+    return suites.fetch("toml-text").decode()
+
+
 def cases() -> list[dict]:
     have = suites.files("toml")
     names = [n for n in have["tests/files-toml-1.0.0"].split() if n.endswith(".toml")]

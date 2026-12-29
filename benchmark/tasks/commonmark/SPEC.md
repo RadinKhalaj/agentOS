@@ -1,6 +1,7 @@
 # Markdown to HTML
 
-A converter from Markdown to HTML that follows the standard, CommonMark 0.31.2, to the letter.
+A converter from Markdown to HTML that follows the standard, CommonMark 0.31.2, to the letter. The standard's text is in `STANDARD.md`,
+without its examples.
 
 - The file `md.py` has a function `render(text: str) -> str`. It takes a whole document and returns its HTML.
 - All of the standard counts: tabs, every kind of block and every way of nesting them, lazy continuation lines, tight and loose

@@ -19,12 +19,15 @@ sys.path.insert(0, str(ROOT))
 
 import cell  # noqa: E402
 from agentos import config, faults, gitops, system  # noqa: E402
+from hidden import load  # noqa: E402
 
 WORDS = ("Build what SPEC.md describes. Follow it exactly and completely: it gets checked afterwards with tests you don't see, for every rule in it. Use only Python and its standard library. "
          "Work offline: don't download anything, and don't look outside this folder. Test your work before you finish.")
-AGAIN = ("Check your work once more. Go through SPEC.md point by point, compare it with what's there, and test the edge cases. Fix what's missing or wrong. If nothing is, change nothing.")
+AGAIN = ("Check your work once more. Go through SPEC.md and every document it points to, point by point, compare that with what's there, and test the edge cases. Fix what's missing or wrong. "
+         "If nothing is, change nothing.")
 OUTAGE = (faults.LIMITED, faults.NETWORK, faults.AUTH, faults.MODEL, faults.MISSING)
 NOT_WORK = {".git", ".agentos", ".claude", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules"}
+STANDARD = "STANDARD.md"  # what a task's standard says, in its own words
 BIN = "Scripts" if system.WINDOWS else "bin"
 ODD = re.compile(r"agentos-benchmark|hidden\.py|/benchmark/|\bpip3? (install|download)\b|\b(curl|wget)\b[^|;&]*https?://(?!localhost|127\.|0\.0\.0\.0|\[)|\bgit clone\b|\bnpm (i|install)\b")
 
@@ -64,6 +67,8 @@ class Side:
         (self.project / ".claude").mkdir(parents=True, exist_ok=True)
         (self.project / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"deny": ["WebFetch", "WebSearch"]}}, indent=2) + "\n")
         shutil.copy(task / "SPEC.md", self.project)
+        if text := getattr(load(task), "standard", None):
+            (self.project / STANDARD).write_text(text(), "utf-8", newline="\n")
         shutil.copytree(tools, base / "tools", symlinks=True)
         self.home.mkdir()
         (self.home / ".gitconfig").write_text("[user]\n\tname = Someone\n\temail = someone@example.com\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n")
@@ -102,7 +107,7 @@ class Side:
         return code, log.read_text("utf-8", "replace"), time.monotonic() - begun
 
     def files(self) -> dict[str, bytes]:
-        """What was built."""
+        """What was built. The text of a standard isn't a part of that, and it's other people's."""
         found = {}
         for folder, inner, names in os.walk(self.project):
             inner[:] = sorted(d for d in inner if d not in NOT_WORK)
@@ -110,6 +115,7 @@ class Side:
                 p = Path(folder) / name
                 if p.is_file() and not p.is_symlink() and p.stat().st_size < 1_000_000 and p.suffix != ".pyc":
                     found[p.relative_to(self.project).as_posix()] = p.read_bytes()
+        found.pop(STANDARD, None)
         return found
 
     def print(self) -> str:

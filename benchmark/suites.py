@@ -1,4 +1,4 @@
-"""Test collections that other people wrote, each in one exact version.
+"""Standards and their test collections, all written by other people, each in one exact version.
 
 They aren't in this repository. They're downloaded once from where they're published, and refused if a single byte differs.
 """
@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 GO = "https://proxy.golang.org/github.com/"
+RAW = "https://raw.githubusercontent.com/"
 SUITES = {
     "commonmark": ("https://registry.npmjs.org/commonmark-spec/-/commonmark-spec-0.31.2.tgz",
                    "588280df96c211f7ce9db0b7943ded34ac4b8ba321e2fdf9c03d188ec0f01fea"),
@@ -27,6 +28,15 @@ SUITES = {
                  "3b417f64c03adb4c1e196157633fdc3e019a421fb2b43216f2097a163122f966"),
     "mustache": (GO + "mustache/spec/@v/v1.4.3.zip",
                  "5cf055598d1695ecdf5c081a04b1e805f20dec172ae82b3e491c0253ab0b3b4e"),
+    # What the standards say. That of commonmark and mustache comes with their tests.
+    "toml-text": (RAW + "toml-lang/toml/8eae5e1c005bc5836098505f85a7aa06568999dd/toml.md",
+                  "db2ee7bd0bd4145cf9621313f0cfaa42977bb17da7d176b09a1b866f2b8b5ffa"),
+    "jsonschema-core": (RAW + "json-schema-org/json-schema-spec/601a66c8b0f25246bf0e1fb488c5b5f030a79b72/jsonschema-core.xml",
+                        "94fe780e41c5230db71549786f57db9e24544828e23a4a94714545d9b41f1431"),
+    "jsonschema-validation": (RAW + "json-schema-org/json-schema-spec/601a66c8b0f25246bf0e1fb488c5b5f030a79b72/jsonschema-validation.xml",
+                              "dcba094c316c17922cb95cc36affc53b9d9521139bfd5a3afdd1cc810ab39773"),
+    "jmespath-text": (RAW + "jmespath/jmespath.site/e7e6d36d7723cd212c58434ef56b64f97d170fd1/docs/specification.rst",
+                      "f7b45c9d53998a1da53e86e8be9078ccc2b2c453c820470276d4ef5c19a1cc67"),
 }
 
 

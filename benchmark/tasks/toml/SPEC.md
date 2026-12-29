@@ -1,6 +1,6 @@
 # TOML reader
 
-A reader for configuration files that follows the standard, TOML 1.0.0, to the letter.
+A reader for configuration files that follows the standard, TOML 1.0.0, to the letter. The standard's text is in `STANDARD.md`.
 
 - The file `tomlread.py` has a function `loads(data: bytes) -> dict`. It takes a whole document and returns what's in it.
 - Values become `str`, `int`, `float`, `bool`, `list` and `dict`. Dates and times become `datetime.datetime` (with a time zone

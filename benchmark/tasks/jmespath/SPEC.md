@@ -1,6 +1,7 @@
 # JMESPath
 
-A query language for JSON that follows the standard, JMESPath as it's described at jmespath.org, to the letter.
+A query language for JSON that follows the standard, JMESPath as it's described at jmespath.org, to the letter. The standard's text is
+in `STANDARD.md`.
 
 - The file `jmes.py` has a function `search(expression: str, data)`. It returns what the expression finds in the data. Both the data and
   the result are what `json.loads` makes of a text, so nothing found is `None`.

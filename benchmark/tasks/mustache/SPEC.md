@@ -1,6 +1,6 @@
 # Mustache templates
 
-A template engine that follows the standard, the Mustache spec 1.4, to the letter.
+A template engine that follows the standard, the Mustache spec 1.4, to the letter. The standard's text is in `STANDARD.md`.
 
 - The file `stache.py` has a function `render(template: str, data, partials: dict[str, str] | None = None) -> str`.
 - All of the standard counts: variables (escaped, `{{{raw}}}` and `{{&raw}}`), dotted names, the implicit iterator `{{.}}`, sections, inverted

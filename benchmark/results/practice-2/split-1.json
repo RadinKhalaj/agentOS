@@ -1,0 +1,150 @@
+{
+ "task": "split",
+ "n": 1,
+ "agent": {
+  "name": "claude-haiku-5-5",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "cli": "claude"
+ },
+ "may_use": [
+  "claude-haiku-5-5"
+ ],
+ "shut_off": true,
+ "at_once": 2,
+ "versions": {
+  "agentos": "0.17.0",
+  "commit": "d8247ef0e2613bc0594b7981471df1a10259c13f",
+  "changed": true,
+  "cli": "2.1.358 (Claude Code)",
+  "python": "3.13.18",
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39"
+ },
+ "begun": "2026-12-29T13:20:23+00:00",
+ "team": {
+  "status": "partial",
+  "landed": "when told to",
+  "seconds": 1966.3172,
+  "cost": 0.4278,
+  "tokens": 357080,
+  "turns": 24,
+  "leading": 0.2576,
+  "agents": 1,
+  "tasks": [
+   {
+    "title": "split.py and its tests",
+    "status": "done",
+    "again": 0
+   },
+   {
+    "title": "Make colon-list typos an error, not an everyone-split",
+    "status": "done",
+    "again": 0
+   },
+   {
+    "title": "Fix huge numbers, output encoding and bare typos",
+    "status": "done",
+    "again": 0
+   }
+  ],
+  "rounds": 2,
+  "error": "",
+  "used": {
+   "new": 274,
+   "cached": 6436491,
+   "saved": 801731,
+   "written": 356806
+  },
+  "odd": []
+ },
+ "one": {
+  "seconds": 62.9223,
+  "cost": 0.0128,
+  "tokens": 14018,
+  "used": {
+   "new": 16,
+   "cached": 253354,
+   "saved": 16255,
+   "written": 14002
+  }
+ },
+ "kept": {
+  "seconds": 129.3323,
+  "cost": 0.0294,
+  "tokens": 27637,
+  "used": {
+   "new": 40,
+   "cached": 851329,
+   "saved": 35353,
+   "written": 27597
+  },
+  "odd": [],
+  "goes": [
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0128,
+    "tokens": 14018,
+    "seconds": 62.9223,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0061,
+    "tokens": 6025,
+    "seconds": 26.4105,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0047,
+    "tokens": 4328,
+    "seconds": 20.8185,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.004,
+    "tokens": 2500,
+    "seconds": 13.7257,
+    "changed": false
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0018,
+    "tokens": 766,
+    "seconds": 5.4553,
+    "changed": false
+   }
+  ]
+ },
+ "score": {
+  "one": {
+   "passed": 14,
+   "of": 16,
+   "wrong": {
+    "long_names": "exit code (Line 1: bad name 'Zoë7'): 1 instead of 0",
+    "lines_that_are_wrong": "exit code (): 0 instead of 1"
+   }
+  },
+  "kept": {
+   "passed": 16,
+   "of": 16,
+   "wrong": {}
+  },
+  "team": {
+   "passed": 16,
+   "of": 16,
+   "wrong": {}
+  }
+ }
+}

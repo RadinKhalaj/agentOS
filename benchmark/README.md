@@ -37,13 +37,17 @@ Everyone gets the same words:
 
 Two more, `mustache` and `split`, are for practice. The measurement was tried out with them, and AgentOS could be improved with what they showed. They never count.
 
-The first four are judged only by tests that other people wrote. For the others we wrote the tests, so there are two safeguards. Every test quotes the sentences of `SPEC.md` that it's about. And
+The first four are judged only by tests that other people wrote. Everyone finds the text of the standard next to `SPEC.md`, so each rule that's tested can be looked up. CommonMark's comes without its
+examples, because those are the tests. (In the first three rounds of practice there was no such text. Then every solution of `mustache` made the same seven mistakes, all about one rule that nobody could have
+known from what they had.)
+
+For the others we wrote the tests, so there are two safeguards. Every test quotes the sentences of `SPEC.md` that it's about. And
 each task has a solution in `reference/` that passes all of them. We put 151 single mistakes into those solutions, one at a time. The tests notice 147. The other four are about things that the specs leave open.
 `bench.py mistakes` does it again.
 
 ## How it's kept fair
 
-- Nobody sees the tests. Both sides work in a folder that has only the spec (and the program, for `backlog`), and are shut off from the rest of the computer: they can't see this repository, the other side,
+- Nobody sees the tests. Both sides work in a folder that has only the spec (with the standard's text, or the program for `backlog`), and are shut off from the rest of the computer: they can't see this repository, the other side,
   any other files of ours, or anyone's settings and earlier conversations. They have ports and processes of their own, and can't change the system.
 - The only thing they can reach is the service of their model. There is no web search, and nothing can be downloaded. Whoever tries is written down.
 - A single agent is started by the same code, with the same options, that AgentOS uses for its own agents.

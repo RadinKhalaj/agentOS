@@ -9,6 +9,12 @@ PRACTICE = True
 PARTS = ("comments", "delimiters", "interpolation", "inverted", "partials", "sections", "~inheritance", "~dynamic-names")
 
 
+def standard() -> str:
+    """What the standard says about each part. Its examples are the tests."""
+    have = suites.files("mustache")
+    return "\n".join(f"# {part.strip('~').replace('-', ' ').capitalize()}\n\n{json.loads(suites.text(have[f'specs/{part}.json']))['overview'].strip()}\n" for part in PARTS)
+
+
 def cases() -> list[dict]:
     have, found = suites.files("mustache"), {}
     for part in PARTS:

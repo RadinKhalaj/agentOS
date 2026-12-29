@@ -1,11 +1,71 @@
 """The official JSON-Schema-Test-Suite, draft 2020-12, everything that isn't optional."""
 import json
+import re
+import xml.etree.ElementTree as ET
 
 import suites
 
 ABOUT = "JSON Schema validator"
 MODULE = "jsv"
 _documents: dict = {}
+
+
+def prose(xml: str) -> str:
+    """The chapters of an RFC draft as Markdown."""
+    root = ET.fromstring(re.sub(r"&(?!lt;|gt;|amp;|quot;|apos;|#)[\w-]+;", "", re.sub(r"(?s)<!DOCTYPE.*?\]>", "", xml)))
+    titles, out = {s.get("anchor"): s.get("title").strip() for s in root.iter("section")}, []
+
+    def say(words: str, before: str) -> None:
+        if words := " ".join(words.split()):
+            out.append(before + words)
+
+    def paragraph(t, before: str) -> None:
+        words = (f"{t.get('hangText')} " if t.get("hangText") else "") + (t.text or "")
+        for e in t:
+            if e.tag == "list":
+                say(words, before)
+                words = ""
+                for item in e:
+                    paragraph(item, " " * len(before) + "- ")
+                before = " " * len(before)
+            elif e.tag == "figure":
+                say(words, before)
+                words = ""
+                figure(e)
+            elif e.tag in ("xref", "eref"):
+                words += "".join(e.itertext()) or titles.get(e.get("target"), e.get("target"))
+            else:
+                words += "".join(e.itertext())
+            words += e.tail or ""
+        say(words, before)
+
+    def figure(f) -> None:
+        for e in f:
+            if e.tag == "artwork":
+                out.append("```\n" + "".join(e.itertext()).strip("\n ") + "\n```")
+            else:
+                paragraph(e, "")
+
+    def section(s, depth: int) -> None:
+        if s.get("title") in ("Acknowledgments", "ChangeLog"):
+            return
+        out.append(f"{'#' * depth} {s.get('title').strip()}")
+        for e in s:
+            if e.tag == "section":
+                section(e, depth + 1)
+            elif e.tag == "figure":
+                figure(e)
+            elif e.tag == "t":
+                paragraph(e, "")
+
+    out.append(f"# {root.find('front/title').text.strip()}")
+    for s in [*root.findall("middle/section"), *root.findall("back/section")]:
+        section(s, 2)
+    return "\n\n".join(out) + "\n"
+
+
+def standard() -> str:
+    return "\n\n".join(prose(suites.fetch(f"jsonschema-{part}").decode()) for part in ("core", "validation"))
 
 
 def documents() -> dict:

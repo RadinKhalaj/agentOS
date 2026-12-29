@@ -12,6 +12,11 @@ BLOCKS = {"article", "header", "aside", "hgroup", "blockquote", "hr", "iframe", 
           "ul", "h1", "h2", "h3", "h4", "h5", "h6", "video", "script", "style"}
 
 
+def standard() -> str:
+    """The whole text without its examples, because those are the tests."""
+    return re.sub(r"(?ms)^`{32} example$.*?^`{32}$", "(example)", suites.text(suites.files("commonmark")["spec.txt"]))
+
+
 def cases() -> list[dict]:
     found, section = [], ""
     lines = iter(suites.text(suites.files("commonmark")["spec.txt"]).splitlines())

@@ -1531,7 +1531,10 @@ class Orchestrator(Leads, Hiring, Mainline):
                 d = await self.think(P.design_tests(self.s["goal"], self.rules(), t["title"], t["prompt"],
                                                     stat, patch, verified, feedback, previous), P.TESTS, wt, t["id"], hands=True)
                 try:
-                    files = g.written(wt, [(str(f["path"]), str(f.get("content") or "")) for f in d["files"]], mine)
+                    listed = [(str(f["path"]), str(f.get("content") or "")) for f in d["files"]]
+                    if not listed and (command := d["command"].strip()):  # there is something to run, so they only weren't named
+                        listed = [(n, "") for n in dict.fromkeys([*(n for n in mine if (wt / n).is_file()), *(n for n in g.unsaved(wt) if re.search("test|spec", n, re.I) or Path(n).name in command)])]
+                    files = g.written(wt, listed, mine)
                     if both := [f["path"] for f in files if f["path"] in taken]:
                         raise ValueError(f"{both[0]} is already used by another task's tests")
                     if files and not d["command"].strip():
@@ -1596,6 +1599,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch,
                                           t["note"], verified, report, self.s["team"], other), P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
             self.tell(who, v.get("tell"))
+            self.decide(v.get("decisions"))
             if v["verdict"] == "approve" and ok:
                 self.log("review", f"approved: {v['feedback']}", t["id"])
                 return None
@@ -1676,12 +1680,12 @@ class Orchestrator(Leads, Hiring, Mainline):
             self.clear(wt)
             g.delete_branch(self.root, branch)
             await self.prepare(wt, branch, s["integ"])
-            r = await self.call(agent, Turn(P.qa(s["goal"], self.rules(), merged, checked), wt, autonomy=self.cfg.run["autonomy"], schema=P.QA,
+            r = await self.call(agent, Turn(P.qa(s["goal"], self.rules(), merged, checked, last), wt, autonomy=self.cfg.run["autonomy"], schema=P.QA,
                                             timeout=min(self.cfg.run["task_timeout_min"], 15, (minutes or 99) / 3) * 60), job="qa")
             if not r.ok:
                 raise ValueError(r.error[:300])
             text = P.qa_report(name, r.data)
-            s["qa"] = {**{k: r.data[k] for k in ("tried", "problems", "summary")}, "agent": name, "round": s["round"], "sha": g.out(self.integ_wt, "rev-parse", "HEAD")}
+            s["qa"] = {**{k: r.data[k] for k in ("tried", "problems", "summary")}, "agent": name, "merged": [t["id"] for t in merged], "sha": g.out(self.integ_wt, "rev-parse", "HEAD")}
         except (ValueError, KeyError, TypeError, g.GitError) as e:
             self.log("warn", f"nobody tried out the result: {e}")
             return ""
@@ -2029,7 +2033,8 @@ class Orchestrator(Leads, Hiring, Mainline):
             report.append(f"{label}: `{command}` {'passed' if ok else f'FAILED:{chr(10)}{tail[-2500:]}'}")
         g.scrub(wt)
 
-        if len(merged) > 1 and not (self.out_of_time() and not self.s["integration"]):
+        rounds = [t.get("round", 0) for t in merged]  # a single follow-up is built and tested on top of everything, so that already covers how it fits
+        if len(merged) > 1 and (self.s["integration"] or max(map(rounds.count, rounds)) > 1 and not self.out_of_time()):
             t = self.s["integration"]
             if not t:
                 t = self.s["integration"] = new_task(
@@ -2080,6 +2085,8 @@ class Orchestrator(Leads, Hiring, Mainline):
         name = next((n for n in names if n.lower() in ("architecture.md", "docs/architecture.md")), "")
         if how == "auto" and not name and any(Path(n).suffix.lower() in CODE for n in g.git(self.integ_wt, "ls-tree", "-r", "--name-only", "-z", s["base_sha"]).stdout.split("\0")):
             return  # their project, and they keep no such document
+        if s.get("documented") and not name:
+            return  # somebody has taken it out since
         path = self.integ_wt / (name or "ARCHITECTURE.md")
         if path.is_symlink():
             return
@@ -2284,13 +2291,18 @@ class Orchestrator(Leads, Hiring, Mainline):
                 break
             s["result"] = d["summary"]
             s["lessons"] = learned(d.get("lessons"))
+            self.decide(d.get("decisions"))
             if not cut_short and (not self.inbox.empty() or self.side):
                 continue  # the user said something meanwhile
+            if d.get("found") and s.get("qa"):
+                s["qa"]["found"] = d["found"]
+                self.log("qa", "what becomes of these problems:\n" + P.becomes(d["found"]))
             if d["fix_tests"].strip() and not ok and s["integration"] and test_fixes < TEST_FIXES and not cut_short:
                 test_fixes += 1
                 s["integration"]["fix"] = d["fix_tests"]
                 self.log("test", f"correcting the integration tests: {d['fix_tests']}")
-                continue
+                if d["done"] or left <= 0 or not d.get("tasks") and not d.get("tell"):
+                    continue  # else that happens after the follow-up
             check = d.get("fix_check", "").strip()
             if check and not ok and check != s["plan"]["verify"] and s["plan"]["verify"] and \
                     not self.cfg.project["verify"] and test_fixes < TEST_FIXES and not cut_short:
