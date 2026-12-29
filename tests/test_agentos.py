@@ -2181,6 +2181,10 @@ class TeamworkTests(Base):
         self.assertFalse(Path(asked["cwd"]).exists())
         self.assertEqual(self.git("branch", "--format=%(refname:short)"), "main")
         self.assertEqual(len(self.prompts("QA (sonnet, who used")), 1)
+        for part, tidy, nobody in (("\n# Rules\n", True, False), ("Design the tests that decide", True, True), ("reviewing one agent's work", False, True), ("You are the QA engineer", True, True),
+                                   ("The current directory has the combined", False, True)):  # whoever runs commands cleans up with care, and nobody asks for what no user needs
+            self.assertTrue(told := [c["prompt"] for c in self.prompts(part)], part)
+            self.assertEqual({(P.TIDY in x, P.NOBODY in x) for x in told}, {(tidy, nobody)}, part)
         (self.fake / "plan.0").unlink()
         easy, code = plan(task("c", "SH: echo 1 > c.py")), plan(task("d", "SH: echo 1 > d.py"))
         easy["tasks"][0]["difficulty"] = "easy"
