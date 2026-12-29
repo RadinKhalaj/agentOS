@@ -1597,7 +1597,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 other = await self.second_opinion(t, wt, stat, patch, report)
             who = self.boss(t)
             v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch,
-                                          t["note"], verified, report, self.s["team"], other), P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
+                                          t["note"], verified, report, self.s["team"], other, t.get("asked", ())), P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
             self.tell(who, v.get("tell"))
             self.decide(v.get("decisions"))
             if v["verdict"] == "approve" and ok:
@@ -1608,6 +1608,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             feedback = v["feedback"]
             self.log("test", f"correcting the tests: {feedback}", t["id"])
         t["ask"], t["fixer"] = (v["talk_with"], v["fixer"]) if v["verdict"] == "revise" else ([], "")
+        t["asked"] = [*t.get("asked", []), v["feedback"][:3000]][-5:]
         if not ok:
             return "the orchestrator's tests fail", f"{v['feedback']}\n\n{report}"
         return "review asked for changes", v["feedback"]
@@ -2282,7 +2283,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
                                              self.models(),
                                              verified, self.clock(), left, self.s["size"],
-                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks),
+                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, s["round"] > 0),
                                      P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt)
             except RunFailed as e:
                 self.log("warn", f"not approved, because the final check could not run: {e}")

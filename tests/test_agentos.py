@@ -224,6 +224,8 @@ class RunTests(Base):
         self.assertEqual(s["status"], "done")
         self.assertEqual(self.by_id(s)["a"]["revisions"], 2)
         self.assertEqual(sorted(self.git("ls-files").split()), ["a.txt", "fixed", "reviewed"])
+        reviews = [c["prompt"] for c in self.calls() if "reviewing one agent's work" in c["prompt"]]
+        self.assertEqual(["# What you have sent it back for\n1. SH: touch reviewed\n" in p for p in reviews], [False, True])  # so it can't ask for the opposite
         self.assertEqual(sum("--resume" in c["args"] for c in self.calls()), 2)
         self.assertAlmostEqual(s["cost"], 0.01 * len(self.calls()))  # each of them once, though the CLI reports the whole session
         self.assertEqual(s["tokens"], 10 * len(self.calls()))
@@ -2199,6 +2201,7 @@ class TeamworkTests(Base):
         said = "- the page is blank: c fills it\n- no colours: not a real problem. nobody asked for them"
         self.assertIn(f"{said}\nSince then this was merged: C\n", second)
         self.assertEqual([e["text"] for e in self.store.events if e["kind"] == "qa"][1], f"what becomes of these problems:\n{said}")
+        self.assertEqual(["There has been a follow-up already" in c["prompt"] for c in self.prompts("The current directory has the combined")], [False, True])
 
     def test_whoever_is_done_goes_over_it_once_more(self):
         """In the same session, before anybody else looks at it. What is sent back later isn't gone over again."""

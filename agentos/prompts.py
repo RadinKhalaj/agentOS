@@ -1304,7 +1304,7 @@ def qa(goal, conventions, tasks, checked, last=None) -> str:
 {becomes(last.get('found') or ()) or chr(10).join('- ' + p['what'] for p in last['problems']) or '- nothing'}
 Since then this was merged: {', '.join(t['title'] for t in tasks if t['id'] not in last.get('merged', ())) or 'only corrections'}
 
-So start there: is what was to be fixed really gone, and have the changes broken anything else? The rest has been tried out, so don't go through all of it again. Leave out of your report what was to stay as it is.
+So look at that: is what was to be fixed really gone, and have the changes broken anything else? The rest has been tried out, so don't go through it again. Report only what isn't fixed, what the changes broke, and a blocker if you run into one.
 """ if last else ""
     return f"""You are the QA engineer of this project. Other agents built it and its tests pass. Now use it like the people it is made for, and find \
 out what doesn't work or isn't what the user asked for. The current directory is a copy that is thrown away afterwards, so you can run and change anything in it, but nothing outside it.
@@ -1339,7 +1339,9 @@ def qa_report(name, d) -> str:
             "\nProblems:\n" + ("\n".join(f"- {p['severity']}: {p['what']}\n  {p['steps']}" for p in d["problems"]) or "- none"))
 
 
-def review(goal, conventions, task, stat, patch, note, verified, tested, team=(), other="") -> str:
+def review(goal, conventions, task, stat, patch, note, verified, tested, team=(), other="", before=()) -> str:
+    """`before` is what it was sent back for until now."""
+    earlier = "\n# What you have sent it back for\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(before, 1)) + "\nSee that this is done now, and don't ask for the opposite of it.\n" if before else ""
     second_look = ("\n# An independent review, by another model\n" + other + "\nCheck these yourself: they can be wrong. What is right and matters "
                    "has to be fixed before you approve.\n") if other else ""
     return f"""You are the orchestrator reviewing one agent's work before it is merged. The current directory \
@@ -1365,7 +1367,7 @@ is that agent's checkout, so you can read any file for context.
 
 # The agent's handoff note (its claims, not evidence)
 {note or '(none)'}
-{second_look}
+{second_look}{earlier}
 # Changes
 {stat}
 
@@ -1375,13 +1377,14 @@ is that agent's checkout, so you can read any file for context.
 You have read-only tools on purpose. The results above are real: AgentOS ran those commands on this exact work, so \
 don't discount them or ask for a rerun. {WORDS}
 - approve: the work does what the task asks and your tests pass. Failing tests can't be approved.
-- revise: the work is wrong. Say what to fix. If the fix can't be decided without other agents, because their work and \
+- revise: the work is wrong. Say what to fix. Every round takes minutes, so go through all of the work before you answer, and name everything that has to be fixed at once. \
+If the fix can't be decided without other agents, because their work and \
 this one disagree or need the same answer, name them in talk_with: they get a conversation about your feedback first.
 The agent who built it fixes it, unless you name another in fixer.
 - fix_tests: your tests are wrong, demand something nobody specified, or miss an edge case that matters. Say what to change.
 If tests fail, work out which side is at fault before you choose. Never ask the agent for something your own tests forbid: read them first, and if it's the tests that are wrong, that's fix_tests.
 
-Where the user's words leave a point open, any sensible way of building it is fine. Don't send work back because you would have read it differently. {OPEN}
+Where the user's words leave a point open, any sensible way of building it is fine, also one you wouldn't have picked. So that's never a reason to send work back. {OPEN}
 Your own conventions can be wrong too. If the work shows that one of them is, have it done right, and put the right reading in `decisions`.
 
 Whether the work is committed is not your concern: that happens automatically after you approve, and workers are \
@@ -1430,8 +1433,8 @@ If nothing is, return an empty text.
 - Never mention AI tools, agents or this process."""
 
 
-def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="", went="", lessons=(), event="", parts="", leads=False, hands=True, asks="") -> str:
-    """`leads` for a lead orchestrator of others, `hands` if it has agents of its own, and `asks` how it gets more."""
+def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="", went="", lessons=(), event="", parts="", leads=False, hands=True, asks="", again=False) -> str:
+    """`leads` for a lead orchestrator of others, `hands` if it has agents of its own, `asks` how it gets more, and `again` if there has been a follow-up round."""
     back = f"""
 # Versions you can go back to
 Each passed its own checks when it was merged. Going back undoes every task merged after it.
@@ -1445,6 +1448,7 @@ Each passed its own checks when it was merged. Going back undoes every task merg
             f"say in `tell`, to the orchestrator of each part concerned, what is missing or broken there and how it has to be {left}. They add the tasks for it, and you look at the whole again after that. "
             "Whatever nobody hears about isn't done" + (". What is missing in your own part, you add as tasks for your own agents, with new ids" if hands else ""))
     none, rules = "add no tasks" if hands else "tell nobody anything", f"\n\n# {PLANNING_RULES}" if hands else ""
+    enough = "\n- There has been a follow-up already. So another one is only for a blocker: what keeps a user from something the goal promises, or what the last one broke. Say in the summary what else is open." if again else ""
     return f"""You are {'the lead' if leads else 'the'} orchestrator. Every task has finished or stopped. The current directory has the combined \
 result: read it and judge whether it meets the goal and the pieces actually fit together.
 
@@ -1469,7 +1473,7 @@ You have read-only tools on purpose; the results above are real, from commands A
 What really isn't as the user's words say, or what a user would run into, gets fixed, however small.
 - If the goal is met and the checks pass, set done to true with no {'tasks' if hands and not leads else 'follow-up'}, and summarise for the user: what was built, how to run it, and what is missing or unverified.
 - If something important is missing or broken, set done to false and {more}.
-- A follow-up takes minutes and costs money. So it's for what the user asked for or would run into. It's not for polish, not for input that nobody would ever give it, like numbers with thousands of digits, and not because something breaks a rule that only you made.
+- A follow-up takes minutes and costs money. So it's for what the user asked for or would run into. It's not for polish, not for input that nobody would ever give it, like numbers with thousands of digits, and not because something breaks a rule that only you made.{enough}
 - If the integration tests are what's wrong, explain in fix_tests. Agents can't change those: AgentOS puts them back before every run.
 - If the project check command is what's wrong, not the code, put a corrected one in fix_check and {none}: it is run before you decide again.
 - Where the user's words leave a point open, any sensible way of building it is fine. {OPEN}
