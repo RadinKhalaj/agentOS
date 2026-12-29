@@ -1,0 +1,78 @@
+name: tunnel
+on: workflow_dispatch
+jobs:  # only for a day: does a link work for a teammate when AgentOS says that it does?
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          curl -sSfL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x /usr/local/bin/cloudflared
+          python tests/real_tunnel.py
+  after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - shell: python
+        run: |
+          import http.server, os, subprocess, sys, threading, time, urllib.request
+          sys.path.insert(0, os.getcwd())
+          subprocess.run("curl -sSfL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared", shell=True, check=True)
+          from agentos import share
+
+          class Quiet(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, *a):
+                  pass
+          site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+          threading.Thread(target=site.serve_forever, daemon=True).start()
+          t, began, real, looks = share.Tunnel(), time.time(), share.opens, []
+          now = lambda: round(time.time() - began, 1)
+
+          def look(address):
+              found = real(address)
+              looks.append((now(), found))
+              return found
+          address = t._open_tunnel(site.server_address[1])
+          host = address.split("/")[2]
+          print(now(), "connected", host, flush=True)
+          share.opens = look
+          print("AgentOS says", t._until_it_opens(address, t.tunnel), "at", now(), "after", len(looks), "looks, the last ones:", looks[-16:], flush=True)
+          works = time.time()
+          who, first, tried = {"usual": [], "1.1.1.1": ["@1.1.1.1"], "8.8.8.8": ["@8.8.8.8"], "9.9.9.9": ["@9.9.9.9"]}, {}, {}
+          bad, all_, page = {}, {}, []
+          while time.time() < works + 100:
+              at = int(time.time() - works)
+              for name, to in who.items():
+                  if name not in first:
+                      tried[name] = tried.get(name, 0) + 1
+                      if subprocess.run(["dig", "+short", "+time=3", "+tries=1", "A", host, *to], capture_output=True, text=True).stdout.strip():
+                          first[name] = (at, tried[name])
+              for _ in range(3):
+                  all_[at // 10] = all_.get(at // 10, 0) + 1
+                  bad[at // 10] = bad.get(at // 10, 0) + (real(address) is not True)
+              try:
+                  urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": "agentos"}), timeout=10).read()
+                  page.append((at, "ok"))
+              except OSError as e:
+                  page.append((at, str(e)[:60]))
+              time.sleep(1)
+          print("name servers that know it, after how many seconds and tries:", first, "never:", [n for n in who if n not in first])
+          print("looks that failed in each 10 seconds after that:", [f"{bad[k]} of {all_[k]}" for k in sorted(all_)])
+          print("pages that failed:", [p for p in page if p[1] != "ok"], "of", len(page))
+          t._end_tunnel()
