@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 376" width="760" height="376" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" role="img" aria-label="How many of the hidden tests passed, for each task and side">
+<rect width="760" height="376" fill="#ffffff"/>
+<circle cx="124" cy="22" r="6" fill="#00b894"/><text x="136" y="26.5" fill="#191919">One agent, one go</text>
+<circle cx="284.7" cy="22" r="6" fill="#f47230"/><text x="296.7" y="26.5" fill="#191919">One agent, kept at it</text>
+<circle cx="473.79999999999995" cy="22" r="6" fill="#257de0"/><text x="485.79999999999995" y="26.5" fill="#191919">AgentOS</text>
+<line x1="118.0" x2="118.0" y1="54" y2="336" stroke="#e6e6e6"/><text x="118.0" y="354" text-anchor="middle" fill="#666666" font-size="12">90%</text>
+<line x1="702.0" x2="702.0" y1="54" y2="336" stroke="#e6e6e6"/><text x="702.0" y="354" text-anchor="middle" fill="#666666" font-size="12">100%</text>
+<text x="118" y="371" fill="#666666" font-size="12">Hidden tests passed. Small dots are single builds, big ones the average.</text>
+<line x1="14" x2="746" y1="275" y2="275" stroke="#c9c9c9"/>
+<text x="14" y="92.5" fill="#191919">jsonpath</text>
+<circle cx="685.7" cy="75.0" r="6" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>jsonpath, one agent, one go: 99.7%</title></circle>
+<circle cx="685.7" cy="88.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>jsonpath, one agent, kept at it: 99.7%</title></circle>
+<circle cx="685.7" cy="101.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>jsonpath, AgentOS: 99.7%</title></circle>
+<text x="14" y="144.5" fill="#191919">links</text>
+<circle cx="702.0" cy="127.0" r="6" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>links, one agent, one go: 100.0%</title></circle>
+<circle cx="702.0" cy="140.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>links, one agent, kept at it: 100.0%</title></circle>
+<circle cx="702.0" cy="153.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>links, AgentOS: 100.0%</title></circle>
+<text x="14" y="196.5" fill="#191919">mustache</text>
+<circle cx="479.8" cy="179.0" r="6" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>mustache, one agent, one go: 96.2%</title></circle>
+<circle cx="479.8" cy="192.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>mustache, one agent, kept at it: 96.2%</title></circle>
+<circle cx="511.6" cy="205.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>mustache, AgentOS: 96.7%</title></circle>
+<text x="14" y="248.5" fill="#191919">split</text>
+<circle cx="337.0" cy="231.0" r="6" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>split, one agent, one go: 93.8%</title></circle>
+<circle cx="337.0" cy="244.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>split, one agent, kept at it: 93.8%</title></circle>
+<circle cx="702.0" cy="257.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>split, AgentOS: 100.0%</title></circle>
+<text x="14" y="310.5" fill="#191919" font-weight="600">All parts</text>
+<circle cx="551.1" cy="293.0" r="6" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>All parts, one agent, one go: 97.4%</title></circle>
+<text x="562.1" y="297.0" fill="#191919" font-size="12">97.4%</text>
+<circle cx="551.1" cy="306.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>All parts, one agent, kept at it: 97.4%</title></circle>
+<text x="562.1" y="310.0" fill="#191919" font-size="12">97.4%</text>
+<circle cx="650.3" cy="319.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>All parts, AgentOS: 99.1%</title></circle>
+<text x="661.3" y="323.0" fill="#191919" font-size="12">99.1%</text>
+</svg>

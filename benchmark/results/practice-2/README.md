@@ -4,7 +4,7 @@ This was practice: these tasks were used to try out the measurement and to impro
 
 **This can't tell whether AgentOS does better than one agent that had one go.** It passed 98.1% of the hidden tests, and the other one 91.8%. That's 6.2 points more (95% interval +0.0 to +12.5, p = 1.000).
 
-**This can't tell whether AgentOS does better than one agent that was kept at it.** It passed 98.1% of the hidden tests, and the other one 98.1%. That's 0.0 points more (95% interval +0.0 to +0.0, p = 1.000).
+**This can't tell whether AgentOS does better than one agent that was kept at it.** It passed 98.1% of the hidden tests, and the other one 98.1%. That's the same (95% interval +0.0 to +0.0, p = 1.000).
 
 ![How many of the hidden tests passed, for each task and side](chart.svg)
 

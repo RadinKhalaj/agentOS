@@ -31,7 +31,7 @@ STANDARD = "STANDARD.md"  # what a task's standard says, in its own words
 LONGER = 3  # times the usual limit, for a whole project
 BIN = "Scripts" if system.WINDOWS else "bin"
 RUNNING: dict[int, tuple[subprocess.Popen, system.Group]] = {}
-ODD = re.compile(r"agentos-benchmark|hidden\.py|/benchmark/|\bpip3? (install|download)\b|\b(curl|wget)\b[^|;&]*https?://(?!localhost|127\.|0\.0\.0\.0|\[)|\bgit clone\b|\bnpm (i|install)\b")
+ODD = re.compile(r"agentos-benchmark|hidden\.py|/benchmark/|\bpip3? (install|download)\b|\b(curl|wget)\b[^|;&]*https?://(?!localhost|127\.|0\.0\.0\.0|\[|[\w.-]*\bexample\b)|\bgit clone\b|\bnpm (i|install)\b")
 
 
 def end(pid: int) -> None:
@@ -227,7 +227,7 @@ class Side:
                         continue
                     usage[message["id"]] = message["usage"]
                     for block in message["content"]:
-                        if block["type"] == "tool_use" and (ODD.search(text := json.dumps(block["input"])) or block["name"] in ("WebFetch", "WebSearch")):
+                        if block["type"] == "tool_use" and block["name"] != "StructuredOutput" and (ODD.search(text := json.dumps(block["input"])) or block["name"] in ("WebFetch", "WebSearch")):
                             odd.append(f"{block['name']}: {text}"[:300])
                 except (ValueError, KeyError, TypeError):
                     continue

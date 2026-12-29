@@ -73,8 +73,9 @@ def answer(rows: list[dict], other: str) -> str:
     c = compare(rows, other)
     than = {"one": "one agent that had one go", "kept": "one agent that was kept at it"}[other]
     start = {"better": f"**AgentOS did better than {than}.**", "worse": f"**AgentOS did worse than {than}.**", "open": f"**This can't tell whether AgentOS does better than {than}.**"}[c["says"]]
-    return (f"{start} It passed {c['team']:.1f}% of the hidden tests, and the other one {c['other']:.1f}%. That's {abs(c['apart']):.1f} points {'less' if c['apart'] < 0 else 'more'} "
-            f"(95% interval {c['low']:+.1f} to {c['high']:+.1f}, p = {c['p']:.3f}).")
+    apart = "the same" if abs(c["apart"]) < 0.05 else f"{abs(c['apart']):.1f} points {'less' if c['apart'] < 0 else 'more'}"
+    sure = f" (95% interval {c['low']:+.1f} to {c['high']:+.1f}, p = {c['p']:.3f})." if len(rows) > 1 else ". With one build on each side, nobody can say how much of that is chance."
+    return f"{start} It passed {c['team']:.1f}% of the hidden tests, and the other one {c['other']:.1f}%. That's {apart}{sure}"
 
 
 def table(head: list[str], rows: list[list[str]]) -> str:

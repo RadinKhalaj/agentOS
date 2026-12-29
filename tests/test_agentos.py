@@ -6643,6 +6643,14 @@ class BenchmarkTests(Benchmark):
         c = self.report.compare(rows((80, 82, 84, 86, 88), (50, 52, 50, 54, 49)), "one")
         self.assertEqual((c["team"], c["other"], c["apart"], round(c["p"], 6)), (67, 50.5, 16.5, round(2 / 252, 6)))  # the average of both parts
         self.assertTrue(14 < c["low"] < 16.5 < c["high"] < 19, c)
+        for mine, theirs, end in (((90,), (80,), "That's 5.0 points more. With one build on each side, nobody can say how much of that is chance."), ((80,), (80,), "That's the same. With one build on each side, nobody can say how much of that is chance."),
+                                  ((80, 80), (80, 80), "That's the same (95% interval +0.0 to +0.0, p = 1.000).")):
+            self.assertTrue(self.report.answer(rows(mine, theirs), "one").endswith(end), self.report.answer(rows(mine, theirs), "one"))
+
+    def test_what_looks_like_help_from_outside(self):
+        for command, odd in (("curl -L https://raw.githubusercontent.com/x", True), ("curl http://127.0.0.1:80/ https://github.com/x", True), ("pip install tomli", True), ("git clone x", True), ("cat ../benchmark/tasks", True),
+                             ("curl -X POST $B/api -d '{\"url\":\"https://example.org/x\"}'", False), ("curl localhost:8/x?u=https://www.example.com/a", False), ("curl http://127.0.0.1:80/ && git log", False)):
+            self.assertEqual(bool(self.sides.ODD.search(json.dumps({"command": command}))), odd, command)
 
     def test_what_is_published_fits_the_records(self):
         real = FAKE_CLI.parent.parent / "benchmark" / "results"

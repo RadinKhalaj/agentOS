@@ -107,7 +107,8 @@ wrappers around well-known libraries, so they need `--python` with one that has 
 
 ## What practice showed
 
-Small jobs, one at a time, all with `claude-haiku-5-5` at medium effort. AgentOS was improved after every round, so these numbers prove nothing. But they're why the question isn't about small jobs any more.
+All of this was `claude-haiku-5-5` at medium effort, and every side built everything once in each round. AgentOS was improved after almost every round, so these numbers prove nothing. But they're why the
+question isn't about small jobs any more.
 
 | Round | What was built | One agent, one go | One agent, kept at it | AgentOS |
 | --- | ---: | ---: | ---: | ---: |
@@ -121,8 +122,14 @@ Small jobs, one at a time, all with `claude-haiku-5-5` at medium effort. AgentOS
 | [4](results/practice-4/README.md) | split | 100.0%, 2 min, $0.02 | 100.0%, 2 min, $0.03 | 100.0%, 25 min, $0.35 |
 | [5](results/practice-5/README.md) | links | 100.0%, 3 min, $0.03 | 100.0%, 7 min, $0.26 | 100.0%, 28 min, $0.57 |
 | [5](results/practice-5/README.md) | mustache | 97.8%, 4 min, $0.06 | 97.8%, 6 min, $0.18 | 97.8%, 34 min, $0.86 |
+| [6](results/practice-6/README.md) | jsonpath | 99.7%, 13 min, $0.54 | 99.7%, 15 min, $0.83 | 99.7%, 81 min, $2.01 |
+| [7](results/practice-7/README.md) | jsonpath + links + mustache + split | 97.4%, 13 min, $0.82 | 97.4%, 15 min, $1.16 | 99.1%, 46 min, $2.60 |
 
-One agent needed 1 to 5 minutes, AgentOS 9 to 40, and in the end both had the same score. **So for one small job, take one agent.** It's just as good, and many times faster and cheaper.
+**One job at a time** (rounds 1 to 6), one agent needed 1 to 15 minutes and AgentOS 9 to 81. In the end, an agent that was kept at it never had a lower score than AgentOS. **So for one small job, take one
+agent.** It's just as good, and many times faster and cheaper.
+
+**Several parts in one project** (round 7) looked different. The single agent overlooked a little more, and checking everything again didn't help: it changed one other thing, and then said twice that there
+was nothing to fix. AgentOS was ahead by 1.7 points, for three times the time and two to three times the money. That's one build on each side, so it can be chance. The measurement is there to find out.
 
 ## Results
 

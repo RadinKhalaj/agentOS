@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 220" width="760" height="220" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" role="img" aria-label="How many of the hidden tests passed, for each task and side">
+<rect width="760" height="220" fill="#ffffff"/>
+<circle cx="124" cy="22" r="6" fill="#00b894"/><text x="136" y="26.5" fill="#191919">One agent, one go</text>
+<circle cx="284.7" cy="22" r="6" fill="#f47230"/><text x="296.7" y="26.5" fill="#191919">One agent, kept at it</text>
+<circle cx="473.79999999999995" cy="22" r="6" fill="#257de0"/><text x="485.79999999999995" y="26.5" fill="#191919">AgentOS</text>
+<line x1="118.0" x2="118.0" y1="54" y2="180" stroke="#e6e6e6"/><text x="118.0" y="198" text-anchor="middle" fill="#666666" font-size="12">90%</text>
+<line x1="702.0" x2="702.0" y1="54" y2="180" stroke="#e6e6e6"/><text x="702.0" y="198" text-anchor="middle" fill="#666666" font-size="12">100%</text>
+<text x="118" y="215" fill="#666666" font-size="12">Hidden tests passed. Small dots are single builds, big ones the average.</text>
+<line x1="14" x2="746" y1="119" y2="119" stroke="#c9c9c9"/>
+<text x="14" y="92.5" fill="#191919">jsonpath</text>
+<circle cx="685.7" cy="75.0" r="6" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>jsonpath, one agent, one go: 99.7%</title></circle>
+<circle cx="685.7" cy="88.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>jsonpath, one agent, kept at it: 99.7%</title></circle>
+<circle cx="685.7" cy="101.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>jsonpath, AgentOS: 99.7%</title></circle>
+<text x="14" y="154.5" fill="#191919" font-weight="600">All tasks</text>
+<circle cx="685.7" cy="137.0" r="6" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>All tasks, one agent, one go: 99.7%</title></circle>
+<text x="696.7" y="141.0" fill="#191919" font-size="12">99.7%</text>
+<circle cx="685.7" cy="150.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>All tasks, one agent, kept at it: 99.7%</title></circle>
+<text x="696.7" y="154.0" fill="#191919" font-size="12">99.7%</text>
+<circle cx="685.7" cy="163.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>All tasks, AgentOS: 99.7%</title></circle>
+<text x="696.7" y="167.0" fill="#191919" font-size="12">99.7%</text>
+</svg>
