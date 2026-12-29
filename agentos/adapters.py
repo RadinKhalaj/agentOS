@@ -27,6 +27,7 @@ class Turn:
     session: str | None = None
     autonomy: str = "guarded"
     timeout: float = 1800
+    before: tuple[float, int] = (0.0, 0)  # what its session had used until now: dollars and tokens
 
 
 @dataclass
@@ -37,11 +38,21 @@ class Result:
     session: str | None = None
     cost: float = 0.0
     tokens: int = 0
+    total: tuple[float, int] = (0.0, 0)  # what the CLI says about the whole session, if that's what it reports
+    all_tokens: int = 0  # of this turn, with the cached ones
     error: str = ""
     finished: bool = False  # the CLI reported a proper end of turn
     chunks: list[str] = field(default_factory=list)
     commands: set[str] = field(default_factory=set)  # calls whose output is worth showing
     fault: Fault | None = None  # set whenever `ok` is False
+
+    def count(self, before: tuple[float, int]) -> None:
+        """Claude Code and Codex report what the whole session has used so far. Claude Code only does since 2.1.277, which shows in the tokens."""
+        cost, tokens = self.total
+        if cost:
+            self.cost = cost - before[0] if cost >= before[0] and tokens >= before[1] + self.all_tokens else cost
+        elif tokens:
+            self.tokens = tokens - before[1] if tokens >= before[1] else tokens
 
     def fail(self, message: str, cli: str, kind: str = "", code: int | None = None) -> "Result":
         self.ok, self.error, self.fault = False, message, faults.fault(message, cli, kind, code)
@@ -153,9 +164,11 @@ class Claude(Adapter):
             r.finished = True
             r.text = ev.get("result") or ""
             r.data = ev.get("structured_output")
-            r.cost += ev.get("total_cost_usd") or 0
-            u = ev.get("usage") or {}
+            u, models = ev.get("usage") or {}, (ev.get("modelUsage") or {}).values()
             r.tokens += (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0)
+            r.all_tokens += sum(u.get(k) or 0 for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            if cost := ev.get("total_cost_usd"):  # if it says this more than once, the last one has it all
+                r.total = cost, sum(m.get(k) or 0 for m in models for k in ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"))
             if ev.get("is_error"):
                 r.error = r.text or "; ".join(map(str, ev.get("errors") or [])) or ev.get("subtype", "error")
 
@@ -227,7 +240,7 @@ class Codex(Adapter):
         elif kind == "turn.completed":
             r.finished = True
             u = ev.get("usage") or {}
-            r.tokens += (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0)
+            r.total = 0.0, (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0)
         elif kind == "turn.failed":
             r.error = _short((ev.get("error") or {}).get("message") or ev, 1000)
         elif kind == "error":  # includes transient reconnect notices, so not fatal by itself
@@ -579,6 +592,7 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
         except OSError as e:
             return r.fail(f"could not start {cli}: {e}", cli, faults.MISSING if isinstance(e, system.LaunchError) else faults.CRASH)
 
+    r.count(turn.before)
     if plugin:
         adapter.finish(r, plain, code)
         if r.session:

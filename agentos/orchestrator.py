@@ -301,6 +301,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         self.wants: dict[str, tuple[str, str, bool]] = {}  # of new members until they are hired: what the model called them, why it wants them, and whether the user asked for them
         self.s.setdefault("size", 0)
         self.s.setdefault("usage", [])
+        self.s.setdefault("sessions", {})  # what each has used, for CLIs that only report the sum
         self.s.setdefault("hold", cfg.run["approve"] == "all" and not auto_approve)  # the user approves every merge
         self.s.setdefault("lead", {"agent": "", **{k: cfg.orchestrator[k] for k in ("effort", "effort_by", "instructions", "area", "only") if k in cfg.orchestrator}})
         if self.s.get("only_at", 0) <= cfg.only_at:  # else something was said about it during this run, and it still holds
@@ -749,6 +750,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         if own.takes is not None and agent.effort in EFFORTS and agent.effort not in own.levels():
             agent = replace(agent, takes=own.takes, effort=own.at(agent.effort).effort)  # it has refused this since then
         began, wanted = time.time(), agent
+        turn.before = tuple(self.s["sessions"].get(turn.session) or (0.0, 0))
         while True:
             r = await (self.helpers.run(agent, turn, emit) if agent.lender else run_agent(agent, turn, emit))
             if r.kind != faults.EFFORT or not agent.effort or r.tokens or time.time() - began > REFUSED:
@@ -767,6 +769,8 @@ class Orchestrator(Leads, Hiring, Mainline):
         else:
             self.s["cost"] += r.cost
         self.s["tokens"] += r.tokens
+        if r.session and any(r.total):
+            self.s["sessions"][r.session] = [*r.total]
         who = speaker or job or (boss or LEAD if turn.readonly else (self.task(task) or {}).get("owner", ""))
         self.spent(who, task, agent, r, time.time() - began)
         if t := self.task(task):

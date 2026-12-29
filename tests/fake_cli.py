@@ -2,7 +2,8 @@
 """Stands in for claude, codex, gemini or grok, depending on the name it is run as.
 
 As a worker it runs each "SH: ..." line of its prompt. As the orchestrator it answers from
-$FAKE/<plan|tests|review|final|steer>.json, a list of replies used in order (the last one repeats).
+$FAKE/<plan|tests|review|final|steer>.json, a list of replies used in order (the last one repeats). In $FAKE/work.json
+are commands for a worker whose prompt has none.
 """
 import json
 import os
@@ -14,6 +15,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agentos.system import shell  # noqa: E402
 
+if sys.argv[1:] == ["--version"]:
+    print("0.0 (stand-in)")
+    sys.exit()
 sys.stdin.reconfigure(encoding="utf-8")
 sys.stdout.reconfigure(encoding="utf-8")
 name, args, prompt = Path(sys.argv[0]).stem, sys.argv[1:], sys.stdin.read()
@@ -75,6 +79,8 @@ elif "matching this JSON Schema" in prompt:
     schema = json.loads(prompt[prompt.rindex("\n") + 1:])
 
 session = "sess-" + str(os.getpid())
+if name in ("claude", "codex") and (flag := next((x for x in ("--resume", "resume") if x in args), "")):
+    session = args[args.index(flag) + 1]
 if name in ("claude", "grok"):
     emit(type="system", subtype="init", session_id=session)
 elif name == "codex":
@@ -96,16 +102,22 @@ else:
     if "conflict markers" in prompt:
         for path in Path(".").glob("*.txt"):
             path.write_text(re.sub(r"^(<{7}|={7}|>{7}).*\n", "", path.read_text(encoding="utf-8"), flags=re.M), newline="\n")
-    for cmd in re.findall(r"^SH: (.*)$", prompt, re.M):
+    told = re.findall(r"^SH: (.*)$", prompt, re.M)
+    for cmd in told or ([next_reply("work")] if (fake / "work.json").exists() else []):  # what it does if the prompt doesn't say
         subprocess.run([*shell(), cmd])
 
+calls = 1
+if name in ("claude", "codex"):  # like the real ones, they report what the whole session has used
+    used = fake / f"{session}.used"
+    calls += int(used.read_text()) if used.exists() else 0
+    used.write_text(str(calls))
 if name in ("claude", "grok"):
     emit(type="assistant", message={"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]})
-    emit(type="result", is_error=False, result=text, structured_output=data, total_cost_usd=0.01,
-         usage={"input_tokens": 5, "output_tokens": 5}, session_id=session)
+    emit(type="result", is_error=False, result=text, structured_output=data, total_cost_usd=0.01 * calls,
+         usage={"input_tokens": 5, "output_tokens": 5}, modelUsage={"stand-in": {"inputTokens": 5 * calls, "outputTokens": 5 * calls}}, session_id=session)
 elif name == "codex":
     emit(type="item.completed", item={"type": "agent_message", "text": text})
-    emit(type="turn.completed", usage={"input_tokens": 5, "output_tokens": 5})
+    emit(type="turn.completed", usage={"input_tokens": 5 * calls, "output_tokens": 5 * calls})
 else:
     for part in (text[:4], text[4:]):
         emit(type="message", role="assistant", content=part, delta=True)

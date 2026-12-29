@@ -129,6 +129,11 @@ def with_changes(wt: Path, base: str, changes: list) -> str:
         return _git(wt, "commit-tree", tree, "-p", base, "-m", "snapshot", env=env).decode().strip()
 
 
+def pair(x) -> tuple[float, int]:
+    """What a session has used, in dollars and tokens, as the other computer says."""
+    return (float(x[0]), int(x[1])) if isinstance(x, list) and len(x) == 2 and all(type(n) in (int, float) and 0 <= n < 1e15 for n in x) else (0.0, 0)
+
+
 def bring_in(wt: Path, base: str, result: str) -> None:
     """Make a checkout that still looks like `base` look like `result`."""
     if not re.fullmatch(r"[0-9a-f]{40,64}", result):
@@ -292,7 +297,7 @@ class Helpers:
             return Result().fail(str(e), cli, faults.CRASH)
         done = await self._do(h, {
             "agent": agent.name, "effort": agent.effort, "prompt": turn.prompt, "readonly": turn.readonly, "schema": turn.schema,
-            "session": turn.session, "timeout": turn.timeout, "place": hashlib.sha256(str(turn.cwd).encode()).hexdigest()[:24],
+            "session": turn.session, "before": [*turn.before], "timeout": turn.timeout, "place": hashlib.sha256(str(turn.cwd).encode()).hexdigest()[:24],
             "commit": base, "files": files}, emit, turn.timeout + 120)
         return await asyncio.to_thread(self._result, done, turn, base, cli)
 
@@ -315,7 +320,7 @@ class Helpers:
     def _result(d: dict, turn: Turn, base: str, cli: str) -> Result:
         def number(key):
             return d[key] if type(d.get(key)) in (int, float) and d[key] >= 0 else 0
-        r = Result(text=str(d.get("text") or ""), session=str(d["session"]) if d.get("session") else None, cost=number("cost"), tokens=int(number("tokens")))
+        r = Result(total=pair(d.get("total")), text=str(d.get("text") or ""), session=str(d["session"]) if d.get("session") else None, cost=number("cost"), tokens=int(number("tokens")))
         r.data = d.get("data") if isinstance(d.get("data"), dict) else None
         if d.get("files") and not turn.readonly:  # also when it failed: half the work is better than none
             try:
@@ -514,9 +519,9 @@ class Lender:
             self.say(f"{agent.name}: {'answering a question' if d['readonly'] else 'working'}")
             # Always guarded, whatever the host uses for their own agents: this isn't their computer.
             r = await run_agent(agent, Turn(str(d["prompt"]), wt, bool(d["readonly"]), d.get("schema"), d.get("session"), "guarded",
-                                            min(float(d["timeout"]), 6 * 3600)), lambda kind, text: events.append([kind, text]))
+                                            min(float(d["timeout"]), 6 * 3600), pair(d.get("before"))), lambda kind, text: events.append([kind, text]))
             self.cost += r.cost
-            out = {"ok": r.ok, "text": r.text, "data": r.data, "session": r.session, "cost": r.cost, "tokens": r.tokens, "error": r.error, "kind": r.kind}
+            out = {"ok": r.ok, "text": r.text, "data": r.data, "session": r.session, "cost": r.cost, "tokens": r.tokens, "total": [*r.total], "error": r.error, "kind": r.kind}
             if not d["readonly"]:
                 out["commit"] = await asyncio.to_thread(snapshot, wt, str(d["commit"]))
                 out["files"] = await asyncio.to_thread(pack, wt, out["commit"], str(d["commit"]))
