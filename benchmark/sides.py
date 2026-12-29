@@ -28,6 +28,7 @@ AGAIN = ("Check your work once more. Go through SPEC.md and every document it po
 OUTAGE = (faults.LIMITED, faults.NETWORK, faults.AUTH, faults.MODEL, faults.MISSING)
 NOT_WORK = {".git", ".agentos", ".claude", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules"}
 STANDARD = "STANDARD.md"  # what a task's standard says, in its own words
+LONGER = 3  # times the usual limit, for a whole project
 BIN = "Scripts" if system.WINDOWS else "bin"
 RUNNING: dict[int, tuple[subprocess.Popen, system.Group]] = {}
 ODD = re.compile(r"agentos-benchmark|hidden\.py|/benchmark/|\bpip3? (install|download)\b|\b(curl|wget)\b[^|;&]*https?://(?!localhost|127\.|0\.0\.0\.0|\[)|\bgit clone\b|\bnpm (i|install)\b")
@@ -74,19 +75,37 @@ def kit(home: Path) -> Path:
     return home
 
 
+def lay(task: Path, folder: Path) -> None:
+    """Puts there what a task begins with."""
+    if (task / "start").is_dir():
+        shutil.copytree(task / "start", folder, ignore=shutil.ignore_patterns("__pycache__"))
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copy(task / "SPEC.md", folder)
+    if text := getattr(load(task), "standard", None):
+        (folder / STANDARD).write_text(text(), "utf-8", newline="\n")
+
+
+def project(parts: list[Path]) -> str:
+    """The SPEC.md of a project that has all of these tasks as its parts."""
+    return (f"# A project with {len(parts)} parts\n\n" + "\n".join(f"- `{p.name}`: {load(p).ABOUT}" for p in parts) +
+            "\n\nEach part has a folder with that name, and the `SPEC.md` in there says what it has to do. Everything that belongs to a part goes into its folder. The parts don't use each other:\n"
+            "each is checked on its own, from within its folder. All of them count the same.\n")
+
+
 class Side:
     """Where one of them works. Shut off, nothing else can be seen or reached from there."""
 
-    def __init__(self, base: Path, task: Path, tools: Path, agent: config.Agent, hide=None):
+    def __init__(self, base: Path, task: Path | list[Path], tools: Path, agent: config.Agent, hide=None):
         base.mkdir(parents=True)
         self.base, self.agent, self.project, self.home = base, agent, base / "project", base / "home"
-        if (task / "start").is_dir():
-            shutil.copytree(task / "start", self.project, ignore=shutil.ignore_patterns("__pycache__"))
-        (self.project / ".claude").mkdir(parents=True, exist_ok=True)
+        whole = isinstance(task, list)  # several of them, as one project
+        for one in task if whole else [task]:
+            lay(one, self.project / one.name if whole else self.project)
+        if whole:
+            (self.project / "SPEC.md").write_text(project(task), "utf-8", newline="\n")
+        self.patience = LONGER if whole else 1
+        (self.project / ".claude").mkdir(exist_ok=True)
         (self.project / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"deny": ["WebFetch", "WebSearch"]}}, indent=2) + "\n")
-        shutil.copy(task / "SPEC.md", self.project)
-        if text := getattr(load(task), "standard", None):
-            (self.project / STANDARD).write_text(text(), "utf-8", newline="\n")
         shutil.copytree(tools, base / "tools", symlinks=True)
         self.home.mkdir()
         (self.home / ".gitconfig").write_text("[user]\n\tname = Someone\n\temail = someone@example.com\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n")
@@ -146,8 +165,7 @@ class Side:
                 p = Path(folder) / name
                 if p.is_file() and not p.is_symlink() and p.stat().st_size < 1_000_000 and p.suffix != ".pyc":
                     found[p.relative_to(self.project).as_posix()] = p.read_bytes()
-        found.pop(STANDARD, None)
-        return found
+        return {name: data for name, data in found.items() if name.rpartition("/")[2] != STANDARD}
 
     def print(self) -> str:
         h = hashlib.sha256()
@@ -157,7 +175,7 @@ class Side:
 
     def go(self, words: str, session: str | None = None, minutes: float = 120) -> dict:
         """One go of a single agent."""
-        a = self.agent
+        a, minutes = self.agent, minutes * self.patience
         ask = {"agent": {"name": a.name, "cli": a.cli, "model": a.model, "effort": a.effort}, "words": words, "session": session, "before": self.before, "minutes": minutes}
         code, said, seconds = self.run("-m", "solo", stdin=json.dumps(ask), minutes=minutes + 5)
         try:
@@ -174,7 +192,7 @@ class Side:
         """AgentOS, started like anyone would start it, and what it says at the end done like anyone would."""
         a = self.agent
         code, said, seconds = self.run("-m", "agentos", "run", "--yes", "--no-open", "--orchestrator", a.name, "--only", ",".join(names or [a.name]),
-                                       *(["--effort", f"{a.name} {a.effort}"] if a.effort else []), WORDS, minutes=minutes)
+                                       *(["--effort", f"{a.name} {a.effort}"] if a.effort else []), WORDS, minutes=minutes * self.patience)
         runs = sorted((self.project / ".agentos" / "runs").glob("*/state.json"))
         if not runs:
             kind = faults.classify(said[-2000:])

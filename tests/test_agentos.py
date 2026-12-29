@@ -6446,6 +6446,33 @@ class BenchmarkTests(Benchmark):
             self.assertIn(text, said)
         self.assertIn("81.2%", (self.tmp / "results" / "try" / "chart.svg").read_text("utf-8"))
 
+    def test_a_whole_project(self):
+        right = lambda name: f"cp '{(self.bench.TASKS / name / 'reference' / (name + '.py')).as_posix()}' {name}/"
+        self.replies(work=[right("split"), right("sheet"), "true"], plan=[plan(*(task(n, f"SH: {right(n)}") for n in ("split", "sheet")))], tests=[tests(name, "ls */*.py\n") for name in ("t.sh", "t.sh", "whole.sh")])
+        argv = ("run", "all", "--agent", "sonnet", "--together", "--tasks", "split,sheet", "--open", "--folder", self.tmp / "place")
+        code, said = self.bench_(*argv, "--times", "1")
+        self.assertEqual(code, 0, said)
+        r = json.loads((self.tmp / "results" / "all" / "project-1.json").read_text("utf-8"))
+        self.assertEqual({s: {p: x["passed"] for p, x in v.items()} for s, v in r["score"].items()}, {"one": {"split": 16, "sheet": 0}, "kept": {"split": 16, "sheet": 69}, "team": {"split": 16, "sheet": 69}}, said)
+        self.assertIn("one agent, one go 16 of 16 in split + 0 of 69 in sheet", said)
+        self.assertEqual((len(r["team"]["tasks"]), r["team"]["landed"]), (2, "by itself"))
+        before = (self.tmp / "results" / "all" / "project-1.json").read_text("utf-8")
+        self.assertNotIn("different", self.bench_("grade", "all")[1])
+        self.assertEqual((self.tmp / "results" / "all" / "project-1.json").read_text("utf-8"), before)
+        said = self.bench_("report", "all")[1]
+        for text in ("This was practice", "It passed 100.0% of the hidden tests, and the other one 50.0%", "| split | 16 | 100.0% | 100.0% | 100.0% |", "| **All parts** |  | **50.0%** | **100.0%** | **100.0%** |", "the whole project with its 2 parts"):
+            self.assertIn(text, said)
+        for other in (("--tasks", "split"), ("--together", "--tasks", "split")):  # one page can't answer two questions
+            with self.assertRaisesRegex(SystemExit, "matches of another kind"):
+                self.bench_("run", "all", "--agent", "sonnet", "--open", *other)
+        self.assertIn("4 matches to go", self.bench_(*argv, "--minutes", "0.00001")[1])
+        with mock.patch.object(self.sides, "load", lambda task: types.SimpleNamespace(ABOUT=f"About {task.name}", standard=lambda: "Every rule.\n")):
+            side = self.sides.Side(self.tmp / "side", [self.bench.TASKS / "split", self.bench.TASKS / "backlog"], self.sides.kit(self.tmp / "kit"), self.sides.who("sonnet"))
+        self.assertIn("# A project with 2 parts\n\n- `split`: About split\n- `backlog`: About backlog\n", (side.project / "SPEC.md").read_text("utf-8"))
+        self.assertEqual((side.project / "backlog" / "STANDARD.md").read_text("utf-8"), "Every rule.\n")
+        self.assertEqual({name.partition("/")[0] for name in side.files()}, {"SPEC.md", "backlog", "split"})
+        self.assertFalse([name for name in side.files() if "STANDARD" in name])
+
     def test_outages_do_not_count(self):
         (self.fake / "claude.fail").write_text("Claude usage limit reached. Try again in 3 hours")
         with mock.patch.object(self.sides, "load", lambda task: types.SimpleNamespace(standard=lambda: "Every rule.\n")):
@@ -6539,6 +6566,16 @@ class BenchmarkTests(Benchmark):
         self.assertIn("**AgentOS did better than one agent that had one go.** It passed 55.6% of the hidden tests, and the other one 50.0%. That's 5.6 points more", self.report.answer(self.records(5, 6, 4, 9, 3, 7, 5, 6), "one"))
         self.assertIn("**AgentOS did worse than one agent that was kept at it", self.report.answer(self.records(*[-5] * 8), "kept"))
 
+    def test_the_rule_for_a_project(self):
+        half = lambda x: {"a": {"passed": round(10 * x), "of": 1000}, "b": {"passed": 1, "of": 2}}
+        rows = lambda mine, theirs: [{"task": "project", "parts": ["a", "b"], "n": n, "score": {"one": half(y), "kept": half(y), "team": half(x)}} for n, (x, y) in enumerate(zip(mine, theirs), 1)]
+        for mine, theirs, says in (((80, 82, 84, 86, 88), (50, 52, 50, 54, 49), "better"), ((50, 52, 50, 54, 49), (80, 82, 84, 86, 88), "worse"), ((80, 50, 84, 60, 88), (70, 82, 50, 86, 88), "open"),
+                                   ((60,) * 5, (60,) * 5, "open"), ((90, 91, 92), (10, 11, 12), "open"), ((90, 91, 92, 20, 93), (80, 81, 82, 80, 81), "open")):  # three builds could always be luck, and one bad one counts
+            self.assertEqual(self.report.compare(rows(mine, theirs), "kept")["says"], says, (mine, theirs))
+        c = self.report.compare(rows((80, 82, 84, 86, 88), (50, 52, 50, 54, 49)), "one")
+        self.assertEqual((c["team"], c["other"], c["apart"], round(c["p"], 6)), (67, 50.5, 16.5, round(2 / 252, 6)))  # the average of both parts
+        self.assertTrue(14 < c["low"] < 16.5 < c["high"] < 19, c)
+
     def test_what_is_published_fits_the_records(self):
         real = FAKE_CLI.parent.parent / "benchmark" / "results"
         for folder in [p.parent for p in real.glob("*/README.md")]:
@@ -6547,6 +6584,7 @@ class BenchmarkTests(Benchmark):
             self.report.save(mine)
             for name in ("README.md", "chart.svg"):
                 self.assertEqual((mine / name).read_text("utf-8"), (folder / name).read_text("utf-8"), folder.name)
+        self.assertIn(self.report.practice(real), (real.parent / "README.md").read_text("utf-8"))
 
     def test_shut_off(self):
         if not self.cell.possible():

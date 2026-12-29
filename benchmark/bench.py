@@ -2,7 +2,7 @@
 """Does a team led by AgentOS build better things than one agent alone? README.md says how this is measured.
 
     python3 benchmark/bench.py tasks                      what gets built, and how many hidden tests there are
-    python3 benchmark/bench.py run NAME --agent sonnet    runs the matches that are still missing in results/NAME
+    python3 benchmark/bench.py run NAME --agent sonnet    runs the matches that are still missing in results/NAME, with --together as one project
     python3 benchmark/bench.py grade NAME                 runs the hidden tests again on what was built then
     python3 benchmark/bench.py report NAME                writes results/NAME/README.md and its chart
 """
@@ -41,6 +41,7 @@ MOST = 40  # goes of one agent, whatever is left to spend
 PAUSE = 60  # seconds after an outage, and twice that if the next try fails as well
 LONGEST = 6 * 3600  # to wait for a plan's limit
 SIDES = ("one", "kept", "team")
+WHOLE = "project"  # what a match is called that builds several tasks at once
 talking, saving = threading.Lock(), threading.RLock()
 
 
@@ -75,6 +76,17 @@ def grade(task: str, files: dict[str, bytes]) -> dict:
             found = {k: v and again[k] for k, v in found.items()}
     wrong = {k: " ".join(v.split())[:160] for k, v in found.items() if v}
     return {"passed": len(found) - len(wrong), "of": len(found), "wrong": wrong}
+
+
+def judge(record: dict, files: dict[str, bytes]) -> dict:
+    """How good a side was. In a project, how good each of its parts is."""
+    if "parts" not in record:
+        return grade(record["task"], files)
+    return {p: grade(p, {name.removeprefix(p + "/"): data for name, data in files.items() if name.startswith(p + "/")}) for p in record["parts"]}
+
+
+def told(score: dict) -> str:
+    return f"{score['passed']} of {score['of']}" if "of" in score else " + ".join(f"{x['passed']} of {x['of']} in {p}" for p, x in score.items())
 
 
 def pack(path: Path, sources: dict[str, dict[str, bytes]]) -> None:
@@ -132,7 +144,8 @@ def by_one(name: str, side: Side, team: dict) -> tuple[dict, dict]:
 def match(out: Path, task: str, n: int, a, args, tools: Path, facts: dict) -> None:
     """Both sides build the same thing, one after the other. What's finished is kept, in case the rest is cut off."""
     name = f"{task}-{n}"
-    half, record, sources = out / f"{name}.half", {"task": task, "n": n}, {}
+    half, record, sources = out / f"{name}.half", {"task": task, "n": n, **({"parts": args.tasks.split(",")} if args.together else {})}, {}
+    what = [TASKS / p for p in record["parts"]] if args.together else TASKS / task
     if half.exists():
         record, sources = json.loads(half.read_text("utf-8")), unpack(half.with_suffix(".tar.xz"))
     for who_, play in ("team", lambda side: by_team(name, side, args)), ("one", lambda side: by_one(name, side, record["team"])):
@@ -144,7 +157,7 @@ def match(out: Path, task: str, n: int, a, args, tools: Path, facts: dict) -> No
         base = Path(tempfile.mkdtemp(prefix=f"{name}-{who_}-", dir=args.folder)).resolve()
         side = None
         try:
-            side = Side(base / "side", TASKS / task, tools, a, args.hidden)
+            side = Side(base / "side", what, tools, a, args.hidden)
             found, files = play(side)
         finally:
             if side:
@@ -156,11 +169,11 @@ def match(out: Path, task: str, n: int, a, args, tools: Path, facts: dict) -> No
         with saving:
             pack(half.with_suffix(".tar.xz"), sources)
             write(half, record)
-    record["score"] = {s: grade(task, sources[s]) for s in SIDES}
+    record["score"] = {s: judge(record, sources[s]) for s in SIDES}
     with saving:
         write(out / f"{name}.json", record)
         half.unlink()
-    say(f"{name}: " + ", ".join(f"{report.NAMES[s]} {record['score'][s]['passed']} of {record['score'][s]['of']}" for s in SIDES))
+    say(f"{name}: " + ", ".join(f"{report.NAMES[s]} {told(record['score'][s])}" for s in SIDES))
 
 
 def wait(stop: threading.Event, seconds: float) -> None:
@@ -176,6 +189,8 @@ def run(args) -> int:
         print("The sides can't be shut off from each other here (that takes Linux, and root), so the matches run one after another, and it's up to the models not to look anywhere else.")
         args.at_once = 1
     out.mkdir(parents=True, exist_ok=True)
+    if any(("parts" in r) != args.together or args.together and r["parts"] != args.tasks.split(",") for r in report.load(out)):
+        raise SystemExit(f"{args.name} has matches of another kind already. Take another name for these.")
     args.folder = Path(args.folder or tempfile.mkdtemp(prefix="agentos-bench-")).resolve()
     args.folder.mkdir(parents=True, exist_ok=True)
     args.ends = time.monotonic() + 60 * args.minutes if args.minutes else 0
@@ -193,7 +208,7 @@ def run(args) -> int:
     facts = {"agent": {"name": a.name, "model": a.model, "effort": a.effort, "cli": a.resolve_cli()}, "may_use": args.team or [a.name], "shut_off": shut, "at_once": args.at_once,
              "versions": {"agentos": __version__, "commit": git("rev-parse", "HEAD"), "changed": bool(git("status", "--porcelain", "--", "agentos", "benchmark", ":!benchmark/results")),
                           "cli": subprocess.run(system.resolve([a.resolve_cli(), "--version"]), stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()[:60], "python": platform.python_version(), "system": platform.platform()}}
-    todo = [(task, n) for n in range(1, args.times + 1) for task in chosen if not (out / f"{task}-{n}.json").exists()]
+    todo = [(task, n) for n in range(1, args.times + 1) for task in ([WHOLE] if args.together else chosen) if not (out / f"{task}-{n}.json").exists()]
     say(f"{len(todo)} matches to go, {args.at_once} at once, with {a.model}{f' at {a.effort} effort' if a.effort else ''}")
     stop, late, why = threading.Event(), [], []
 
@@ -232,10 +247,10 @@ def regrade(args) -> int:
     """With nothing else going on, so this is what counts."""
     for path in sorted((RESULTS / args.name).glob("*.json")):
         record, sources = json.loads(path.read_text("utf-8")), unpack(path.with_suffix(".tar.xz"))
-        before = record["score"]
-        record["score"] = {s: grade(record["task"], sources[s]) for s in SIDES}
-        say(path.stem, ", ".join(f"{report.NAMES[s]} {record['score'][s]['passed']} of {record['score'][s]['of']}" for s in SIDES), "" if {s: x["passed"] for s, x in before.items()} == {
-            s: x["passed"] for s, x in record["score"].items()} else "(it was different before)")
+        before = {s: told(x) for s, x in record["score"].items()}
+        record["score"] = {s: judge(record, sources[s]) for s in SIDES}
+        now = {s: told(x) for s, x in record["score"].items()}
+        say(path.stem, ", ".join(f"{report.NAMES[s]} {now[s]}" for s in SIDES), "" if now == before else "(it was different before)")
         with saving:
             write(path, record)
     return 0
@@ -295,7 +310,8 @@ def main(argv=None) -> int:
     sp.add_argument("--effort", default="", help="low to max")
     sp.add_argument("--team", type=lambda x: x.split(","), default=[], help="whom AgentOS may use, if that's not just the same one, e.g. opus,sonnet")
     sp.add_argument("--tasks", default=",".join(measured()))
-    sp.add_argument("--times", type=int, default=3, help="how often each task is built")
+    sp.add_argument("--together", action="store_true", help="all tasks at once, as one project with that many parts")
+    sp.add_argument("--times", type=int, default=0, help="how often each task is built (3), or the project (5)")
     sp.add_argument("--at-once", type=int, default=2)
     sp.add_argument("--minutes", type=float, default=0, help="start nothing new after this long")
     sp.add_argument("--hide", action="append", default=[], help="another folder nobody may see. Can be repeated")
@@ -322,6 +338,7 @@ def main(argv=None) -> int:
     if args.do == "mistakes":
         return mistakes(args.tasks)
     if args.do == "run":
+        args.times = args.times or (5 if args.together else 3)
         return run(args)
     if args.do == "grade":
         return regrade(args)

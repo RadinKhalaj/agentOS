@@ -14,15 +14,28 @@ ORDER = ("commonmark", "toml", "jsonschema", "jmespath", "tickets", "quiz", "she
 DRAWS = 10_000
 
 
+def place(record: dict) -> tuple:
+    return ORDER.index(record["task"]) if record["task"] in ORDER else 99, record["task"], record["n"]
+
+
 def load(folder: Path) -> list[dict]:
-    rows = [json.loads(p.read_text("utf-8")) for p in sorted(folder.glob("*.json"))]
-    return sorted(rows, key=lambda r: (ORDER.index(r["task"]) if r["task"] in ORDER else 99, r["task"], r["n"]))
+    return sorted((json.loads(p.read_text("utf-8")) for p in folder.glob("*.json")), key=place)
+
+
+def whole(rows: list[dict]) -> bool:
+    """Whether these built several tasks at once, as one project."""
+    return bool(rows) and "parts" in rows[0]
+
+
+def parts(rows: list[dict]) -> list[dict]:
+    """The parts of a project, as if each had been a task of its own."""
+    return sorted(({**r, "task": p, "score": {s: x[p] for s, x in r["score"].items()}} for r in rows for p in r["parts"]), key=place) if whole(rows) else rows
 
 
 def share(record: dict, side: str) -> float:
-    """How many of the hidden tests passed, in percent."""
+    """How many of the hidden tests passed, in percent. Every part of a project counts the same."""
     s = record["score"][side]
-    return 100 * s["passed"] / s["of"]
+    return 100 * s["passed"] / s["of"] if "of" in s else mean(100 * x["passed"] / x["of"] for x in s.values())
 
 
 def by_task(rows: list[dict], value) -> dict[str, list[float]]:
@@ -39,14 +52,20 @@ def overall(rows: list[dict], side: str) -> float:
 
 def compare(rows: list[dict], other: str) -> dict:
     """AgentOS against one of the others: the difference, how sure it is, and what the rule makes of it."""
-    apart = by_task(rows, lambda r: share(r, "team") - share(r, other))
-    tasks, means = [*apart.values()], [mean(v) for v in apart.values()]
     rng = random.Random(1)
-    draws = sorted(mean(mean(rng.choices(v, k=len(v))) for v in rng.choices(tasks, k=len(tasks))) for _ in range(DRAWS))
+    if whole(rows):  # what differs is how a build went, so it's the builds that are drawn, and dealt out to the sides in all ways
+        mine, theirs = [share(r, "team") for r in rows], [share(r, other) for r in rows]
+        k, apart = len(rows), mean(mine) - mean(theirs)
+        draws = sorted(mean(rng.choices(mine, k=k)) - mean(rng.choices(theirs, k=k)) for _ in range(DRAWS))
+        p = mean(abs(2 * sum(some) - sum(mine + theirs)) >= k * abs(apart) - 1e-9 for some in itertools.combinations(mine + theirs, k))
+    else:
+        found = by_task(rows, lambda r: share(r, "team") - share(r, other))
+        tasks, means = [*found.values()], [mean(v) for v in found.values()]
+        apart = mean(means)
+        draws = sorted(mean(mean(rng.choices(v, k=len(v))) for v in rng.choices(tasks, k=len(tasks))) for _ in range(DRAWS))
+        p = mean(abs(sum(s * m for s, m in zip(signs, means))) >= abs(sum(means)) - 1e-9 for signs in itertools.product((1, -1), repeat=len(means)))
     low, high = draws[DRAWS // 40], draws[-DRAWS // 40 - 1]
-    flips = [abs(sum(s * m for s, m in zip(signs, means))) for signs in itertools.product((1, -1), repeat=len(means))]
-    p = mean(f >= abs(sum(means)) - 1e-9 for f in flips)
-    return {"team": overall(rows, "team"), "other": overall(rows, other), "apart": mean(means), "low": low, "high": high, "p": p,
+    return {"team": overall(rows, "team"), "other": overall(rows, other), "apart": apart, "low": low, "high": high, "p": p,
             "says": "better" if low > 0 and p < 0.05 else "worse" if high < 0 and p < 0.05 else "open"}
 
 
@@ -64,18 +83,18 @@ def table(head: list[str], rows: list[list[str]]) -> str:
 
 
 def scores(rows: list[dict]) -> str:
-    sides = ("one", "kept", "team")
+    sides, what, rows = ("one", "kept", "team"), "part" if whole(rows) else "task", parts(rows)
     out = []
     for task in dict.fromkeys(r["task"] for r in rows):
         mine = [r for r in rows if r["task"] == task]
         out.append([task, f"{mine[0]['score']['team']['of']:,}", *(f"{mean(share(r, s) for r in mine):.1f}%" for s in sides)])
-    out.append(["**All tasks**", "", *(f"**{overall(rows, s):.1f}%**" for s in sides)])
+    out.append([f"**All {what}s**", "", *(f"**{overall(rows, s):.1f}%**" for s in sides)])
     out.append(["Passed every test", "", *(f"{sum(r['score'][s]['passed'] == r['score'][s]['of'] for r in rows)} of {len(rows)}" for s in sides)])
-    return table(["Task", "Hidden tests", *(NAMES[s][0].upper() + NAMES[s][1:] for s in sides)], out)
+    return table([what.capitalize(), "Hidden tests", *(NAMES[s][0].upper() + NAMES[s][1:] for s in sides)], out)
 
 
 def effort(rows: list[dict]) -> str:
-    """What it took, for one build of one task."""
+    """What it took, for one build of one task, or of the whole project."""
     sides = ("one", "kept", "team")
     each = lambda key: [mean(map(mean, by_task(rows, lambda r, s=s: r[s][key]).values())) for s in sides]
     out = [["Minutes", *(f"{x / 60:.0f}" for x in each("seconds"))]]
@@ -89,6 +108,7 @@ def effort(rows: list[dict]) -> str:
 
 def chart(rows: list[dict]) -> str:
     """For each task a lane per side: a small dot for each build, a big one for the average."""
+    builds, rows = rows if whole(rows) else [], parts(rows)
     tasks = [*dict.fromkeys(r["task"] for r in rows)]
     sides, wide, left, right, lane, high = ("one", "kept", "team"), 760, 118, 58, 13, 52
     points = [share(r, s) for r in rows for s in sides]
@@ -108,18 +128,18 @@ def chart(rows: list[dict]) -> str:
         out.append(f'<line x1="{x(v):.1f}" x2="{x(v):.1f}" y1="{top - 8}" y2="{tall - 40}" stroke="#e6e6e6"/><text x="{x(v):.1f}" y="{tall - 22}" text-anchor="middle" fill="#666666" font-size="12">{v}%</text>')
     out.append(f'<text x="{left}" y="{tall - 5}" fill="#666666" font-size="12">Hidden tests passed. Small dots are single builds, big ones the average.</text>')
     out.append(f'<line x1="14" x2="{wide - 14}" y1="{top + len(tasks) * high + 5}" y2="{top + len(tasks) * high + 5}" stroke="#c9c9c9"/>')
-    for i, task in enumerate([*tasks, "All tasks"]):
+    for i, task in enumerate([*tasks, "All parts" if builds else "All tasks"]):
         last = i == len(tasks)
         out.append(f'<text x="14" y="{y(i, 1) + 4.5:.1f}" fill="#191919"{" font-weight=" + chr(34) + "600" + chr(34) if last else ""}>{html.escape(task)}</text>')
         for k, s in enumerate(sides):
-            mine = [share(r, s) for r in rows if r["task"] == task]
+            mine = [share(r, s) for r in (builds if last else rows) if last or r["task"] == task]
             big = overall(rows, s) if last else mean(mine)
-            if not last and len(mine) > 1:
+            if len(mine) > 1:
                 out.append(f'<line x1="{x(min(mine)):.1f}" x2="{x(max(mine)):.1f}" y1="{y(i, k):.1f}" y2="{y(i, k):.1f}" stroke="{COLOURS[s]}" stroke-width="2" stroke-opacity="0.35"/>')
                 out += [f'<circle cx="{x(v):.1f}" cy="{y(i, k):.1f}" r="2.5" fill="{COLOURS[s]}" fill-opacity="0.55"/>' for v in mine]
             out.append(f'<circle cx="{x(big):.1f}" cy="{y(i, k):.1f}" r="6" fill="{COLOURS[s]}" stroke="#ffffff" stroke-width="2"><title>{html.escape(task)}, {NAMES[s]}: {big:.1f}%</title></circle>')
             if last:
-                out.append(f'<text x="{x(big) + 11:.1f}" y="{y(i, k) + 4:.1f}" fill="#191919" font-size="12">{big:.1f}%</text>')
+                out.append(f'<text x="{x(max([big, *mine])) + 11:.1f}" y="{y(i, k) + 4:.1f}" fill="#191919" font-size="12">{big:.1f}%</text>')
     return "\n".join([*out, "</svg>"]) + "\n"
 
 
@@ -136,7 +156,8 @@ def notes(rows: list[dict], folder: Path) -> list[str]:
     landed = sum(t["landed"] == "by itself" for t in teams)
     days = sorted({r["begun"][:10] for r in rows})
     early = sum(r["kept"]["cost" if r["team"]["cost"] and r["one"]["cost"] else "tokens"] < r["team"]["cost" if r["team"]["cost"] and r["one"]["cost"] else "tokens"] for r in rows)
-    out = [f"{count(len(rows), 'match')[:-1] + 'es' if len(rows) != 1 else '1 match'}, each with both sides, begun {f'from {days[0]} to {days[-1]}' if days[1:] else f'on {days[0]}'}.",
+    out = [f"{count(len(rows), 'match')[:-1] + 'es' if len(rows) != 1 else '1 match'}, each with both sides, begun {f'from {days[0]} to {days[-1]}' if days[1:] else f'on {days[0]}'}." +
+           (f" In each of them, both built the whole project with its {len(rows[0]['parts'])} parts." if whole(rows) else ""),
            f"Everyone was `{a['model']}`" + (f" at {a['effort']} effort" if a["effort"] else "") + (f". AgentOS could use {', '.join(rows[0]['may_use'])}" if rows[0]["may_use"] != [a["name"]] else "") +
            f". AgentOS {v['agentos']} (commit `{v['commit'][:7]}`{', with changes that were not committed' if any(r['versions']['changed'] for r in rows) else ''}), {a['cli']} {v['cli']}, Python {v['python']}.",
            f"AgentOS used {span([t['agents'] for t in teams], 'agent')} and {span([len(t['tasks']) for t in teams], 'task')}. "
@@ -154,12 +175,19 @@ def notes(rows: list[dict], folder: Path) -> list[str]:
     return out
 
 
+def practice(results: Path) -> str:
+    """The table in ../README.md with all the rounds of practice."""
+    cell = lambda r, s: f"{share(r, s):.1f}%, {max(1, r[s]['seconds'] / 60):.0f} min, ${r[s]['cost']:.2f}"
+    return table(["Round", "What was built", *(NAMES[s][0].upper() + NAMES[s][1:] for s in ("one", "kept", "team"))],
+                 [[f"[{f.name[9:]}](results/{f.name}/README.md)", " + ".join(r.get("parts", [r["task"]])), *(cell(r, s) for s in ("one", "kept", "team"))] for f in sorted(results.glob("practice-*")) for r in load(f)])
+
+
 def save(folder: Path) -> None:
     rows = load(folder)
     if not rows:
         raise SystemExit(f"There are no records in {folder}.")
     (folder / "chart.svg").write_text(chart(rows), "utf-8", newline="\n")
-    practice = "This was practice: these tasks were used to try out the measurement and to improve AgentOS, so they prove nothing.\n\n" if not {r["task"] for r in rows} <= {*ORDER} else ""
+    practice = "This was practice: these tasks were used to try out the measurement and to improve AgentOS, so they prove nothing.\n\n" if not {r["task"] for r in parts(rows)} <= {*ORDER} else ""
     text = [f"# {folder.name}", practice + answer(rows, "one"), answer(rows, "kept"), "![How many of the hidden tests passed, for each task and side](chart.svg)", scores(rows), "What it took, on average:", effort(rows),
             "## What was measured", "\n".join(f"- {x}" for x in notes(rows, folder)),
             "[How this works, and the rule for the answers](../../README.md). Each `.json` here is the record of a match, and the `.tar.xz` next to it has what both sides built. "
