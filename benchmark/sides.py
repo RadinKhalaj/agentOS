@@ -47,7 +47,11 @@ def end(pid: int) -> None:
 
 
 class CutOff(Exception):
-    """An outage or a used-up limit, which says nothing about how good someone is."""
+    """An outage or a used-up limit, which says nothing about how good someone is. `back` is in how many seconds it's over, if the service says so."""
+
+    def __init__(self, kind: str, said: str):
+        super().__init__(f"{kind}: {said[:300]}")
+        self.kind, self.back = kind, faults.wait_time(said) if kind == faults.LIMITED else None
 
 
 def who(name: str, effort: str = "") -> config.Agent:
@@ -101,8 +105,19 @@ class Side:
             env |= {"XDG_CONFIG_HOME": str(self.seen / "home" / "config"), "XDG_CACHE_HOME": str(self.seen / "home" / "cache"), "TMPDIR": "/tmp", **self.cell.env()}
         return env
 
+    def rested(self) -> float:
+        """The seconds in which AgentOS could only wait, because the plan's limit was used up."""
+        total = end = 0.0
+        for path in (self.project / ".agentos" / "runs").glob("*/events.jsonl"):
+            for line in path.read_text("utf-8", "replace").splitlines():
+                if '"rest"' in line and line.endswith("}"):
+                    e = json.loads(line)
+                    begun, over = max(end, e["t"]), min(time.time(), e["t"] + e["rest"])
+                    total, end = total + max(0.0, over - begun), max(end, over)
+        return total
+
     def run(self, *argv, stdin: str = "", minutes: float = 180) -> tuple[int | None, str, float]:
-        """Runs `python ARGV` with the Python that has AgentOS. The exit code (None = it took too long), what it printed, and the seconds."""
+        """Runs `python ARGV` with the Python that has AgentOS. The exit code (None = it took too long), what it printed, and the seconds. Waiting for a limit doesn't count."""
         argv = [str(self.seen / "tools" / "agentos" / BIN / ("python.exe" if system.WINDOWS else "python")), "-X", "utf8", *map(str, argv)]
         log, begun = self.base / f"log-{len([*self.base.glob('log-*')])}.txt", time.monotonic()
         with log.open("wb") as f:
@@ -111,13 +126,16 @@ class Side:
             try:
                 p.stdin.write(stdin.encode())
                 p.stdin.close()
-                code = p.wait(minutes * 60)
-            except subprocess.TimeoutExpired:
-                code = None
+                code, left = None, minutes * 60
+                while code is None and left > 0:
+                    try:
+                        code = p.wait(left)
+                    except subprocess.TimeoutExpired:
+                        left = minutes * 60 + self.rested() - (time.monotonic() - begun)
             finally:
                 end(p.pid)
                 p.wait(20)
-        return code, log.read_text("utf-8", "replace"), time.monotonic() - begun
+        return code, log.read_text("utf-8", "replace"), time.monotonic() - begun - self.rested()
 
     def files(self) -> dict[str, bytes]:
         """What was built. The text of a standard isn't a part of that, and it's other people's."""
@@ -148,7 +166,7 @@ class Side:
         except (ValueError, IndexError, KeyError, TypeError):
             r = {"ok": False, "kind": faults.TIMEOUT if code is None else faults.CRASH, "error": said[-500:], "session": session, "cost": 0, "tokens": 0, "total": self.before, "seconds": seconds}
         if r["kind"] in OUTAGE:
-            raise CutOff(f"{r['kind']}: {r['error'][:300]}")
+            raise CutOff(r["kind"], r["error"])
         before, self.last, self.before = self.last, self.print(), r.pop("total")
         return {**r, "changed": self.last != before}
 
@@ -160,10 +178,10 @@ class Side:
         runs = sorted((self.project / ".agentos" / "runs").glob("*/state.json"))
         if not runs:
             kind = faults.classify(said[-2000:])
-            raise CutOff(f"AgentOS didn't start: {said[-300:]}") if kind in OUTAGE else RuntimeError(f"AgentOS didn't start: {said[-1500:]}")
+            raise CutOff(kind, f"AgentOS didn't start: {said[-250:]}") if kind in OUTAGE else RuntimeError(f"AgentOS didn't start: {said[-1500:]}")
         s = json.loads(runs[-1].read_text("utf-8"))
-        if s["status"] not in ("done", "partial") and faults.classify(s.get("error") or "") in OUTAGE:
-            raise CutOff(f"AgentOS: {s['error'][:300]}")
+        if s["status"] not in ("done", "partial") and (kind := faults.classify(s.get("error") or "")) in OUTAGE:
+            raise CutOff(kind, f"AgentOS: {s['error']}")
         by_itself = bool(s["landed"])
         if not by_itself and s["status"] in ("done", "partial") and any(t["status"] == "done" for t in s["tasks"]):
             self.run("-m", "agentos", "land", minutes=10)

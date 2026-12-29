@@ -778,9 +778,9 @@ class Orchestrator(Leads, Hiring, Mainline):
         if t := self.task(task):
             t["cost"], t["tokens"] = t.get("cost", 0) + r.cost, t.get("tokens", 0) + r.tokens
         if r.limited:  # as long as the service says, within reason
-            rest = min(max(r.fault.wait, 30), 6 * 3600) if r.fault.wait else COOLDOWN
+            rest = COOLDOWN if r.fault.wait is None else min(max(r.fault.wait, 30), 6 * 3600)
             self.cooling[self.key(agent)] = time.time() + rest
-            self.log("warn", f"{self.whose(agent)} is rate limited, resting it for {max(1, round(rest / 60))} min: {r.error[:300]}", task, tell=(notices.INFO, f"{self.whose(agent)} has reached its limit"), **r.fault.record())
+            self.log("warn", f"{self.whose(agent)} is rate limited, resting it for {max(1, round(rest / 60))} min: {r.error[:300]}", task, tell=(notices.INFO, f"{self.whose(agent)} has reached its limit"), rest=round(rest), **r.fault.record())
         elif r.offline:
             self.offline[self.key(agent)] = r.error[:300]
             self.log("warn", f"{self.whose(agent)} is unavailable: {r.fault.advice}. {r.error[:300]}", task, tell=(notices.BAD, f"{self.whose(agent)} can't work"), **r.fault.record())
@@ -2281,11 +2281,23 @@ class Orchestrator(Leads, Hiring, Mainline):
                 schema = P.hiring(P.FINAL if hands else P.heading(P.FINAL), self.staff())
                 if asks := self.permission(self.chair()):
                     schema = P.asking(schema)
-                d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
-                                             self.models(),
-                                             verified, self.clock(), left, self.s["size"],
-                                             "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, s["round"] > 0),
-                                     P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt)
+                stuck = ""
+                while True:
+                    d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
+                                                 self.models(),
+                                                 verified, self.clock(), left, self.s["size"],
+                                                 "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, s["round"] > 0, stuck),
+                                         P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt)
+                    mend, todo = not ok and not cut_short and test_fixes < TEST_FIXES, bool(d.get("tasks") or d.get("tell")) and left > 0
+                    fix_tests = d["fix_tests"].strip() if mend and s["integration"] else ""
+                    check = d.get("fix_check", "").strip() if mend and s["plan"]["verify"] and not self.cfg.project["verify"] else ""
+                    check = "" if check == s["plan"]["verify"] else check
+                    back = d.get("rollback", "").strip() if not ok and not cut_short else ""
+                    done = d["done"] and (ok or not todo)
+                    if stuck or cut_short or ok and done or todo or fix_tests or check or back or left <= 0 and not mend or not self.inbox.empty() or self.side:
+                        break
+                    stuck = P.stuck(d, ok, left > 0, mend, hands)
+                    self.log("step", "nothing would come of that answer, so it's asked once more")
             except RunFailed as e:
                 self.log("warn", f"not approved, because the final check could not run: {e}")
                 complete = False
@@ -2299,29 +2311,26 @@ class Orchestrator(Leads, Hiring, Mainline):
             if d.get("found") and s.get("qa"):
                 s["qa"]["found"] = d["found"]
                 self.log("qa", "what becomes of these problems:\n" + P.becomes(d["found"]))
-            if d["fix_tests"].strip() and not ok and s["integration"] and test_fixes < TEST_FIXES and not cut_short:
-                test_fixes += 1
-                s["integration"]["fix"] = d["fix_tests"]
-                self.log("test", f"correcting the integration tests: {d['fix_tests']}")
-                if d["done"] or left <= 0 or not d.get("tasks") and not d.get("tell"):
-                    continue  # else that happens after the follow-up
-            check = d.get("fix_check", "").strip()
-            if check and not ok and check != s["plan"]["verify"] and s["plan"]["verify"] and \
-                    not self.cfg.project["verify"] and test_fixes < TEST_FIXES and not cut_short:
-                test_fixes += 1
+            if fix_tests:
+                s["integration"]["fix"] = fix_tests
+                self.log("test", f"correcting the integration tests: {fix_tests}")
+            if check:
                 s["plan"]["verify"] = check
                 s["clean"].pop("verify", None)
                 self.log("test", f"correcting the project check: {check}")
-                continue
-            if (back := d.get("rollback", "").strip()) and not ok and not cut_short:
+            if fix_tests or check:
+                test_fixes += 1
+                if done or not todo:
+                    continue  # else they're tried after the follow-up
+            if back:
                 try:
                     self.go_back(self.find_version(back))
                 except (ValueError, g.GitError) as e:
                     self.log("warn", f"nothing was undone: {e}")
                 else:
-                    if not d.get("tasks") and not d.get("tell") or left <= 0:
+                    if not todo:
                         continue  # so check what's there now
-            if d["done"] or not d.get("tasks") and not d.get("tell") or left <= 0:
+            if done or not todo:
                 waits = [] if self.head() else [f"the {self.called(i)} says: {why}" for i, why in unready.items()]  # equals all have to agree
                 if ok and d["done"] and waits:
                     s["result"] += "\n\nThis hasn't landed, because not every orchestrator is ready: " + "; ".join(waits)

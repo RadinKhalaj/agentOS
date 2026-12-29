@@ -1,0 +1,149 @@
+{
+ "task": "links",
+ "n": 1,
+ "agent": {
+  "name": "claude-haiku-5-5",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "cli": "claude"
+ },
+ "may_use": [
+  "claude-haiku-5-5"
+ ],
+ "shut_off": true,
+ "at_once": 2,
+ "versions": {
+  "agentos": "0.18.0",
+  "commit": "c57e99c3f597f864455ddb13e6a0c7f300cd20a3",
+  "changed": false,
+  "cli": "2.1.358 (Claude Code)",
+  "python": "3.13.18",
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39"
+ },
+ "begun": "2026-12-29T15:13:39+00:00",
+ "team": {
+  "status": "partial",
+  "landed": "when told to",
+  "seconds": 1652.2298,
+  "cost": 0.5743,
+  "tokens": 403074,
+  "turns": 22,
+  "leading": 0.4715,
+  "agents": 3,
+  "tasks": [
+   {
+    "title": "Data layer (store.py)",
+    "status": "done",
+    "again": 0
+   },
+   {
+    "title": "HTTP service (server.py)",
+    "status": "done",
+    "again": 0
+   },
+   {
+    "title": "Command-line tool (links.py)",
+    "status": "done",
+    "again": 0
+   }
+  ],
+  "rounds": 0,
+  "error": "",
+  "used": {
+   "new": 230,
+   "cached": 5788199,
+   "saved": 774928,
+   "written": 402844
+  },
+  "odd": []
+ },
+ "one": {
+  "seconds": 167.8442,
+  "cost": 0.0345,
+  "tokens": 40046,
+  "used": {
+   "new": 24,
+   "cached": 596107,
+   "saved": 42397,
+   "written": 40022
+  }
+ },
+ "kept": {
+  "seconds": 408.3804,
+  "cost": 0.2632,
+  "tokens": 100217,
+  "used": {
+   "new": 70,
+   "cached": 2982610,
+   "saved": 116580,
+   "written": 100147
+  },
+  "odd": [
+   "Bash: {\"command\": \"cd /tmp && D=$(mktemp -d) && P=$(python3 -c 'import socket;s=socket.socket();s.bind((\\\"127.0.0.1\\\",0));print(s.getsockname()[1]);s.close()') && python3 /mnt/project/server.py --port $P --data $D/x & sleep 0.5; curl -s -i -X POST localhost:$P/api/links -H 'Content-Type: application"
+  ],
+  "goes": [
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0345,
+    "tokens": 40046,
+    "seconds": 167.8442,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0199,
+    "tokens": 20428,
+    "seconds": 84.188,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0979,
+    "tokens": 23066,
+    "seconds": 90.4011,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0537,
+    "tokens": 6228,
+    "seconds": 29.9797,
+    "changed": false
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0572,
+    "tokens": 10449,
+    "seconds": 35.9674,
+    "changed": false
+   }
+  ]
+ },
+ "score": {
+  "one": {
+   "passed": 26,
+   "of": 26,
+   "wrong": {}
+  },
+  "kept": {
+   "passed": 26,
+   "of": 26,
+   "wrong": {}
+  },
+  "team": {
+   "passed": 26,
+   "of": 26,
+   "wrong": {}
+  }
+ }
+}

@@ -24,7 +24,8 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -34,7 +35,7 @@ from agentos import app as desktop
 from agentos import orchestrator as O
 from agentos import prompts as P
 from agentos import adapters, audit, booth, coach, faults, files, hackathon, health, hiring, history, leads, lend, machines, maintain, notices, packs, panes, pulls, push, qr, rehearse, sandbox, server, share, simulate, system, viewer
-from agentos.adapters import ADAPTERS, Turn, extract_json, run_agent, run_shell
+from agentos.adapters import ADAPTERS, Turn, emptied, extract_json, run_agent, run_shell
 from agentos import cli
 from agentos.cli import minutes
 from agentos.gate import pushed
@@ -2514,6 +2515,33 @@ class ReviewGateTests(Base):
             orch.cfg.project["verify"] = mine
             self.assertEqual(self.go(orch)["status"], status)
 
+    def test_nothing_to_correct_is_not_a_correction(self):
+        later = {**DONE, "done": False, "fix_tests": '""', "fix_check": "(empty)", "rollback": "None", "tasks": [task("b", "SH: echo 1 > b.txt")]}
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), verify="test -f b.txt")], final=[later, DONE])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["plan"]["verify"], [t["status"] for t in s["tasks"]]), ("done", "test -f b.txt", ["done", "done"]))
+
+    def test_a_corrected_check_does_not_lose_the_work_that_is_left(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), verify="test -f c.txt")],
+                     final=[{**DONE, "done": False, "fix_check": "test -f b.txt", "tasks": [task("b", "SH: echo 1 > b.txt")]}, DONE])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["round"], s["plan"]["verify"], [t["id"] for t in s["tasks"]]), ("done", 1, "test -f b.txt", ["a", "b"]))
+
+    def test_an_answer_that_leads_nowhere_is_asked_once_more(self):
+        asked = lambda: [c["prompt"].partition("# Your last answer")[2] for c in self.calls() if "Every task has finished or stopped" in c["prompt"]]
+        for n, (verify, first, why) in enumerate((("", {"done": False}, "not done, but gave nobody anything to do"), ("test -f more1.txt", {}, "done, although the checks above fail"), ("", {"done": False}, ""))):
+            for f in [f for kind in ("call", "plan", "final") for f in self.fake.glob(f"{kind}.*")]:
+                f.unlink()
+            repair = [{**DONE, "done": False, "tasks": [task("b", f"SH: echo 1 > more{n}.txt")]}, DONE] if why else []
+            self.replies(plan=[plan(task("a", f"SH: echo 1 > a{n}.txt"), verify=verify)], final=[{**DONE, **first, "summary": "the rest will come later"}, *repair])
+            s = self.go(self.make())
+            if why:
+                self.assertEqual((s["status"], [t["id"] for t in s["tasks"]], [bool(x) for x in asked()]), ("done", ["a", "b"], [False, True, False]))
+                for text in (why, "add the tasks", "the rest will come later"):
+                    self.assertIn(text, asked()[1])
+            else:  # but not for ever
+                self.assertEqual((s["status"], len(asked())), ("partial", 2))
+
     def test_integration_tests_guard_the_combined_result(self):
         two = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
         for script, status in (("test -f a.txt && test -f b.txt", "done"), ("false", "partial")):
@@ -3475,13 +3503,43 @@ class AdapterTests(Base):
                            (faults.CRASH, "Segmentation fault"), (faults.CRASH, "FileNotFoundError: no such file")):
             self.assertEqual(faults.classify(text), kind, text)
         for text, wait in (("Try again in 20 minutes", 1200), ("retry after 30s", 30), ("resets in 2h 5m", 7500), ("limit reached", None),
-                           ("rate limited. Please retry in 1.5 hours", 5400)):
+                           ("rate limited. Please retry in 1.5 hours", 5400), ("Your quota will reset after 1h2m3s.", 3723), ("It resets on a Monday", None), ("resets 14:75pm", None), ("resets Foo 3, 9am", None)):
             self.assertEqual(faults.fault(text, kind=faults.LIMITED).wait, wait, text)
         self.assertAlmostEqual(faults.wait_time(f"usage limit reached|{int(time.time()) + 600}"), 600, delta=5)
+
+    def test_when_a_limit_is_back(self):
+        utc, here = timezone.utc, None
+        for now, text, wait in (((2026, 12, 29, 15, 53, 30, 0, utc), "You've hit your 5-hour limit \u00b7 resets 4:50pm (UTC)", 56.5), ((2026, 12, 29, 23, 30, 0, 0, utc), "Your limit will reset at 2am (UTC).", 150),
+                                ((2026, 12, 29, 16, 50, 20, 0, utc), "resets 4:50pm (UTC)", 0), ((2026, 12, 29, 9, 0, 0, 0, utc), "You've hit your weekly limit \u00b7 resets Jan 2, 9am (UTC)", 4 * 24 * 60),
+                                ((2026, 12, 29, 9, 0, 0, 0, utc), "resets Jan 2, 2027, 12:30pm (UTC)", 4 * 24 * 60 + 210), ((2026, 6, 1, 23, 0, 0, 0, here), "You've hit your usage limit. Try again at 12:05 AM.", 65),
+                                ((2026, 6, 1, 9, 0, 0, 0, here), "or try again at Jun 2nd, 2026 9:00 AM.", 24 * 60), ((2026, 6, 1, 9, 0, 0, 0, here), "Access resets at 9:30\u202fAM GMT+1.", 30),
+                                ((2026, 6, 1, 9, 0, 0, 0, here), "resets 9:30am (Nowhere/Atall)", 30)):
+            class Clock(datetime):
+                @classmethod
+                def now(cls, zone=None):
+                    return cls(*now)
+            with mock.patch.object(faults, "datetime", Clock):
+                self.assertEqual(faults.wait_time(text), wait * 60, text)
+        try:
+            place = faults.ZoneInfo("Asia/Tokyo")
+        except LookupError:
+            return  # Windows knows no places
+        there = datetime.now(place) + timedelta(hours=3)
+        self.assertAlmostEqual(faults.wait_time(f"resets {there:%I:%M%p} (Asia/Tokyo)".replace(" 0", " ")), 3 * 3600, delta=61)
 
     def test_extract_json(self):
         self.assertEqual(extract_json('Sure {x}:\n```json\n{"a": {"b": 1}}\n```'), {"a": {"b": 1}})
         self.assertIsNone(extract_json("nope {"))
+
+    def test_empty_is_empty_however_it_is_written(self):
+        for said in ('""', "''", " “” ", "``", "(empty)", "Empty", "None", '"none"', "N/A", "null", "Nothing.", None):
+            got = emptied({**DONE, "fix_tests": said, "rollback": said}, P.FINAL)
+            self.assertEqual((got["fix_tests"], got["rollback"]), ("", ""), said)
+        for said in ("npm test", "none of the tests can run", 'echo ""', "nothing.py", "", "true"):
+            self.assertEqual(emptied({"fix_check": said}, P.FINAL), {"fix_check": said})
+        self.assertEqual(emptied({"talk_with": ["none"], "feedback": "None"}, P.REVIEW), {"talk_with": [], "feedback": "None"})
+        got = emptied({"head": "none", "tasks": [task("a", "x", verify='""')], "team": []}, P.leading(P.PLAN, ["opus"]))
+        self.assertEqual((got["head"], got["tasks"][0]["verify"], got["team"]), ("none", "", []))
 
 
 class CommandLineTests(Base):
@@ -6300,6 +6358,20 @@ class HiddenTests(Benchmark):
                 if task.name in self.OWN and i % 15 == 3 and len(change) == 3:
                     self.assertTrue(any(self.hidden.grade(task, work).values()), change)
 
+    def test_no_two_servers_get_the_same_port(self):
+        with mock.patch.object(self.hidden, "PORTS", range(23100, 23108, 2)), socket.socket() as other, ThreadPoolExecutor(1) as pool:
+            other.bind(("127.0.0.1", 23104))
+            ports, holds = zip(*(self.hidden.own_port() for _ in range(3)))
+            self.assertEqual({*ports}, {23100, 23102, 23106})
+            later = pool.submit(self.hidden.own_port)
+            time.sleep(0.3)
+            self.assertFalse(later.done())
+            holds[1].close()
+            port, hold = later.result(20)
+            self.assertEqual(port, ports[1])
+            for h in (*holds, hold):
+                h.close()
+
     def test_every_hidden_test_quotes_what_it_is_about(self):
         for path in self.bench.TASKS.iterdir():
             module = self.hidden.load(path)
@@ -6379,19 +6451,33 @@ class BenchmarkTests(Benchmark):
             side = self.sides.Side(self.tmp / "side", self.bench.TASKS / "split", self.sides.kit(self.tmp / "kit"), self.sides.who("sonnet"))
         self.assertEqual((side.project / "STANDARD.md").read_text("utf-8"), "Every rule.\n")
         self.assertEqual([*side.files()], ["SPEC.md"])  # it isn't their work, so it isn't kept
-        with self.assertRaisesRegex(self.sides.CutOff, "limited"):
+        with self.assertRaisesRegex(self.sides.CutOff, "limited") as gone:
             side.go("Do it")
-        tries = []
+        self.assertEqual(gone.exception.back, 3 * 3600)
+        cut = lambda kind, said, times: [self.sides.CutOff(kind, said)] * times
+        for name, happens, code, waits, says, more in (
+                ("outage", [*cut("network", "gone", 2), None], 0, [60, 120], "", ()), ("limit", [*cut("limited", "Try again in 2 hours", 5), None], 0, [7200] * 5, "goes on in 120 min", ()),
+                ("both", [*cut("network", "gone", 2), *cut("limited", "Try again in 2 hours", 1), *cut("network", "gone", 2), None], 0, [60, 120, 7200, 60, 120], "", ()),
+                ("login", cut("auth", "Log in", 3), 1, [60, 120], "the same match was cut off three times", ()), ("week", cut("limited", "Try again in 3 days", 1), 1, [], "the limit is only back in 72 hours", ()),
+                ("late", cut("limited", "Try again in 2 hours", 1), 0, [], "Time's up, with 1 still to do", ("--minutes", "90"))):
+            waited = []
+            with self.subTest(name), mock.patch.object(self.bench, "match", side_effect=happens) as match, mock.patch.object(self.bench, "kit", lambda path: path), mock.patch.object(self.bench, "wait", lambda stop, s: waited.append(s)):
+                got, said = self.bench_("run", name, "--agent", "sonnet", "--tasks", "split", "--times", "1", "--open", "--folder", self.tmp / "place", *more)
+                self.assertEqual((got, waited, match.call_count), (code, waits, len(happens)), said)
+                self.assertIn(says, said)
+                kinds = [json.loads(x)["why"] for x in (self.tmp / "results" / name / "cut-off.jsonl").read_text().splitlines()]
+                self.assertEqual(kinds, [x.kind for x in happens if x])
 
-        def match(out, name, n, *more):
-            tries.append(name)
-            if len(tries) < 3:
-                raise self.sides.CutOff("limited: come back later")
-        with mock.patch.object(self.bench, "match", match), mock.patch.object(self.bench, "kit", lambda path: path), mock.patch.object(self.bench.time, "sleep"):
-            self.assertEqual(self.bench_("run", "cut", "--agent", "sonnet", "--tasks", "split", "--times", "1", "--open", "--folder", self.tmp / "place")[0], 0)
-            self.assertEqual((len(tries), len((self.tmp / "results" / "cut" / "cut-off.jsonl").read_text().splitlines())), (3, 2))
-            with mock.patch.object(self.bench, "match", side_effect=self.sides.CutOff("auth: log in")):
-                self.assertEqual(self.bench_("run", "cut", "--agent", "sonnet", "--tasks", "split", "--times", "2", "--open", "--folder", self.tmp / "place")[0], 1)
+    def test_waiting_for_a_limit_is_not_working_time(self):
+        side = self.sides.Side(self.tmp / "side", self.bench.TASKS / "split", self.sides.kit(self.tmp / "kit"), self.sides.who("sonnet"))
+        self.assertIsNone(side.run("-c", "import time; time.sleep(30)", minutes=0.02)[0])
+        log, now = side.project / ".agentos" / "runs" / "x" / "events.jsonl", time.time()
+        log.parent.mkdir(parents=True)
+        log.write_text("".join(json.dumps({"t": now + t, "text": "it rests", **more}) + "\n" for t, more in ((-100, {"rest": 60}), (-90, {"rest": 60}), (-20, {}), (-1, {"rest": 600}))) + '{"t": 1, "rest": 5')
+        self.assertAlmostEqual(side.rested(), 71, delta=3)
+        code, _, seconds = side.run("-c", "import time; time.sleep(3)", minutes=0.02)  # it has rested all the time
+        self.assertEqual(code, 0)
+        self.assertLess(seconds, 0)
 
     def test_what_is_finished_is_kept(self):
         did, good = [], {"split.py": (self.bench.TASKS / "split" / "reference" / "split.py").read_bytes()}
@@ -6403,11 +6489,11 @@ class BenchmarkTests(Benchmark):
         def by_one(name, side, team):
             did.append("one")
             if did.count("one") == 1:
-                raise self.sides.CutOff("network: gone")
+                raise self.sides.CutOff("network", "gone")
             self.assertEqual(team, {"cost": 1.0})
             return {"one": {"cost": 0.1}, "kept": {"cost": 1.0}}, {"one": {}, "kept": good}
         argv, out = ("run", "half", "--agent", "sonnet", "--tasks", "split", "--times", "1", "--open", "--folder", self.tmp / "place"), self.tmp / "results" / "half"
-        with mock.patch.multiple(self.bench, by_team=by_team, by_one=by_one):
+        with mock.patch.multiple(self.bench, by_team=by_team, by_one=by_one, PAUSE=0):
             code, said = self.bench_(*argv, "--minutes", "0.00001")
             self.assertEqual((code, did), (0, []))
             self.assertIn("Time's up, with 1 still to do", said)

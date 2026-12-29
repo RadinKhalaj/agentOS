@@ -47,8 +47,8 @@ _DECISIONS = {"type": "array", "description": "choices that others have to build
               "interfaces, dependencies. Not details. To change an earlier one, use exactly its title",
               "items": _obj(title={"type": "string", "description": "what it is about, in a few words"}, decision=_S,
                             why={"type": "string", "description": "the reason, and what was turned down"})}
-_READINGS = {**_DECISIONS, "description": "how to read a point that the user's words leave open, if you had to decide that here. Everyone sticks to it from now on, you too. "
-             "To change an earlier one, use exactly its title. Usually none"}
+_READINGS = {**_DECISIONS, "description": "how to read a point that the user's words leave open, if you had to decide that here because something has to change for it, or others build on it. Not how "
+             "the work happens to do something. Everyone sticks to it from now on, you too. To change an earlier one, use exactly its title. Usually none"}
 _ALLOW = {**_LIST, "description": "only if the user says which models may be used or that some may not, for example 'only astra and opus' or 'no fable': the names of "
           "all that may be used from now on, for everything. Else empty"}
 _EFFORTS = {"type": "array", "description": "only if the user says how hard a model should think, whoever runs on it, for example 'opus at max effort' or 'nobody has to think hard': which models, "
@@ -1242,7 +1242,7 @@ see, one rule at a time: many of those find more than a few long ones that have 
 wrong, and finding out which is the point.
 - Cover the main path, then the edges that apply: empty, missing, zero, one, many, very long, unicode; boundaries and \
 off-by-one; invalid and hostile input; error paths and cleanup; doing it twice, out of order or concurrently; state \
-that must survive a restart.
+that must survive a restart. Leave out what nobody would ever do, like numbers with thousands of digits.
 - Only assert what the user's words, the conventions or plain correctness settles. Don't fail work over a choice nobody specified.
 - Use the project's own test setup if it has one, else what ships with the language. No new dependencies.
 - Tests must be deterministic, offline and quick, use temporary directories, exit by themselves and stop anything \
@@ -1441,8 +1441,19 @@ If nothing is, return an empty text.
 - Never mention AI tools, agents or this process."""
 
 
-def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="", went="", lessons=(), event="", parts="", leads=False, hands=True, asks="", again=False) -> str:
-    """`leads` for a lead orchestrator of others, `hands` if it has agents of its own, `asks` how it gets more, and `again` if there has been a follow-up round."""
+def stuck(d, ok, more, mend, hands) -> str:
+    """For an orchestrator whose final answer, `d`, would end the run without anything having come of it. `more` if there can be a follow-up, and `mend` if its tests can still be corrected."""
+    ways = ["add the tasks that repair it" if hands else "say in `tell` who has to do what"] if more else []
+    if mend:
+        ways.append("if the failing tests or the check command ask for what nobody needs, or are wrong themselves, correct them with fix_tests or fix_check")
+    if ok:
+        ways.append("if what is left can stay as it is, set done to true")
+    return (f"You have just answered this, but nothing would come of it: you said that it's {'done, although the checks above fail, and AgentOS lands nothing that fails its checks' if d['done'] else 'not done, but gave nobody anything to do'}. "
+            f"There is no later chance: the run would end here. So decide it now: {'; or '.join(ways)}.\n\nWhat you said:\n{d['summary']}\n{becomes(d.get('found') or ())}")
+
+
+def final(goal, conventions, team, tasks, agents, verified, minutes, rounds_left, size=0, versions="", went="", lessons=(), event="", parts="", leads=False, hands=True, asks="", again=False, stuck="") -> str:
+    """`leads` for a lead orchestrator of others, `hands` if it has agents of its own, `asks` how it gets more, `again` if there has been a follow-up round, and `stuck` if nothing would come of its last answer."""
     back = f"""
 # Versions you can go back to
 Each passed its own checks when it was merged. Going back undoes every task merged after it.
@@ -1483,11 +1494,11 @@ You have read-only tools on purpose; the results above are real, from commands A
 - If something important is missing or broken, set done to false and {more}.
 - A follow-up takes minutes and costs money. So it's for what the user asked for or would run into. It's not for polish, not for input that nobody would ever give it, like numbers with thousands of digits, and not because something breaks a rule that only you made.
 - If the integration tests are what's wrong, explain in fix_tests. Agents can't change those: AgentOS puts them back before every run.
-- If the project check command is what's wrong, not the code, put a corrected one in fix_check and {none}: it is run before you decide again.
+- If the project check command is what's wrong, not the code, put a corrected one in fix_check. If that's all there is, {none}: it is run before you decide again.
 - Where the user's words leave a point open, any sensible way of building it is fine. {OPEN}
 - Linter findings, untested lines and vulnerable dependencies are yours to weigh: follow up on the ones that matter for this goal.
 - {OURS}
-- In `lessons`, keep only what would have prevented real trouble here and is likely to come up again in this project; if it went well, give none.{rules}"""
+- In `lessons`, keep only what would have prevented real trouble here and is likely to come up again in this project; if it went well, give none.{rules}{_part("Your last answer", stuck)}"""
 
 
 def steer(goal, conventions, team, tasks, agents, message, minutes, size=0, barred=(), event="", who="orchestrator", sender="", everyone=False, more=False, leads=False, hands=True, alone=True, chair=True,

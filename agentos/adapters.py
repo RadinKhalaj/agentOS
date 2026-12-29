@@ -466,6 +466,25 @@ def missing_keys(data, schema: dict) -> list[str]:
     return [k for k in schema["required"] if k not in data]
 
 
+_QUOTES = re.compile("[\"'`\u201c\u201d\u2018\u2019]+")
+_NOTHING = re.compile("[\"'`(<\\[]*(empty( string)?|none|null|n/a|nothing|not applicable)[\"'`)>\\]]*\\.?", re.I)
+
+
+def emptied(data, schema: dict, about: str = ""):
+    """Told to leave something empty, some models write "" or (empty) there. Taken by its word, that would be a command to run or a correction to make."""
+    about = schema.get("description") or about
+    if isinstance(data, dict):
+        inner = schema.get("properties") or {}
+        return {k: emptied(v, inner.get(k) or {}) for k, v in data.items()}
+    if isinstance(data, list):
+        return [x for v in data if (x := emptied(v, schema.get("items") or {}, about)) != ""]
+    if data is None and schema.get("type") == "string":
+        return ""
+    if isinstance(data, str) and (_QUOTES.fullmatch(data.strip()) or "empty" in about.lower() and '"none"' not in about and _NOTHING.fullmatch(data.strip())):
+        return ""
+    return data
+
+
 async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
     """Run a process in its own group. Returns (exit code or None on timeout, stderr tail). Without `stdin` its input
     stays open with nothing in it: many dev servers end when that closes.
@@ -611,6 +630,7 @@ async def run_agent(agent: Agent, turn: Turn, emit: Emit) -> Result:
             r.data = extract_json(r.text)
         if gone := missing_keys(r.data, turn.schema):
             return r.fail(f"reply was not the JSON asked for (missing {', '.join(gone)})", cli, faults.REPLY, code)
+        r.data = emptied(r.data, turn.schema)
     r.ok = True
     return r
 

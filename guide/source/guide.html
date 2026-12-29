@@ -789,7 +789,7 @@ agentos maintain --every week --day Sunday</pre><p>A team fixes what was found, 
 <section class="page" id="wrong" data-chapter data-title="When something goes wrong" data-about="What you see, and what to do about it">
   <header><h1>When something goes wrong</h1><p class="lead">Most of it sorts itself out: another agent takes over, or the task gets a fresh start. This is for the rest.</p></header>
   <table><tr><th style="width: 62mm">What you see</th><th>What to do</th></tr>
-    <tr><td>An agent stopped because its plan's limit is used up</td><td>Nothing. Another one takes over, and this one is asked again later. If it happens all the time, add accounts: <a class="at" href="#accounts"></a>.</td></tr>
+    <tr><td>An agent stopped because its plan's limit is used up</td><td>Nothing. Another one takes over, and this one is asked again when its limit is back. If there's nobody else, the run waits for that. If it happens all the time, add accounts: <a class="at" href="#accounts"></a>.</td></tr>
     <tr><td>An agent isn't logged in</td><td>Sign in with its own tool, or add a key with <code>agentos keys add</code>. Then try <code>agentos doctor --ping</code>.</td></tr>
     <tr><td>A task is sent back again and again</td><td>Read the review. If the task is too big, say what can be left out. If the agent is too weak, click it and choose a stronger model. If the test is wrong, say so.</td></tr>
     <tr><td>“Finished with gaps”</td><td>Read what is missing, then <code>agentos land</code> or <code>agentos resume</code>. See <a class="at" href="#approve"></a>.</td></tr>

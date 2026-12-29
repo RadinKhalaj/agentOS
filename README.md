@@ -660,7 +660,8 @@ Set `check_pushes = false` to turn it off.
 
 ## What happens when things go wrong
 
-- **An agent hits a rate limit, crashes or times out:** another model takes over the role and its partial work.
+- **An agent hits a rate limit, crashes or times out:** another model takes over the role and its partial work. When Claude Code or Codex say at what time a used-up limit is back, that's when the
+  agent is asked again. If there's nobody else, the run waits until then and goes on by itself.
 - **A check, test or review fails:** the task goes back to the same agent with the feedback, twice at most.
 - **Two agents touch the same lines:** the later one resolves the conflict. When the result passes its tests and the review, you see
   how it was resolved and decide whether it's merged. The others work on meanwhile. With `--yes` or `conflicts = "auto"` you aren't asked.

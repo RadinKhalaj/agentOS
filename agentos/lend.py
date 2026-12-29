@@ -334,9 +334,11 @@ class Helpers:
                 return r.fail(f"its files couldn't be used: {e}", cli, faults.CRASH)
         if not d.get("ok"):
             return r.fail(str(d.get("error") or "it failed")[:2000], cli, d["kind"] if d.get("kind") in faults.ADVICE else "")
-        from .adapters import missing_keys
-        if turn.schema and missing_keys(r.data, turn.schema):
-            return r.fail("reply was not the JSON asked for", cli, faults.REPLY)
+        from .adapters import emptied, missing_keys
+        if turn.schema:
+            if missing_keys(r.data, turn.schema):
+                return r.fail("reply was not the JSON asked for", cli, faults.REPLY)
+            r.data = emptied(r.data, turn.schema)
         r.ok = True
         return r
 

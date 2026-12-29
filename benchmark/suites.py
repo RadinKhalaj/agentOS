@@ -28,6 +28,8 @@ SUITES = {
                  "3b417f64c03adb4c1e196157633fdc3e019a421fb2b43216f2097a163122f966"),
     "mustache": (GO + "mustache/spec/@v/v1.4.3.zip",
                  "5cf055598d1695ecdf5c081a04b1e805f20dec172ae82b3e491c0253ab0b3b4e"),
+    "jsonpath": (GO + "jsonpath-standard/jsonpath-compliance-test-suite/@v/v0.0.0-20261013211032-20ebdcce5008.zip",
+                 "f109cb345b7851863532dc21356d9988b55575e5c213c72020db45cce16cbe71"),
     # What the standards say. That of commonmark and mustache comes with their tests.
     "toml-text": (RAW + "toml-lang/toml/8eae5e1c005bc5836098505f85a7aa06568999dd/toml.md",
                   "db2ee7bd0bd4145cf9621313f0cfaa42977bb17da7d176b09a1b866f2b8b5ffa"),
@@ -37,6 +39,12 @@ SUITES = {
                               "dcba094c316c17922cb95cc36affc53b9d9521139bfd5a3afdd1cc810ab39773"),
     "jmespath-text": (RAW + "jmespath/jmespath.site/e7e6d36d7723cd212c58434ef56b64f97d170fd1/docs/specification.rst",
                       "f7b45c9d53998a1da53e86e8be9078ccc2b2c453c820470276d4ef5c19a1cc67"),
+    "jsonpath-text": (RAW + "ietf-wg-jsonpath/draft-ietf-jsonpath-base/d6c8d7be0d7146e9db9b3db0d382ba53ede48a93/draft-ietf-jsonpath-base.md",
+                      "05233e0831f5e16cbf9f996817a548121be223a6aad105eb05464ba921d21ea1"),
+    "iregexp-text": (RAW + "ietf-wg-jsonpath/iregexp/edceaa5ea0c433bd3bdcbd1ddeb6a2d82d09cd25/draft-ietf-jsonpath-iregexp.md",
+                     "72c7cb44c64b6bf0d125498c2e7a7c630cfbea435bc50a4c05f0df020c749148"),
+    "iregexp-abnf": (RAW + "ietf-wg-jsonpath/iregexp/edceaa5ea0c433bd3bdcbd1ddeb6a2d82d09cd25/iregexp.abnf",
+                     "9f213731546f3ca8ae4c6342a9c2e046118c83c9685b79944f4fa80236e62048"),
 }
 
 

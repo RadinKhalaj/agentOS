@@ -8,6 +8,7 @@ import json
 import math
 import os
 import queue
+import secrets
 import shutil
 import signal
 import socket
@@ -21,6 +22,7 @@ from pathlib import Path
 
 AT_ONCE = 6
 CROWD = 5  # requests at the same time: more than that, and a server with Python's usual settings turns some away, depending on luck
+PORTS = range(20000, 32000, 2)  # below the ones that systems give to whoever asks for any
 MOST, ALL = 3 << 30, 6 << 30  # bytes of memory for one program, and for all of them together
 GREEDY = "it takes too much memory"
 
@@ -146,17 +148,34 @@ class Reply:
             raise Wrong(f"{self.status} with something that isn't JSON: {short(self.body[:200])}") from None
 
 
+def own_port() -> tuple[int, socket.socket]:
+    """A port that no other test gets at the same moment, in this program or in another one: it belongs to whoever holds the one after it.
+    If a free one is just looked for, two servers may get the same, and then a test talks to somebody else's."""
+    for _ in range(3000):
+        port, hold = secrets.choice(PORTS), socket.socket()
+        try:
+            hold.bind(("127.0.0.1", port + 1))
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", port))
+            return port, hold
+        except OSError:
+            hold.close()
+            time.sleep(0.01)
+    raise RuntimeError("there's no free port")
+
+
 class Server:
     """A program that listens on a port, started the way its spec says."""
 
-    def __init__(self, argv: list[str], cwd: Path, env: dict, log: Path, port: int):
-        self.port, self.log = port, log
+    def __init__(self, argv: list[str], cwd: Path, env: dict, log: Path):
+        self.port, self.hold = own_port()
+        argv = [a.replace("{port}", str(self.port)) for a in argv]
         with log.open("ab") as f:
             self.proc = start(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f)
         end = time.monotonic() + 15
         while True:
             try:
-                socket.create_connection(("127.0.0.1", port), 1).close()
+                socket.create_connection(("127.0.0.1", self.port), 1).close()
                 return
             except OSError:
                 if self.proc.poll() is not None or time.monotonic() > end:
@@ -179,6 +198,7 @@ class Server:
 
     def kill(self) -> None:
         stop(self.proc)
+        self.hold.close()
 
 
 class Trial:
@@ -208,18 +228,8 @@ class Trial:
 
     def serve(self, *argv, env: dict | None = None) -> Server:
         """Starts `python3 ARGV`, with {port} filled in."""
-        for again in range(3):
-            with socket.socket() as s:
-                s.bind(("127.0.0.1", 0))
-                port = s.getsockname()[1]
-            try:
-                one = Server([self.python, *(str(a).replace("{port}", str(port)) for a in argv)], self.work, {**self.env, **(env or {})}, self.tmp / f"server-{len(self.servers)}.log", port)
-            except Wrong as e:
-                if again < 2 and "in use" in str(e):  # someone else was quicker
-                    continue
-                raise
-            self.servers.append(one)
-            return one
+        self.servers.append(Server([self.python, *map(str, argv)], self.work, {**self.env, **(env or {})}, self.tmp / f"server-{len(self.servers)}.log"))
+        return self.servers[-1]
 
     def close(self) -> None:
         for s in self.servers:

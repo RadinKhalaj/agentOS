@@ -38,6 +38,8 @@ from agentos import __version__, system  # noqa: E402
 
 TASKS, RESULTS = HERE / "tasks", HERE / "results"
 MOST = 40  # goes of one agent, whatever is left to spend
+PAUSE = 60  # seconds after an outage, and twice that if the next try fails as well
+LONGEST = 6 * 3600  # to wait for a plan's limit
 SIDES = ("one", "kept", "team")
 talking, saving = threading.Lock(), threading.RLock()
 
@@ -161,6 +163,10 @@ def match(out: Path, task: str, n: int, a, args, tools: Path, facts: dict) -> No
     say(f"{name}: " + ", ".join(f"{report.NAMES[s]} {record['score'][s]['passed']} of {record['score'][s]['of']}" for s in SIDES))
 
 
+def wait(stop: threading.Event, seconds: float) -> None:
+    stop.wait(seconds)
+
+
 def run(args) -> int:
     a, out = who(args.agent, args.effort), RESULTS / args.name
     if not a.resolve_cli():
@@ -189,12 +195,11 @@ def run(args) -> int:
                           "cli": subprocess.run(system.resolve([a.resolve_cli(), "--version"]), stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()[:60], "python": platform.python_version(), "system": platform.platform()}}
     todo = [(task, n) for n in range(1, args.times + 1) for task in chosen if not (out / f"{task}-{n}.json").exists()]
     say(f"{len(todo)} matches to go, {args.at_once} at once, with {a.model}{f' at {a.effort} effort' if a.effort else ''}")
-    stop, late = threading.Event(), []
+    stop, late, why = threading.Event(), [], []
 
     def one(what) -> None:
-        for again in range(3):
-            if stop.is_set():
-                return
+        tries = 0
+        while not stop.is_set():
             try:
                 return match(out, *what, a, args, tools, facts)
             except Later:
@@ -202,14 +207,22 @@ def run(args) -> int:
             except CutOff as e:
                 say(f"{what[0]}-{what[1]} was cut off and doesn't count: {e}")
                 with talking, (out / "cut-off.jsonl").open("a", encoding="utf-8", newline="\n") as f:
-                    f.write(json.dumps({"task": what[0], "n": what[1], "when": datetime.now(timezone.utc).isoformat(timespec="seconds"), "why": str(e)}) + "\n")
-                time.sleep(60 * again)
-        stop.set()
+                    f.write(json.dumps({"task": what[0], "n": what[1], "when": datetime.now(timezone.utc).isoformat(timespec="seconds"), "why": e.kind}) + "\n")
+                back = e.back or 0
+                tries = 0 if back > PAUSE else tries + 1  # a limit that says when it's back isn't an outage
+                if tries == 3 or back > LONGEST:
+                    why.append("the same match was cut off three times" if tries else f"the limit is only back in {back / 3600:.0f} hours")
+                    return stop.set()
+                if args.ends and time.monotonic() + back > args.ends:
+                    return late.append(what)
+                if back:
+                    say(f"{what[0]}-{what[1]} goes on in {back / 60:.0f} min, when the limit is back")
+                wait(stop, back + PAUSE * tries)
 
     with ThreadPoolExecutor(args.at_once) as pool:
         [*pool.map(one, todo)]
-    if stop.is_set():
-        print("Stopped, because the same match was cut off three times. The same command goes on where this ended.")
+    if why:
+        print(f"Stopped, because {why[0]}. The same command goes on where this ended.")
     if late:
         print(f"Time's up, with {len(late)} still to do. The same command goes on where this ended.")
     return int(stop.is_set())

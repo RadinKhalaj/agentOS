@@ -35,13 +35,13 @@ Everyone gets the same words:
 | sheet | A spreadsheet engine, with formulas, functions, copying and undo | 69 tests of our own |
 | backlog | A small existing program with 14 bugs and wishes | 50 tests of our own |
 
-Three more, `split`, `mustache` and `links`, are for practice. The measurement was tried out with them, and AgentOS could be improved with what they showed. They never count.
+Four more, `split`, `mustache`, `links` and `jsonpath`, are for practice. The measurement was tried out with them, and AgentOS could be improved with what they showed. They never count.
 
 The first four are judged only by tests that other people wrote. Everyone finds the text of the standard next to `SPEC.md`, so the rules can be looked up. CommonMark's comes without its examples, because
 those are the tests. A few cases may still be about something that the text leaves open. That's the same for everyone.
 
 Practice showed how much this matters. In the first three rounds there was no such text, and in the fourth the one for `mustache` still lacked a few sentences. Every solution made the same seven mistakes there,
-whoever built it, because nobody could have known better from what they had.
+whoever built it, because nobody could have known better from what they had. With those sentences, in the fifth round, four were left, and again the same four for everyone.
 
 For the others we wrote the tests, so there are three safeguards:
 
@@ -60,7 +60,8 @@ For the others we wrote the tests, so there are three safeguards:
 - What is judged is what's in the project folder at the end. If AgentOS doesn't bring its work into the branch by itself, we do what it says at the end, which is `agentos land`. How often that was necessary is
   in the results.
 - A test that fails is run a second time, so that a hiccup of the computer doesn't count.
-- What was cut off by an outage or a used-up limit is done again from the start, on either side, and the results say how often that was.
+- What was cut off by an outage or a used-up limit is done again from the start, on either side, and the results say how often that was. AgentOS waits by itself for a limit to come back and then goes on, like it
+  always does. That's fine here too, and the wait doesn't count as time it took.
 - Every match that was finished counts. None is left out, and nothing is done again because of how it came out.
 
 ## The rule
