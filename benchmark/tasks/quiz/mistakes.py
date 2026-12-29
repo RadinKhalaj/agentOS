@@ -72,6 +72,4 @@ CHANGES = [
      'pass'),
     ('server.py', '"ends": now + q["seconds"] * 1000, "answers"',
      '"ends": now + q["seconds"] * 1000 + 1, "answers"'),
-    ('server.py', 'request_queue_size, daemon_threads = 256, True',
-     'request_queue_size, daemon_threads = 5, True'),
 ]

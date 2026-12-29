@@ -10,9 +10,13 @@ PARTS = ("comments", "delimiters", "interpolation", "inverted", "partials", "sec
 
 
 def standard() -> str:
-    """What the standard says about each part. Its examples are the tests."""
-    have = suites.files("mustache")
-    return "\n".join(f"# {part.strip('~').replace('-', ' ').capitalize()}\n\n{json.loads(suites.text(have[f'specs/{part}.json']))['overview'].strip()}\n" for part in PARTS)
+    """What the standard says about each part, and the sentence that goes with each of its examples. Some rules are only there. The examples themselves are the tests."""
+    have, said = suites.files("mustache"), []
+    for part in PARTS:
+        d = json.loads(suites.text(have[f"specs/{part}.json"]))
+        about = dict.fromkeys(f"- {t['name']}: {' '.join(t['desc'].split())}" for t in d["tests"])
+        said.append("\n\n".join([f"# {part.strip('~').replace('-', ' ').capitalize()}", d["overview"].strip(), "What the examples show:", "\n".join(about)]) + "\n")
+    return "\n".join(said)
 
 
 def cases() -> list[dict]:

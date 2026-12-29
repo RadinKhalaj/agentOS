@@ -368,6 +368,11 @@ def changed(wt: Path, base: str) -> list[str]:
     return [f for f in git(wt, "diff", "--name-only", "--diff-filter=d", "-z", base, "HEAD").stdout.split("\0") if f]
 
 
+def same(wt: Path, sha: str, skip=()) -> bool:
+    """Whether the worktree's commit has the same files as `sha`, apart from those in `skip`."""
+    return git(wt, "diff", "--quiet", sha, "HEAD", "--", ".", *(f":(exclude,literal){p}" for p in skip), check=False).returncode == 0
+
+
 def tidy(name: str) -> str:
     """A path as git writes it, whatever slashes the model used."""
     return posixpath.normpath(name.strip().replace("\\", "/")) if name.strip() else ""

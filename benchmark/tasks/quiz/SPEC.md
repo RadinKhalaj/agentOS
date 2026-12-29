@@ -20,7 +20,7 @@ stay open while others are served.
   described), and then what the section says.
 - It's 401 `not_allowed` if a request needs a token and doesn't have the right one. A token that this game doesn't know is also 401 where none is needed.
 - Unknown fields in a body are ignored. Whole numbers are JSON numbers without a fraction: `3` is fine, `"3"`, `3.5` and `true` are `bad_request`.
-- Texts lose the spaces around them.
+- Texts lose the spaces around them. All ids are texts that the service makes up.
 
 ## Quizzes
 

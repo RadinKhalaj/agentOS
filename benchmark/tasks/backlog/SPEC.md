@@ -19,7 +19,7 @@ Commands that run at the same time must not lose anything. At every moment, the 
 "I had three books, removed the second one, added another, and now there are two with the number 3."
 
 A number is never given to another book, even if the last book was removed, or if adding it was taken back (see 11). In files where two books have the same number already, the
-later one gets the next number that's free.
+later one gets a new one, which is one more than the highest.
 
 ## 3. Sorting
 

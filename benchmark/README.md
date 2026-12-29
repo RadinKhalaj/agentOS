@@ -35,15 +35,21 @@ Everyone gets the same words:
 | sheet | A spreadsheet engine, with formulas, functions, copying and undo | 69 tests of our own |
 | backlog | A small existing program with 14 bugs and wishes | 50 tests of our own |
 
-Two more, `mustache` and `split`, are for practice. The measurement was tried out with them, and AgentOS could be improved with what they showed. They never count.
+Three more, `split`, `mustache` and `links`, are for practice. The measurement was tried out with them, and AgentOS could be improved with what they showed. They never count.
 
-The first four are judged only by tests that other people wrote. Everyone finds the text of the standard next to `SPEC.md`, so each rule that's tested can be looked up. CommonMark's comes without its
-examples, because those are the tests. (In the first three rounds of practice there was no such text. Then every solution of `mustache` made the same seven mistakes, all about one rule that nobody could have
-known from what they had.)
+The first four are judged only by tests that other people wrote. Everyone finds the text of the standard next to `SPEC.md`, so the rules can be looked up. CommonMark's comes without its examples, because
+those are the tests. A few cases may still be about something that the text leaves open. That's the same for everyone.
 
-For the others we wrote the tests, so there are two safeguards. Every test quotes the sentences of `SPEC.md` that it's about. And
-each task has a solution in `reference/` that passes all of them. We put 151 single mistakes into those solutions, one at a time. The tests notice 147. The other four are about things that the specs leave open.
-`bench.py mistakes` does it again.
+Practice showed how much this matters. In the first three rounds there was no such text, and in the fourth the one for `mustache` still lacked a few sentences. Every solution made the same seven mistakes there,
+whoever built it, because nobody could have known better from what they had.
+
+For the others we wrote the tests, so there are three safeguards:
+
+- Every test quotes the sentences of `SPEC.md` that it's about.
+- Before anything was measured, we compared every single check with these sentences once more, because practice had shown one that asked for something its text doesn't say. Whatever could also be read in
+  another way was taken out, or the text now says it plainly. That was the case in 19 places.
+- Each task has a solution in `reference/` that passes all of them. We put 150 single mistakes into those of the four tasks above, one at a time. The tests notice 146. The other four are about things that the specs leave
+  open. `bench.py mistakes` does it again.
 
 ## How it's kept fair
 

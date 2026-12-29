@@ -1,0 +1,129 @@
+{
+ "task": "split",
+ "n": 1,
+ "agent": {
+  "name": "claude-haiku-5-5",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "cli": "claude"
+ },
+ "may_use": [
+  "claude-haiku-5-5"
+ ],
+ "shut_off": true,
+ "at_once": 2,
+ "versions": {
+  "agentos": "0.18.0",
+  "commit": "db7f0c1adbad23f9bd191a2f5ac8dbeb0c002c8b",
+  "changed": false,
+  "cli": "2.1.358 (Claude Code)",
+  "python": "3.13.18",
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39"
+ },
+ "begun": "2026-12-29T14:25:42+00:00",
+ "team": {
+  "status": "done",
+  "landed": "by itself",
+  "seconds": 1480.8178,
+  "cost": 0.3499,
+  "tokens": 269216,
+  "turns": 22,
+  "leading": 0.2211,
+  "agents": 1,
+  "tasks": [
+   {
+    "title": "Build split.py and its tests",
+    "status": "done",
+    "again": 0
+   },
+   {
+    "title": "Fix ASCII stdout crash and extra-colon message",
+    "status": "done",
+    "again": 0
+   },
+   {
+    "title": "Correct the extra-colon error message",
+    "status": "done",
+    "again": 0
+   }
+  ],
+  "rounds": 2,
+  "error": "",
+  "used": {
+   "new": 234,
+   "cached": 4284626,
+   "saved": 564227,
+   "written": 268982
+  },
+  "odd": []
+ },
+ "one": {
+  "seconds": 101.3247,
+  "cost": 0.0207,
+  "tokens": 24320,
+  "used": {
+   "new": 18,
+   "cached": 336207,
+   "saved": 25817,
+   "written": 24302
+  }
+ },
+ "kept": {
+  "seconds": 124.9559,
+  "cost": 0.0259,
+  "tokens": 28285,
+  "used": {
+   "new": 26,
+   "cached": 545576,
+   "saved": 31337,
+   "written": 28259
+  },
+  "odd": [],
+  "goes": [
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0207,
+    "tokens": 24320,
+    "seconds": 101.3247,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0035,
+    "tokens": 3305,
+    "seconds": 16.8781,
+    "changed": false
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0017,
+    "tokens": 660,
+    "seconds": 6.7531,
+    "changed": false
+   }
+  ]
+ },
+ "score": {
+  "one": {
+   "passed": 16,
+   "of": 16,
+   "wrong": {}
+  },
+  "kept": {
+   "passed": 16,
+   "of": 16,
+   "wrong": {}
+  },
+  "team": {
+   "passed": 16,
+   "of": 16,
+   "wrong": {}
+  }
+ }
+}

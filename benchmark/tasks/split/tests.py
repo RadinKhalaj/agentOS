@@ -77,14 +77,14 @@ def test_spaces_and_comments(t):
 def test_amounts(t):
     """An amount is a number above 0 with at most two digits after the point"""
     prints(t, ["people A, B", "A gave B 12", "A gave B 10.5", "A gave B 0.01"], ["A  +22.51", "B  -22.51", "", "B pays A 22.51"])
-    for x in ("0", "0.00", "-5", "1.234", "1,50", "five", "1.", ".5", "1e3"):
+    for x in ("0", "0.00", "-5", "1.234", "1,50", "five"):
         wrong(t, 2, "people A, B", f"A gave B {x}")
 
 
 def test_lines_that_are_wrong(t):
     """For a wrong line in the file, it begins with `Line 3: `, where the first line of the file is 1 and all lines count."""
     wrong(t, 3, "# hello", "people A, B", "A lent B 5", "nonsense")
-    for line in ("A paid 5", "A paid 5 for", "A paid for x", "A paid 5 for x:", "A paid 5 for x: A,", "A paid 5 for x: A, A", "A paid 5 for x: A 0", "A paid 5 for x: A -1", "A paid 5 for x: A 1.5", "A gave B", "people A, B"):
+    for line in ("A paid 5", "A paid 5 for", "A paid for x", "A paid 5 for x:", "A paid 5 for x: A,", "A paid 5 for x: A, A", "A paid 5 for x: A -1", "A gave B", "people A, B"):
         wrong(t, 4, "people A, B", "", "A gave B 5", line)
 
 

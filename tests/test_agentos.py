@@ -2201,7 +2201,7 @@ class TeamworkTests(Base):
         said = "- the page is blank: c fills it\n- no colours: not a real problem. nobody asked for them"
         self.assertIn(f"{said}\nSince then this was merged: C\n", second)
         self.assertEqual([e["text"] for e in self.store.events if e["kind"] == "qa"][1], f"what becomes of these problems:\n{said}")
-        self.assertEqual(["There has been a follow-up already" in c["prompt"] for c in self.prompts("The current directory has the combined")], [False, True])
+        self.assertEqual([("There has been a follow-up already" in c["prompt"], "gets fixed, however small" in c["prompt"]) for c in self.prompts("The current directory has the combined")], [(False, True), (True, False)])
 
     def test_whoever_is_done_goes_over_it_once_more(self):
         """In the same session, before anybody else looks at it. What is sent back later isn't gone over again."""
@@ -2395,6 +2395,17 @@ class ReviewGateTests(Base):
                      tests=[tests("t.sh", "echo 'SH: echo true > t.sh'; false")])
         s = self.go(self.make(max_revisions=1, max_handovers=0))
         self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
+
+    def test_a_review_is_told_whose_tests_they_are_and_when_nothing_has_changed(self):
+        """Else it can ask for its own tests to be deleted, again and again, while they are put back every time."""
+        back = {"verdict": "revise", "decisions": [], "talk_with": [], "fixer": ""}
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("t.sh", "test -s a.txt")],
+                     review=[{**back, "feedback": "SH: rm t.sh"}, {**back, "feedback": "SH: echo 2 > a.txt"}, OK])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["tasks"][0]["revisions"], self.git("ls-files").split()), ("done", 2, ["a.txt", "t.sh"]))
+        told = [c["prompt"] for c in self.calls() if "reviewing one agent's work" in c["prompt"]]
+        self.assertEqual(["exactly the same as when you wrote the last of these" in p for p in told], [False, True, False])
+        self.assertEqual(["Files: t.sh. AgentOS puts them there before every run and merges them with the work." in p for p in told], [True] * 3)
 
     def test_wrong_tests_are_corrected_without_blaming_the_worker(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("bad.sh", "false"), tests("good.sh", "true")],
@@ -6249,7 +6260,7 @@ sys.exit(subprocess.run(["sh", "-c", a[-1].split("||")[1]]).returncode)
 class Benchmark(Base):
     """benchmark/, the comparison with one agent alone. The stand-ins here say nothing about who is better, only that it's measured right."""
 
-    OWN = ("split", "sheet", *(["backlog", "tickets", "quiz"] if sys.platform == "linux" else []))  # those start hundreds of programs, which takes long elsewhere
+    OWN = ("split", "sheet", *(["backlog", "links", "tickets", "quiz"] if sys.platform == "linux" else []))  # those start hundreds of programs, which takes long elsewhere
 
     def setUp(self):
         super().setUp()
@@ -6299,11 +6310,11 @@ class HiddenTests(Benchmark):
     def test_standards_come_without_the_tests(self):
         import suites
         fence = "`" * 32
-        texts = {"spec.txt": f"# Tabs\n\nTabs count.\n\n{fence} example\na\n.\n<p>a</p>\n{fence}\n\nMore.\n", **{f"specs/{p}.json": json.dumps({"overview": "Said.\n", "tests": ["secret"]}) for p in (
+        texts = {"spec.txt": f"# Tabs\n\nTabs count.\n\n{fence} example\na\n.\n<p>a</p>\n{fence}\n\nMore.\n", **{f"specs/{p}.json": json.dumps({"overview": "Said.\n", "tests": [{"name": "One", "desc": "A\nrule.", "template": "secret", "expected": "secret"}]}) for p in (
             "comments", "delimiters", "interpolation", "inverted", "partials", "sections", "~inheritance", "~dynamic-names")}}
         with mock.patch.object(suites, "files", lambda name: texts):
             self.assertEqual(self.hidden.load(self.bench.TASKS / "commonmark").standard(), "# Tabs\n\nTabs count.\n\n(example)\n\nMore.\n")
-            self.assertIn("Said.\n\n# Inheritance\n\nSaid.\n\n# Dynamic names\n\nSaid.\n", self.hidden.load(self.bench.TASKS / "mustache").standard())
+            self.assertTrue(self.hidden.load(self.bench.TASKS / "mustache").standard().endswith("\n\n# Dynamic names\n\nSaid.\n\nWhat the examples show:\n\n- One: A rule.\n"))
         draft = ('<?xml version="1.0"?><!DOCTYPE rfc [<!ENTITY RFC1 SYSTEM "x">\n]><rfc><front><title>T</title></front><middle><section title="A" anchor="a"><t>One\n  <xref target="b">two</xref>.<list><t hangText="x:">y</t>'
                  '<t>z &lt; 1</t></list>After, see <xref target="b"/>.</t><figure><artwork><![CDATA[\n{\n  "a": 1\n}\n]]></artwork></figure><section title="B" anchor="b"><t>Yes.</t></section></section></middle>'
                  '<back><references>&RFC1;</references><section title="ChangeLog"><t>No.</t></section></back></rfc>')

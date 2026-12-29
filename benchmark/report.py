@@ -52,7 +52,7 @@ def compare(rows: list[dict], other: str) -> dict:
 
 def answer(rows: list[dict], other: str) -> str:
     c = compare(rows, other)
-    than = {"one": "one agent that had one go", "kept": "one agent that was kept at it until it had used as much"}[other]
+    than = {"one": "one agent that had one go", "kept": "one agent that was kept at it"}[other]
     start = {"better": f"**AgentOS did better than {than}.**", "worse": f"**AgentOS did worse than {than}.**", "open": f"**This can't tell whether AgentOS does better than {than}.**"}[c["says"]]
     return (f"{start} It passed {c['team']:.1f}% of the hidden tests, and the other one {c['other']:.1f}%. That's {abs(c['apart']):.1f} points {'less' if c['apart'] < 0 else 'more'} "
             f"(95% interval {c['low']:+.1f} to {c['high']:+.1f}, p = {c['p']:.3f}).")
@@ -123,19 +123,27 @@ def chart(rows: list[dict]) -> str:
     return "\n".join([*out, "</svg>"]) + "\n"
 
 
+def span(values, what: str) -> str:
+    """How many there were: "3 tasks", or "1 to 4 tasks" if it differs."""
+    low, high = min(values), max(values)
+    return f"{low}{f' to {high}' if high != low else ''} {what}{'' if low == high == 1 else 's'}"
+
+
 def notes(rows: list[dict], folder: Path) -> list[str]:
     """What else someone should know who wants to believe the numbers."""
     teams, v, a = [r["team"] for r in rows], rows[0]["versions"], rows[0]["agent"]
     count = lambda n, what: f"{n} {what}{'' if n == 1 else 's'}"
     landed = sum(t["landed"] == "by itself" for t in teams)
-    out = [f"{count(len(rows), 'match')[:-1] + 'es' if len(rows) != 1 else '1 match'}, each with both sides, begun from {min(r['begun'] for r in rows)[:10]} to {max(r['begun'] for r in rows)[:10]}.",
+    days = sorted({r["begun"][:10] for r in rows})
+    early = sum(r["kept"]["cost" if r["team"]["cost"] and r["one"]["cost"] else "tokens"] < r["team"]["cost" if r["team"]["cost"] and r["one"]["cost"] else "tokens"] for r in rows)
+    out = [f"{count(len(rows), 'match')[:-1] + 'es' if len(rows) != 1 else '1 match'}, each with both sides, begun {f'from {days[0]} to {days[-1]}' if days[1:] else f'on {days[0]}'}.",
            f"Everyone was `{a['model']}`" + (f" at {a['effort']} effort" if a["effort"] else "") + (f". AgentOS could use {', '.join(rows[0]['may_use'])}" if rows[0]["may_use"] != [a["name"]] else "") +
            f". AgentOS {v['agentos']} (commit `{v['commit'][:7]}`{', with changes that were not committed' if any(r['versions']['changed'] for r in rows) else ''}), {a['cli']} {v['cli']}, Python {v['python']}.",
-           f"AgentOS used {min(t['agents'] for t in teams)} to {max(t['agents'] for t in teams)} agents and {min(len(t['tasks']) for t in teams)} to {max(len(t['tasks']) for t in teams)} tasks. "
+           f"AgentOS used {span([t['agents'] for t in teams], 'agent')} and {span([len(t['tasks']) for t in teams], 'task')}. "
            f"{mean(t['leading'] / t['cost'] if t['cost'] else 0 for t in teams):.0%} of what it cost was the orchestrator's: planning, writing tests and reviewing.",
            f"In {landed} of {len(rows)} matches AgentOS brought its work into the branch by itself, in {sum(t['landed'] == 'when told to' for t in teams)} after `agentos land`, "
            f"and in {sum(t['landed'] == 'no' for t in teams)} there was nothing to bring in.",
-           f"The agent that was kept at it checked its work {min(len(r['kept']['goes']) - 1 for r in rows)} to {max(len(r['kept']['goes']) - 1 for r in rows)} more times."]
+           f"The agent that was kept at it checked its work {span([len(r['kept']['goes']) - 1 for r in rows], 'more time')}. In {early} of {len(rows)} matches it found nothing more to change before it had cost as much as AgentOS."]
     out.append("Both sides were shut off: they could see only their own folder, and reach only the service of their model." if all(r["shut_off"] for r in rows) else
                "The sides were not shut off from the rest of the computer in every match, so it was up to the models not to look at the tests or to download anything.")
     if odd := [f"{r['task']}-{r['n']}, {NAMES[s]}: {x}" for r in rows for s in ("kept", "team") for x in r[s].get("odd", ())]:

@@ -1,0 +1,148 @@
+{
+ "task": "mustache",
+ "n": 1,
+ "agent": {
+  "name": "claude-haiku-5-5",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "cli": "claude"
+ },
+ "may_use": [
+  "claude-haiku-5-5"
+ ],
+ "shut_off": true,
+ "at_once": 2,
+ "versions": {
+  "agentos": "0.18.0",
+  "commit": "c6522066a0459b088be402aad07ac62f8bddad91",
+  "changed": true,
+  "cli": "2.1.358 (Claude Code)",
+  "python": "3.13.18",
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39"
+ },
+ "begun": "2026-12-29T13:59:00+00:00",
+ "team": {
+  "status": "done",
+  "landed": "by itself",
+  "seconds": 2073.267,
+  "cost": 0.8115,
+  "tokens": 490931,
+  "turns": 25,
+  "leading": 0.3899,
+  "agents": 1,
+  "tasks": [
+   {
+    "title": "Mustache engine and tests",
+    "status": "done",
+    "again": 1
+   },
+   {
+    "title": "Allow whitespace before the sigil",
+    "status": "done",
+    "again": 0
+   }
+  ],
+  "rounds": 1,
+  "error": "",
+  "used": {
+   "new": 296,
+   "cached": 8312890,
+   "saved": 903873,
+   "written": 490635
+  },
+  "odd": []
+ },
+ "one": {
+  "seconds": 220.6682,
+  "cost": 0.0439,
+  "tokens": 52513,
+  "used": {
+   "new": 22,
+   "cached": 645721,
+   "saved": 56049,
+   "written": 52491
+  }
+ },
+ "kept": {
+  "seconds": 245.5191,
+  "cost": 0.053,
+  "tokens": 58053,
+  "used": {
+   "new": 34,
+   "cached": 1146578,
+   "saved": 62786,
+   "written": 58019
+  },
+  "odd": [],
+  "goes": [
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0439,
+    "tokens": 52513,
+    "seconds": 220.6682,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0068,
+    "tokens": 4838,
+    "seconds": 20.0344,
+    "changed": false
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0023,
+    "tokens": 702,
+    "seconds": 4.8165,
+    "changed": false
+   }
+  ]
+ },
+ "score": {
+  "one": {
+   "passed": 177,
+   "of": 184,
+   "wrong": {
+    "inheritance: Inherit": "'{{<include}}{{/include}}\\n' gives 'default content\\n' instead of 'default content'",
+    "inheritance: Override parent with newlines": "'{{<parent}}{{$ballmer}}\\npeaked\\n\\n:(\\n{{/ballmer}}{{/parent}}' gives '\\npeaked\\n\\n:(\\n' instead of 'peaked\\n\\n:(\\n'",
+    "inheritance: Standalone parent": "'Hi,\\n {{<parent}}{{/parent}}\\n' gives 'Hi,\\n one\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Standalone block": "'{{<parent}}{{$block}}\\none\\ntwo{{/block}}\\n{{/parent}}\\n' gives 'Hi,\\n \\none\\ntwo\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Block reindentation": "'{{<parent}}{{$block}}\\n one\\n two\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\n one\\n two\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Intrinsic indentation": "'{{<parent}}{{$block}}\\none\\ntwo\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\none\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Nested block reindentation": "'{{<parent}}{{$nested}}\\nthree\\n{{/nested}}{{/parent}}\\n' gives '\\n one\\n\\nthree\\n\\n\\n' instead of 'one\\n three\\n'"
+   }
+  },
+  "kept": {
+   "passed": 177,
+   "of": 184,
+   "wrong": {
+    "inheritance: Inherit": "'{{<include}}{{/include}}\\n' gives 'default content\\n' instead of 'default content'",
+    "inheritance: Override parent with newlines": "'{{<parent}}{{$ballmer}}\\npeaked\\n\\n:(\\n{{/ballmer}}{{/parent}}' gives '\\npeaked\\n\\n:(\\n' instead of 'peaked\\n\\n:(\\n'",
+    "inheritance: Standalone parent": "'Hi,\\n {{<parent}}{{/parent}}\\n' gives 'Hi,\\n one\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Standalone block": "'{{<parent}}{{$block}}\\none\\ntwo{{/block}}\\n{{/parent}}\\n' gives 'Hi,\\n \\none\\ntwo\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Block reindentation": "'{{<parent}}{{$block}}\\n one\\n two\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\n one\\n two\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Intrinsic indentation": "'{{<parent}}{{$block}}\\none\\ntwo\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\none\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Nested block reindentation": "'{{<parent}}{{$nested}}\\nthree\\n{{/nested}}{{/parent}}\\n' gives '\\n one\\n\\nthree\\n\\n\\n' instead of 'one\\n three\\n'"
+   }
+  },
+  "team": {
+   "passed": 177,
+   "of": 184,
+   "wrong": {
+    "inheritance: Inherit": "'{{<include}}{{/include}}\\n' gives 'default content\\n' instead of 'default content'",
+    "inheritance: Override parent with newlines": "'{{<parent}}{{$ballmer}}\\npeaked\\n\\n:(\\n{{/ballmer}}{{/parent}}' gives '\\npeaked\\n\\n:(\\n' instead of 'peaked\\n\\n:(\\n'",
+    "inheritance: Standalone parent": "'Hi,\\n {{<parent}}{{/parent}}\\n' gives 'Hi,\\n one\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Standalone block": "'{{<parent}}{{$block}}\\none\\ntwo{{/block}}\\n{{/parent}}\\n' gives 'Hi,\\n \\none\\ntwo\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Block reindentation": "'{{<parent}}{{$block}}\\n one\\n two\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\n one\\n two\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Intrinsic indentation": "'{{<parent}}{{$block}}\\none\\ntwo\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\none\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Nested block reindentation": "'{{<parent}}{{$nested}}\\nthree\\n{{/nested}}{{/parent}}\\n' gives '\\n one\\n\\nthree\\n\\n\\n' instead of 'one\\n three\\n'"
+   }
+  }
+ }
+}

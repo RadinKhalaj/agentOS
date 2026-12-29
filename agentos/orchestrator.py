@@ -1596,8 +1596,9 @@ class Orchestrator(Leads, Hiring, Mainline):
             if other is None:
                 other = await self.second_opinion(t, wt, stat, patch, report)
             who = self.boss(t)
-            v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch,
-                                          t["note"], verified, report, self.s["team"], other, t.get("asked", ())), P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
+            unchanged = bool(t.get("seen")) and g.same(wt, t["seen"], t["tests"]["paths"])
+            v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, report, self.s["team"], other, t.get("asked", ()), unchanged),
+                                 P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
             self.tell(who, v.get("tell"))
             self.decide(v.get("decisions"))
             if v["verdict"] == "approve" and ok:
@@ -1608,7 +1609,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             feedback = v["feedback"]
             self.log("test", f"correcting the tests: {feedback}", t["id"])
         t["ask"], t["fixer"] = (v["talk_with"], v["fixer"]) if v["verdict"] == "revise" else ([], "")
-        t["asked"] = [*t.get("asked", []), v["feedback"][:3000]][-5:]
+        t["asked"], t["seen"] = [*t.get("asked", []), v["feedback"][:3000]][-5:], g.out(wt, "rev-parse", "HEAD")
         if not ok:
             return "the orchestrator's tests fail", f"{v['feedback']}\n\n{report}"
         return "review asked for changes", v["feedback"]

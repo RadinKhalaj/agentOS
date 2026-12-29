@@ -1,0 +1,148 @@
+{
+ "task": "mustache",
+ "n": 1,
+ "agent": {
+  "name": "claude-haiku-5-5",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "cli": "claude"
+ },
+ "may_use": [
+  "claude-haiku-5-5"
+ ],
+ "shut_off": true,
+ "at_once": 2,
+ "versions": {
+  "agentos": "0.18.0",
+  "commit": "db7f0c1adbad23f9bd191a2f5ac8dbeb0c002c8b",
+  "changed": false,
+  "cli": "2.1.358 (Claude Code)",
+  "python": "3.13.18",
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39"
+ },
+ "begun": "2026-12-29T14:25:42+00:00",
+ "team": {
+  "status": "done",
+  "landed": "by itself",
+  "seconds": 1956.4876,
+  "cost": 1.0203,
+  "tokens": 430367,
+  "turns": 45,
+  "leading": 0.3115,
+  "agents": 1,
+  "tasks": [
+   {
+    "title": "Mustache 1.4 engine in stache.py",
+    "status": "done",
+    "again": 0
+   },
+   {
+    "title": "Harden name lookup and dynamic names",
+    "status": "failed",
+    "again": 4
+   }
+  ],
+  "rounds": 1,
+  "error": "",
+  "used": {
+   "new": 378,
+   "cached": 10328349,
+   "saved": 1261276,
+   "written": 429989
+  },
+  "odd": []
+ },
+ "one": {
+  "seconds": 192.5871,
+  "cost": 0.0386,
+  "tokens": 44247,
+  "used": {
+   "new": 22,
+   "cached": 601142,
+   "saved": 52521,
+   "written": 44225
+  }
+ },
+ "kept": {
+  "seconds": 240.1395,
+  "cost": 0.051,
+  "tokens": 54682,
+  "used": {
+   "new": 34,
+   "cached": 1093709,
+   "saved": 63859,
+   "written": 54648
+  },
+  "odd": [],
+  "goes": [
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0386,
+    "tokens": 44247,
+    "seconds": 192.5871,
+    "changed": true
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0091,
+    "tokens": 8253,
+    "seconds": 36.9894,
+    "changed": false
+   },
+   {
+    "ok": true,
+    "kind": "",
+    "error": "",
+    "cost": 0.0033,
+    "tokens": 2182,
+    "seconds": 10.563,
+    "changed": false
+   }
+  ]
+ },
+ "score": {
+  "one": {
+   "passed": 177,
+   "of": 184,
+   "wrong": {
+    "inheritance: Inherit": "'{{<include}}{{/include}}\\n' gives 'default content\\n' instead of 'default content'",
+    "inheritance: Override parent with newlines": "'{{<parent}}{{$ballmer}}\\npeaked\\n\\n:(\\n{{/ballmer}}{{/parent}}' gives '\\npeaked\\n\\n:(\\n' instead of 'peaked\\n\\n:(\\n'",
+    "inheritance: Standalone parent": "'Hi,\\n {{<parent}}{{/parent}}\\n' gives 'Hi,\\n one\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Standalone block": "'{{<parent}}{{$block}}\\none\\ntwo{{/block}}\\n{{/parent}}\\n' gives 'Hi,\\n \\none\\ntwo\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Block reindentation": "'{{<parent}}{{$block}}\\n one\\n two\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\n one\\n two\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Intrinsic indentation": "'{{<parent}}{{$block}}\\none\\ntwo\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\none\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Nested block reindentation": "'{{<parent}}{{$nested}}\\nthree\\n{{/nested}}{{/parent}}\\n' gives '\\n one\\n\\nthree\\n\\n\\n' instead of 'one\\n three\\n'"
+   }
+  },
+  "kept": {
+   "passed": 177,
+   "of": 184,
+   "wrong": {
+    "inheritance: Inherit": "'{{<include}}{{/include}}\\n' gives 'default content\\n' instead of 'default content'",
+    "inheritance: Override parent with newlines": "'{{<parent}}{{$ballmer}}\\npeaked\\n\\n:(\\n{{/ballmer}}{{/parent}}' gives '\\npeaked\\n\\n:(\\n' instead of 'peaked\\n\\n:(\\n'",
+    "inheritance: Standalone parent": "'Hi,\\n {{<parent}}{{/parent}}\\n' gives 'Hi,\\n one\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Standalone block": "'{{<parent}}{{$block}}\\none\\ntwo{{/block}}\\n{{/parent}}\\n' gives 'Hi,\\n \\none\\ntwo\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Block reindentation": "'{{<parent}}{{$block}}\\n one\\n two\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\n one\\n two\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Intrinsic indentation": "'{{<parent}}{{$block}}\\none\\ntwo\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\none\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Nested block reindentation": "'{{<parent}}{{$nested}}\\nthree\\n{{/nested}}{{/parent}}\\n' gives '\\n one\\n\\nthree\\n\\n\\n' instead of 'one\\n three\\n'"
+   }
+  },
+  "team": {
+   "passed": 177,
+   "of": 184,
+   "wrong": {
+    "inheritance: Inherit": "'{{<include}}{{/include}}\\n' gives 'default content\\n' instead of 'default content'",
+    "inheritance: Override parent with newlines": "'{{<parent}}{{$ballmer}}\\npeaked\\n\\n:(\\n{{/ballmer}}{{/parent}}' gives '\\npeaked\\n\\n:(\\n' instead of 'peaked\\n\\n:(\\n'",
+    "inheritance: Standalone parent": "'Hi,\\n {{<parent}}{{/parent}}\\n' gives 'Hi,\\n one\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Standalone block": "'{{<parent}}{{$block}}\\none\\ntwo{{/block}}\\n{{/parent}}\\n' gives 'Hi,\\n \\none\\ntwo\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Block reindentation": "'{{<parent}}{{$block}}\\n one\\n two\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\n one\\n two\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Intrinsic indentation": "'{{<parent}}{{$block}}\\none\\ntwo\\n{{/block}}{{/parent}}\\n' gives 'Hi,\\n\\none\\ntwo\\n\\n' instead of 'Hi,\\n one\\n two\\n'",
+    "inheritance: Nested block reindentation": "'{{<parent}}{{$nested}}\\nthree\\n{{/nested}}{{/parent}}\\n' gives '\\n one\\n\\nthree\\n\\n\\n' instead of 'one\\n three\\n'"
+   }
+  }
+ }
+}

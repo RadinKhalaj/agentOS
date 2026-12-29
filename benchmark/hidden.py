@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 AT_ONCE = 6
+CROWD = 5  # requests at the same time: more than that, and a server with Python's usual settings turns some away, depending on luck
 MOST, ALL = 3 << 30, 6 << 30  # bytes of memory for one program, and for all of them together
 GREEDY = "it takes too much memory"
 
