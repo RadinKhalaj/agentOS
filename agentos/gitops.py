@@ -404,6 +404,16 @@ def unsaved(wt: Path, which: str = "-o") -> list[str]:
     return [n for n in git(wt, "ls-files", which, "--exclude-standard", "-z").stdout.split("\0") if n]
 
 
+def seen_from(wt: Path, names: list[str]) -> str:
+    """Whoever has changed into a folder names the files they have written there as seen from it. That folder, if it's plain that this is what happened."""
+    names = [within(wt, n) for n in names]
+    if not names or any((wt / n).exists() for n in names):
+        return ""
+    there = {*unsaved(wt), *unsaved(wt, "-m")}
+    folders = set.intersection(*({p.removesuffix(f"/{n}") for p in there if p.endswith(f"/{n}")} for n in names))
+    return folders.pop() if len(folders) == 1 else ""
+
+
 def written(wt: Path, listed: list[tuple[str, str]], mine=()) -> list[dict]:
     """The new files someone says they have written in this worktree, and what's in them. They can also hand one in as text. `mine` are those
     they had written before."""
@@ -414,7 +424,7 @@ def written(wt: Path, listed: list[tuple[str, str]], mine=()) -> list[dict]:
         path = safe_new_file(wt, name, {*mine, *new})
         if name in changed or not text:
             if path.is_symlink() or not path.is_file():
-                raise ValueError(f"{name} isn't there. Write it in the current directory, at exactly that path")
+                raise ValueError(f"{name} isn't there. Paths start at the root of the checkout, whatever folder you have changed into")
             try:
                 text = path.read_bytes().decode("utf-8")
             except UnicodeDecodeError:

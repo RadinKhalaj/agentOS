@@ -2442,6 +2442,35 @@ class ReviewGateTests(Base):
         self.assertEqual(len([c for c in self.calls() if "Design the tests" in c["prompt"]]), 2)
         self.assertEqual((self.root / "tests/a.sh").read_text().split("\n")[:2], ["test -s a.txt", "test -s b.txt"])
 
+    def test_tests_named_from_a_folder_it_has_changed_into_are_found(self):
+        """Then the command is meant from there too, unless it says otherwise. If it isn't plain which folder that is, it has to say it again."""
+        write = lambda *folders: "; ".join(f"mkdir -p '{d}/tests'; echo 'grep 1 \"$(dirname \"$0\")/../../a.txt\"' > '{d}/tests/t.sh'" for d in folders)
+        for n, (folders, command, then, asked) in enumerate(((["my web"], "sh tests/t.sh", "cd 'my web' && sh tests/t.sh", 1), (["web"], "sh web/tests/t.sh", "sh web/tests/t.sh", 1), (["web"], "sh tests/t.sh && echo tests.web_x", "cd web && sh tests/t.sh && echo tests.web_x", 1),
+                                                             (["web", "api"], "sh tests/t.sh", "sh web/tests/t.sh", 2))):
+            for f in self.fake.glob("*.[0-9]*"):
+                f.unlink()
+            said = {**tests("tests/t.sh", ""), "command": command, "files": [{"path": "tests/t.sh", "content": ""}]}
+            self.replies(plan=[plan(task("a", f"SH: echo 1{n} > a.txt"))], tests=[{**said, "SH": write(*folders)}, {**said, "command": "sh web/tests/t.sh", "files": [{"path": "web/tests/t.sh", "content": ""}]}])
+            s = self.go(self.make())
+            self.assertEqual((s["status"], s["tasks"][0]["tests"]["command"], s["tasks"][0]["tests"]["paths"], s["tasks"][0]["tests"]["passed"]), ("done", then, [f"{folders[0]}/tests/t.sh"], True), s["tasks"][0]["error"])
+            told = [c["prompt"] for c in self.calls() if "Design the tests" in c["prompt"]]
+            self.assertEqual((len(told), "tests/t.sh isn't there. Paths start at the root of the checkout" in told[-1]), (asked, asked == 2))
+            self.git("rm", "-qr", folders[0])
+            self.git("commit", "-qm", "Start again")
+
+    def test_naming_a_test_for_other_work_along_with_the_new_ones_is_no_mistake(self):
+        both = {**tests("b.sh", "test -s b.txt"), "files": [{"path": "a.sh", "content": ""}, {"path": "b.sh", "content": ""}]}
+        write, more = "echo 'test -s b.txt' > b.sh", "; printf '\\ntest -s b.txt\\n' >> a.sh"
+        for then in ("", more):  # also if it has added something there
+            for f in [*self.fake.glob("*.[0-9]*"), *(self.root / n for n in ("a.txt", "b.txt", "a.sh", "b.sh"))]:
+                f.unlink(missing_ok=True)
+            self.git("add", "-A")
+            self.git("commit", "-qm", "Start again", "--allow-empty")
+            self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))], tests=[tests("a.sh", "test -s a.txt"), {**both, "SH": write + then}, NO_TESTS])
+            s = self.go(self.make())
+            self.assertEqual((s["status"], s["tasks"][1]["tests"]["paths"], len([c for c in self.calls() if "Design the tests" in c["prompt"]])), ("done", ["b.sh"], 3), s["tasks"][1]["error"])
+            self.assertEqual(self.git("show", "HEAD:a.sh").split("\n"), ["test -s a.txt", *(["test -s b.txt"] if then else [])])
+
     def test_the_orchestrator_writes_its_tests_where_it_can_run_them(self):
         """Only the tests it lists stay. What it did to the work is thrown away."""
         write = "mkdir -p tests; echo '. tests/help.sh; same a.txt 1' > tests/a.sh; echo 'same() { test $(cat $1) = $2; }' > tests/help.sh; echo 2 > a.txt; echo x > junk.txt"
@@ -2634,11 +2663,46 @@ class ReviewGateTests(Base):
         self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], s["integration"]), ("done", ["done", "done"], None))
 
     def test_wrong_integration_tests_are_corrected_together_with_a_follow_up(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], tests=[NO_TESTS, NO_TESTS, tests("all.sh", "false"), NO_TESTS, tests("all.sh", "test -f c.txt")],
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], tests=[NO_TESTS, NO_TESTS, tests("all.sh", "false"), NO_TESTS],
+                     mend=[{"SH": "echo 'test -f c.txt' > all.sh", "commands": [], "summary": "It has to look for c."}],
                      final=[{**DONE, "done": False, "fix_tests": "it always fails", **staffed([task("c", "SH: echo 1 > c.txt")])}, DONE])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["round"], s["integration"]["tests"]["passed"]), ("done", 1, True))
         self.assertIn("test -f c.txt", self.git("show", "HEAD:all.sh"))
+
+    def test_a_wrong_test_of_any_work_is_corrected_before_everything_runs_again(self):
+        """A follow-up did what a test for earlier work forbids. That shows when everything runs together, and the next decision is about the corrected test."""
+        wants, asked = lambda n: f'test "$(cat a.txt)" = {n}', lambda what: [c["prompt"] for c in self.calls() if what in c["prompt"]]
+        change, wrong = {**DONE, "done": False, **staffed([task("c", "SH: echo 2 > a.txt")])}, {**DONE, "done": False, "fix_tests": "a.sh still wants a 1"}
+        stored = lambda: json.loads((self.store.path / "tests" / "a.json").read_text())[0]["content"].strip()
+        mend = {"SH": f"echo '{wants(2)}' > a.sh; echo 3 > a.txt; echo x > junk.txt", "commands": [], "summary": "a is 2 now"}
+        one, two = plan(task("a", "SH: echo 1 > a.txt")), plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))
+        moved = {"SH": f"echo '{wants(2)}' > a.sh", "commands": [{"command": "sh a.sh", "better": " sh ./a.sh "}, {"command": "sh other.sh", "better": "true"}], "summary": "a is 2 now"}
+        for parts, how, command, times in ((two, mend, "sh a.sh", 3), (one, mend, "sh a.sh", 3), (one, moved, "sh ./a.sh", 3)):  # with tests of how things fit, and without
+            for f in [*self.fake.glob("*.[0-9]*"), *(self.root / n for n in ("a.txt", "b.txt", "a.sh", "all.sh"))]:
+                f.unlink(missing_ok=True)
+            self.git("add", "-A")
+            self.git("commit", "-qm", "Start again", "--allow-empty")
+            self.replies(plan=[parts], tests=[tests("a.sh", wants(1)), *([NO_TESTS, tests("all.sh", "test -f a.txt")] if parts is two else []), NO_TESTS], final=[change, wrong, DONE], mend=[how])
+            s = self.go(self.make())
+            self.assertEqual((s["status"], bool(s["landed"]), s["round"], bool(s["integration"])), ("done", True, 1, parts is two), s["error"])
+            self.assertEqual((self.git("show", "HEAD:a.sh"), stored(), self.git("show", "HEAD:a.txt"), s["tasks"][0]["tests"]["command"]), (wants(2), wants(2), "2", command))
+            self.assertNotIn("junk.txt", self.git("ls-files"))
+            self.assertEqual(self.git("log", "--format=%s", "-1"), "Correct tests")
+            told = [p.partition("# Checks on the combined result\n")[2].partition("\n# ")[0] for p in asked("Every task has finished or stopped")]
+            self.assertEqual([("FAILED" in p, "You have just corrected your own tests (a.sh" in p, "a is 2 now" in p) for p in told], [(False, False, False), (True, False, False), (False, True, True)])
+            prompt, = asked("some of your own tests are wrong, not the work")
+            for text in ("# What you said is wrong\na.sh still wants a 1", "- A: `sh a.sh`. Files: a.sh", "FAILED", P.TIDY):
+                self.assertIn(text, prompt)
+
+    def test_a_test_that_is_right_after_all_stays(self):
+        stays, wrong = {"commands": [], "summary": "The goal asks for a 1."}, {**DONE, "done": False, "fix_tests": "a.sh still wants a 1"}
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[tests("a.sh", "grep 1 a.txt"), NO_TESTS], mend=[stays],
+                     final=[{**DONE, "done": False, **staffed([task("b", "SH: echo 2 > a.txt")])}, wrong, {**DONE, "done": False, **staffed([task("c", "SH: echo 1 > a.txt")])}, DONE])
+        s = self.go(self.make(max_rounds=3))
+        self.assertEqual((s["status"], s["round"], self.git("show", "HEAD:a.sh"), (self.root / "a.txt").read_text()), ("done", 2, "grep 1 a.txt", "1\n"))
+        self.assertTrue(any("left them as they are: The goal asks for a 1." in c["prompt"] for c in self.calls()))
+        self.assertTrue(any(e["text"] == "its own tests stay as they are: The goal asks for a 1." for e in self.store.events))
 
     def test_push_is_blocked_until_approved(self):
         bare = self.tmp / "remote.git"

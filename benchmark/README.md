@@ -124,12 +124,14 @@ question isn't about small jobs any more.
 | [5](results/practice-5/README.md) | mustache | 97.8%, 4 min, $0.06 | 97.8%, 6 min, $0.18 | 97.8%, 34 min, $0.86 |
 | [6](results/practice-6/README.md) | jsonpath | 99.7%, 13 min, $0.54 | 99.7%, 15 min, $0.83 | 99.7%, 81 min, $2.01 |
 | [7](results/practice-7/README.md) | jsonpath + links + mustache + split | 97.4%, 13 min, $0.82 | 97.4%, 15 min, $1.16 | 99.1%, 46 min, $2.60 |
+| [8](results/practice-8/README.md) | split + links | 100.0%, 4 min, $0.05 | 100.0%, 6 min, $0.21 | 100.0%, 59 min, $1.23 |
 
 **One job at a time** (rounds 1 to 6), one agent needed 1 to 15 minutes and AgentOS 9 to 81. In the end, an agent that was kept at it never had a lower score than AgentOS. **So for one small job, take one
 agent.** It's just as good, and many times faster and cheaper.
 
-**Several parts in one project** (round 7) looked different. The single agent overlooked a little more, and checking everything again didn't help: it changed one other thing, and then said twice that there
-was nothing to fix. AgentOS was ahead by 1.7 points, for three times the time and two to three times the money. That's one build on each side, so it can be chance. The measurement is there to find out.
+**Several parts in one project** (rounds 7 and 8) can be different. With four parts, the single agent overlooked a little more, and checking everything again didn't help: it changed one other thing, and then
+said twice that there was nothing to fix. AgentOS was ahead by 1.7 points, for three times the time and two to three times the money. With only two small parts, all of them got everything right, and AgentOS took
+59 minutes instead of 4 to 6. That's one build on each side each time, so it can be chance. The measurement is there to find out.
 
 ## Results
 

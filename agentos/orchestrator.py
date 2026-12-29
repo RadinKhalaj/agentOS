@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -1538,13 +1539,50 @@ class Orchestrator(Leads, Hiring, Mainline):
 
     def share_mends(self, t: dict) -> None:
         """It's merged, so from now on these tests are like that for everyone."""
-        new, tests = {f["path"]: f for f in self.mends(t)}, self.all_tests(t)
-        for o in {tests[n]["id"]: tests[n] for n in new if n in tests}.values():
-            system.write(self.tests_file(o), json.dumps([new.get(f["path"], f) for f in self.test_files(o)]))
+        self.rewrite(self.mends(t), t)
         t.pop("mends", None)
 
+    def rewrite(self, files: list[dict], t: dict) -> None:
+        """From now on, these tests are like that, whatever work they're for."""
+        new, tests = {f["path"]: f for f in files}, self.all_tests(t)
+        for o in {tests[n]["id"]: tests[n] for n in new if n in tests}.values():
+            system.write(self.tests_file(o), json.dumps([new.get(f["path"], f) for f in self.test_files(o)]))
+
+    async def correct_tests(self, what: str, verified: str) -> str:
+        """At the end, the orchestrator has found that some of its own tests are wrong. They're corrected right away, before anything runs
+        again and before anyone goes on working. Returns what came of it."""
+        s, wt = self.s, self.home / "_check"
+        if (wt / ".git").exists():
+            g.scrub(wt)
+            g.git(wt, "checkout", "--detach", s["integ"])
+        else:
+            await self.copy(wt)
+        tests = {p: t for p, t in self.all_tests({}).items() if (wt / p).is_file()}
+        have = [*{t["id"]: t for t in tests.values()}.values()]
+        try:
+            d = await self.think(P.correct_tests(s["goal"], self.rules(), what, [(t["title"], t["tests"]["command"], [p for p in t["tests"]["paths"] if p in tests]) for t in have], verified),
+                                 P.MEND, wt, who=self.chair(), hands=True)
+            files = self.mended(wt, sorted(tests))
+        except (RunFailed, ValueError) as e:
+            self.log("warn", f"the orchestrator couldn't correct its tests: {e}")
+            return ""
+        finally:
+            g.scrub(wt)
+        better = {c["command"].strip(): c["better"].strip() for c in d["commands"] if c["better"].strip()}
+        moved = [t for t in have if better.get(t["tests"]["command"], t["tests"]["command"]) != t["tests"]["command"]]
+        for t in moved:
+            t["tests"]["command"] = better[t["tests"]["command"]]
+        self.rewrite(files, {})
+        self.keep_tests(files, "Correct tests", "Corrected tests")
+        what = listed([*(f["path"] for f in files), *(f"the command for {t['title']}" for t in moved)])
+        self.log("test", f"corrected its own tests: {what}\n{d['summary']}" if what else f"its own tests stay as they are: {d['summary']}")
+        return f"You have just {f'corrected your own tests ({what})' if what else 'looked at your own tests again, and left them as they are'}: {d['summary']}"
+
     def place_tests(self, t: dict, wt: Path) -> None:
-        for f in [*self.test_files(t), *self.mends(t)]:
+        self.put_tests([*self.test_files(t), *self.mends(t)], wt)
+
+    def put_tests(self, files: list[dict], wt: Path) -> None:
+        for f in files:
             if (wt / f["path"]).is_symlink() or (wt / f["path"]).is_dir():  # never write through something a worker put there
                 raise RunFailed(f"{f['path']} was replaced by a link or folder")
             g.put(wt, f["path"], f["content"])
@@ -1556,7 +1594,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         if command := (self.s["plan"] or {}).get("coverage"):
             verified += f"\n\nCoverage is measured with `{command}`. Put your tests where that runs them too."
         taken = {p for p, o in self.all_tests(t).items() if o["id"] != t["id"]}
-        there = [p for p in sorted(taken) if (wt / p).is_file()] if feedback else []
+        there = [p for p in sorted(taken) if (wt / p).is_file()]
         mine, fixed = t["tests"]["paths"] if t["tests"] else [], []
         stat, patch = g.diff(wt, base, mine)
         code = [f for f in g.changed(wt, base) if f not in mine and f not in taken and Path(f).suffix.lower() in CODE]
@@ -1567,6 +1605,10 @@ class Orchestrator(Leads, Hiring, Mainline):
                                                     stat, patch, verified, feedback, previous, there), P.TESTS, wt, t["id"], hands=True)
                 try:
                     listed = [(str(f["path"]), str(f.get("content") or "")) for f in d["files"]]
+                    if folder := g.seen_from(wt, [n for n, _ in listed]):  # and it means the command from there too, unless that says otherwise
+                        listed = [(f"{folder}/{n}", text) for n, text in listed]
+                        if not re.search(rf"(?<![\w.-]){re.escape(folder)}(?![\w.-])", d["command"]):
+                            d["command"] = f"cd {shlex.quote(folder)} && {d['command']}"
                     fixed = self.mended(wt, there, listed)
                     listed = [(n, text) for n, text in listed if g.within(wt, n) not in there]
                     if fixed and not listed and t["tests"] and not {*g.unsaved(wt, "-m")} & {*mine}:
@@ -2111,10 +2153,11 @@ class Orchestrator(Leads, Hiring, Mainline):
                     "seams between the pieces, whole user journeys through the project, and failures that cross from "
                     "one part to another. The goal and conventions are the spec.\n\nParts:\n" +
                     "\n".join(f"- {m['title']}: {', '.join(m['files'])}" for m in merged))
-            if not t["tests"] or t["fix"]:
-                await self.design_tests(t, wt, self.s["base_sha"], "\n".join(report) or "Nothing has run yet.", t["fix"])
-                t["fix"] = ""
-            self.keep_tests(t, wt)
+            if not t["tests"]:
+                await self.design_tests(t, wt, self.s["base_sha"], "\n".join(report) or "Nothing has run yet.")
+            self.keep_tests(self.test_files(t), "Add integration tests", "Tests of how the pieces work together")
+            g.scrub(wt)
+            g.git(wt, "checkout", "--detach", self.s["integ"])
             ok, text = await self.run_tests(t, wt)
             good &= ok
             g.scrub(wt)
@@ -2180,23 +2223,16 @@ class Orchestrator(Leads, Hiring, Mainline):
             self.log("step", f"{'updated' if name else 'wrote'} {path.name}")
         self.store.save()
 
-    def keep_tests(self, t: dict, wt: Path) -> None:
-        """Commit the integration tests before they run, so what gets approved is the commit they ran on."""
+    def keep_tests(self, files: list[dict], message: str, title: str) -> None:
+        """Commit tests of the whole before they run, so what gets approved is the commit they ran on."""
         g.scrub(self.integ_wt)
-        self.place_tests(t, self.integ_wt)
-        for name in t.get("paths", []):
-            if name not in t["tests"]["paths"]:
-                (self.integ_wt / name).unlink(missing_ok=True)
-        t["paths"], onto = t["tests"]["paths"], g.out(self.integ_wt, "rev-parse", "HEAD")
+        self.put_tests(files, self.integ_wt)
+        onto = g.out(self.integ_wt, "rev-parse", "HEAD")
         g.git(self.integ_wt, "add", "-A")
         if g.git(self.integ_wt, "diff", "--cached", "--quiet", check=False).returncode:
             who = self.s.get("authors", {}).get(self.s.get("by"))
-            g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", "Correct integration tests" if t.get("sha") else "Add integration tests")
-            t["sha"] = g.out(self.integ_wt, "rev-parse", "HEAD")
-            self.version(t["sha"], onto, "Tests of how the pieces work together", "integration", good=None)
-        self.share_mends(t)
-        g.scrub(wt)
-        g.git(wt, "checkout", "--detach", self.s["integ"])
+            g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", message)
+            self.version(g.out(self.integ_wt, "rev-parse", "HEAD"), onto, title, "integration", good=None)
 
     def seal(self) -> None:
         """Record that this exact commit is approved."""
@@ -2325,7 +2361,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         s["base_sha"] = g.out(self.integ_wt, "rev-parse", "HEAD")
 
     async def rounds(self) -> None:
-        s, test_fixes = self.s, 0
+        s, test_fixes, since = self.s, 0, ""
         while True:
             await self.work()
             merged = [t for t in s["tasks"] if t["status"] == "done"]
@@ -2336,6 +2372,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 await self.document()
                 self.log("step", "testing the combined result")
                 ok, verified = await self.combined_check()
+                verified, since = f"{since}\n\n{verified}" if since else verified, ""
                 cut_short = self.out_of_time() or self.over_budget()
                 if ok and (used := await self.quality(verified)):  # what fails its tests goes back anyway
                     verified += f"\n\n{used}"
@@ -2356,7 +2393,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                                                  "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, self.followed(), stuck),
                                          P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt)
                     mend, todo = not ok and not cut_short and test_fixes < TEST_FIXES, bool(d.get("tasks") or d.get("tell")) and left > 0
-                    fix_tests = d["fix_tests"].strip() if mend and s["integration"] else ""
+                    fix_tests = d["fix_tests"].strip() if mend and self.all_tests({}) else ""
                     check = d.get("fix_check", "").strip() if mend and s["plan"]["verify"] and not self.cfg.project["verify"] else ""
                     check = "" if check == s["plan"]["verify"] else check
                     back = d.get("rollback", "").strip() if not ok and not cut_short else ""
@@ -2379,8 +2416,8 @@ class Orchestrator(Leads, Hiring, Mainline):
                 s["qa"]["found"] = d["found"]
                 self.log("qa", "what becomes of these problems:\n" + P.becomes(d["found"]))
             if fix_tests:
-                s["integration"]["fix"] = fix_tests
-                self.log("test", f"correcting the integration tests: {fix_tests}")
+                self.log("test", f"correcting its own tests: {fix_tests}")
+                since = await self.correct_tests(fix_tests, verified)
             if check:
                 s["plan"]["verify"] = check
                 s["clean"].pop("verify", None)

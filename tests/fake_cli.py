@@ -93,7 +93,7 @@ data, text = None, "handoff: did it"
 if schema:
     kind = next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"), ("part", "ready"),
                                       ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"), ("start", "start"), ("kit", "tagline"), ("permit", "requests"),
-                                      ("check", "instead"))
+                                      ("check", "instead"), ("mend", "commands"))
                 if key in schema["required"])
     data = next_reply(kind)
     if kind == "permit":  # the same about everyone who is asked for
