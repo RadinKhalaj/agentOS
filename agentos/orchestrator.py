@@ -19,10 +19,10 @@ from . import prompts as P
 from . import faults, files, hackathon, notices, pulls, system
 from .adapters import Result, Turn, run_agent
 from .audit import manifest
-from .config import LEADERS, Agent, Config, ConfigError, change, settings
+from .config import EFFORTS, LEADERS, Agent, Config, ConfigError, change, fitting, nearest, set_efforts, settings, spoken
 from .faults import RunFailed
 from .hiring import Hiring, requests
-from .leads import AUTO, MOST, NOBODY, Leads, Note, active, called, check_edit, edit_lead, edit_leads, head, listed, named
+from .leads import AUTO, MOST, NOBODY, Leads, Note, active, called, check_edit, edit_lead, edit_leads, head, listed, named, on_model, own_effort, set_effort
 from .mainline import WANTED, Mainline, enter, listing
 from .memory import Memory, Record, learned, merge, tidy
 from .sandbox import Sandbox, SandboxError, sweep
@@ -35,6 +35,8 @@ CODE = frozenset(""".py .js .jsx .ts .tsx .mjs .cjs .vue .svelte .go .rs .java .
     .fs .sh .bash .ps1 .sql .lua .dart .scala .ex .exs .erl .clj .hs .ml .r .jl .zig .sol .ipynb""".split())
 PAUSE = 5  # seconds before the first of those, and four times as long before each next one
 BLIPS = 3  # times to try again when an agent's service can't be reached
+REFUSED = 120  # seconds within which a service says that a model doesn't take an effort
+THINKING = re.compile(r"effort|think|reason|hard|deep|thorough|careful|quick|fast|slow|cheap|\b(?:low|medium|high|max)", re.I)  # words for how hard a model thinks
 TEST_FIXES = 2  # times the orchestrator may correct its own tests before the work goes back instead
 
 
@@ -186,8 +188,9 @@ def edit_team(team: list[dict], e: dict, models, leads=()) -> dict:
         n = 2
         while mid in TAKEN or re.fullmatch(rf"{LEAD}-\d+", mid) or any(m["id"] == mid for m in team):
             mid, n = f"{base}-{n}", n + 1
-        m = {"id": mid, "role": role, "agent": e.get("model") or next(iter(models)), "effort": e.get("effort") or "",
+        m = {"id": mid, "role": role, "agent": e.get("model") or next(iter(models)), "effort": "",
              "instructions": str(e.get("instructions") or "")[:4000], "by": "user", **({"leads": under, "fixed": True} if under else {})}
+        set_effort(m, e.get("effort") or None)
         team.append(m)
         return m
     m = next((m for m in crew if m["id"] == e.get("id")), None)
@@ -198,8 +201,10 @@ def edit_team(team: list[dict], e: dict, models, leads=()) -> dict:
             raise ValueError(f"{m['role']} is the only one left. Add someone else first")
         m["gone"] = True
     elif e.get("op") == "change":
-        m.update({"role": role or m["role"], "agent": e.get("model") or m["agent"], "by": "user",
-                  **{k: str(e[k])[:4000] for k in ("effort", "instructions") if e.get(k) is not None}, **({"leads": under, "fixed": True} if under else {})})
+        m.update({"role": role or m["role"], "agent": e.get("model") or m["agent"], "by": "user", **({"leads": under, "fixed": True} if under else {})})
+        set_effort(m, e.get("effort"))
+        if e.get("instructions") is not None:
+            m["instructions"] = str(e["instructions"])[:4000]
         if under == []:  # before a run: left to the plan
             m.pop("leads", None)
             m.pop("fixed", None)
@@ -297,9 +302,11 @@ class Orchestrator(Leads, Hiring, Mainline):
         self.s.setdefault("size", 0)
         self.s.setdefault("usage", [])
         self.s.setdefault("hold", cfg.run["approve"] == "all" and not auto_approve)  # the user approves every merge
-        self.s.setdefault("lead", {"agent": "", **{k: cfg.orchestrator[k] for k in ("effort", "instructions", "area", "only") if k in cfg.orchestrator}})
+        self.s.setdefault("lead", {"agent": "", **{k: cfg.orchestrator[k] for k in ("effort", "effort_by", "instructions", "area", "only") if k in cfg.orchestrator}})
         if self.s.get("only_at", 0) <= cfg.only_at:  # else something was said about it during this run, and it still holds
             self.s.update(only=[*cfg.run["only"]], only_at=cfg.only_at)
+        if self.s.get("efforts_at", 0) <= cfg.efforts_at:
+            self.s.update(efforts={**cfg.efforts}, efforts_at=cfg.efforts_at)
         for name in [self.s["lead"]["agent"], self.s["orchestrator"], *(x[k] for x in self.s["leads"] for k in ("agent", "on")), *(n for x in [self.s["lead"], *self.s["leads"]] for n in x.get("only") or ()), *(m["agent"] for m in self.s["team"]), *self.s["only"]]:
             self.use(name)
         self.talks = Talks(self)
@@ -347,6 +354,52 @@ class Orchestrator(Leads, Hiring, Mainline):
             others = self.cfg.leaders(self.s["only"]) if self.cfg.orchestrator["fallback"] or not first else []
         names = [n for n in dict.fromkeys([first, *others]) if n in self.agents and (n == first or self.allows(n))]
         return names or [n for n in dict.fromkeys([*LEADERS, *self.agents]) if n in self.agents and self.allows(n)]  # the host has none, so a teammate's
+
+    # ---- how hard they think ---------------------------------------------------------------------
+
+    def tuned(self, a: Agent) -> Agent:
+        """An agent, thinking as hard as the user wants its model to."""
+        return replace(a.at(e), tuned=True) if (e := self.s["efforts"].get(a.name)) and a.levels() else a
+
+    def levels(self, name: str) -> list[str]:
+        """How hard a model can be told to think, on anyone's account."""
+        have = {e for a in self.accounts(name) or [self.cfg.extra.get(name) or self.cfg.agents[name]] for e in a.levels()}
+        return [e for e in EFFORTS if e in have]
+
+    def effort(self, x: dict, name: str) -> str:
+        """How hard an orchestrator or an agent is to think on this model, if that isn't up to the model."""
+        return own_effort(x, name, self.s["efforts"])
+
+    def set_efforts(self, new: dict, by: str = "", keep: bool = False) -> None:
+        """How hard everyone thinks who runs on these models, from their next step on. Nothing = as usual. `keep` for the runs after this one too.
+        Raises ValueError."""
+        had, now = self.s["efforts"], {}
+        for n, effort in new.items():
+            a = self.agents.get(name := n if n in self.agents else self.cfg.find(str(n))) or self.cfg.extra.get(name) or self.cfg.agents[name]
+            now[name] = fitting(a, effort, self.levels(name))
+        if not (now := {n: e for n, e in now.items() if e != had.get(n, "")}):
+            return
+        self.s.update(efforts={n: e for n, e in {**had, **now}.items() if e}, efforts_at=set_efforts(self.root, self.cfg, now) if keep else time.time())
+        self.log("team", f"{by or 'you'} said how hard they think: {listed(f'{n} at {spoken(e)}' for n, e in now.items())}", by=by)
+        self.note_agents()
+        self.store.save()
+
+    def change_efforts(self, text: str, by: str) -> None:
+        """{"opus": "max", "sonnet": ""}, from the window or the terminal."""
+        try:
+            self.set_efforts(json.loads(text), by, keep=True)
+        except (ValueError, TypeError, AttributeError, ConfigError) as err:
+            self.log("warn", f"how hard they think stays as it was: {err}")
+
+    def said_efforts(self, raw, text: str, by: str) -> None:
+        """The orchestrator understood that the user wants a model to think harder, or less hard. It holds for this run."""
+        new = {str(x["model"]): "" if x["effort"] == "default" else x["effort"] for x in raw or ()}
+        if not new or not (THINKING.search(text) or self.cfg.mentions(text, self.agents)):
+            return
+        try:
+            self.set_efforts(new, by)
+        except (ValueError, ConfigError) as e:
+            self.log("warn", f"how hard they think stays as it was: {e}")
 
     def limit(self, names: list[str], by: str = "", keep: bool = False) -> bool:
         """Use only these agents from now on, or any of them if there are none. `keep` for the runs after this one too."""
@@ -476,7 +529,7 @@ class Orchestrator(Leads, Hiring, Mainline):
 
     def models(self, able=None) -> list[Agent]:
         """What the team can run on right now, and how each has done so far."""
-        return [replace(self.agents[n], record=self.record.says(n)) for n in (self.able() if able is None else able)]
+        return [replace(self.tuned(self.agents[n]), record=self.record.says(n)) for n in (self.able() if able is None else able)]
 
     def submit(self, kind: str, text: str = "", by: str = "") -> None:
         """Input from the terminal or dashboard: approve, stop or message. Loop thread only.
@@ -489,6 +542,8 @@ class Orchestrator(Leads, Hiring, Mainline):
             return self.answer(text, by)
         if kind == "hold":
             return self.hold(text, by)
+        if kind == "effort":
+            return self.change_efforts(text, by)
         if kind == "team" and self.edit_lead(text, by):
             return  # done on the spot, so it also works while the orchestrator is thinking
         if kind == "message":
@@ -521,7 +576,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             self.put_on(who, lead["agent"])
             self.swapped(who)
         self.log("team", f"{says} the {self.called(who)}: {self.runs_on(who) or lead['agent'] or 'same model'}"
-                         f"{', ' + lead['effort'] + ' effort' if lead['effort'] else ''}{', whose agents run on ' + listed(lead['only']) if e.get('only') else ''}", by=by)
+                         f"{' at ' + spoken(lead['effort']) if lead['effort'] or e.get('effort') is not None else ''}{', whose agents run on ' + listed(lead['only']) if e.get('only') else ''}", by=by)
         if isinstance(e.get("crew"), list) and self.several():
             self.leads_over(who, e["crew"])
         if e.get("only") is not None or e.get("crew") is not None:
@@ -621,9 +676,9 @@ class Orchestrator(Leads, Hiring, Mainline):
             return first
         mine = [a for a in self.accounts(name) if self.up(a) and (not a.lender or a.lender in self.machines)]
         if t["session"] and (same := next((a for a in mine if a.lender == t.get("on", "")), None)):
-            return same  # it remembers the work
+            return self.tuned(same)  # it remembers the work
         busy = [o.get("on", "") for o in map(self.task, self.jobs) if o is not t and o["agent"] == name and o["status"] == "running"]
-        return min(mine, key=lambda a: (busy.count(a.lender) / a.max_parallel, not a.lender))  # when it's equal, away from the one that also runs the tests
+        return self.tuned(min(mine, key=lambda a: (busy.count(a.lender) / a.max_parallel, not a.lender)))  # when it's equal, away from the one that also runs the tests
 
     def room(self, name: str) -> int:
         """How many of an agent can work at once, on all of the host's computers."""
@@ -631,10 +686,10 @@ class Orchestrator(Leads, Hiring, Mainline):
         return sum(a.max_parallel for a in mine if self.up(a)) or self.agents[name].max_parallel
 
     def choose(self, name: str, by: str = "") -> Agent | None:
-        return next((a for a in self.accounts(name, by) if self.up(a)), None)
+        return next((self.tuned(a) for a in self.accounts(name, by) if self.up(a)), None)
 
     def usable(self, name: str) -> bool:
-        return self.choose(name) is not None
+        return any(self.up(a) for a in self.accounts(name))
 
     def lost(self, name: str) -> bool:
         """Nobody can run it until someone does something about it."""
@@ -671,6 +726,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 "why": next((self.offline[self.key(x)] for x in self.accounts(n) if self.key(x) in self.offline), "")}
             for n, a in self.agents.items()}
         self.s["more"] = {n: a.model for n, a in self.cfg.extra.items()}
+        self.s["thinks"] = {n: {"usual": a.effort, "levels": self.levels(n)} for n, a in {**self.cfg.extra, **self.agents}.items()}
 
     async def call(self, agent: Agent, turn: Turn, task: str = "", speaker: str = "", job: str = "", boss: str = "") -> Result:
         """Run one agent turn, record its cost and take the agent out of rotation if it can't work.
@@ -689,8 +745,22 @@ class Orchestrator(Leads, Hiring, Mainline):
                 await asyncio.to_thread(files.hand_out, self.root, turn.cwd, self.s["files"])
             except OSError as e:
                 self.log("warn", f"the attached files couldn't be copied for this agent: {e}", task, agent.name)
-        began = time.time()
-        r = await (self.helpers.run(agent, turn, emit) if agent.lender else run_agent(agent, turn, emit))
+        own = next((a for a in self.accounts(agent.name) if a.lender == agent.lender), agent)  # where we keep what we learn about it
+        if own.takes is not None and agent.effort in EFFORTS and agent.effort not in own.levels():
+            agent = replace(agent, takes=own.takes, effort=own.at(agent.effort).effort)  # it has refused this since then
+        began, wanted = time.time(), agent
+        while True:
+            r = await (self.helpers.run(agent, turn, emit) if agent.lender else run_agent(agent, turn, emit))
+            if r.kind != faults.EFFORT or not agent.effort or r.tokens or time.time() - began > REFUSED:
+                break  # else its model doesn't take this effort, and nothing was done yet, so it gets the nearest one that it may take
+            left = [e for e in agent.levels() if e != agent.effort]
+            agent = replace(agent, takes=left, effort=nearest(agent.effort, left) if left and agent.effort in EFFORTS else "")
+        if agent is not wanted and r.kind != faults.EFFORT:  # that was it, so it's remembered
+            own.takes = agent.takes
+            if own.effort == wanted.effort or own.effort in EFFORTS and own.effort not in own.takes:
+                own.effort = agent.effort
+            self.log("warn", f"{self.whose(agent)} can't be told to think at {spoken(wanted.effort)}, so it goes on at {spoken(agent.effort)}", task, agent.name)
+            self.note_agents()
         if agent.lender and agent.lender not in self.machines:  # they pay for it, so it doesn't count towards the host's limit
             lent = self.s.setdefault("lent", {})
             lent[agent.lender] = lent.get(agent.lender, 0) + r.cost
@@ -745,8 +815,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                         if self.runs_on(me):
                             self.log("step", f"{name} takes over as {self.called(me)}", task, boss=me)
                         self.put_on(me, name)
-                    mine = self.choose(name)  # the host's if there is one, because this includes what decides about merging
-                    agent = replace(mine, effort=lead["effort"] or mine.effort)
+                    agent = self.choose(name).at(self.effort(lead, name))  # the host's if there is one, because this includes what decides about merging
                     r = await self.ask_lead(agent, Turn(prompt + self.among(me) + P.standing(self.s["lead"]["instructions"], me == LEAD), cwd, readonly=True,
                                                         schema=schema, timeout=900), task, me)
                     if r is None:
@@ -815,7 +884,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             if model not in (staff := self.staff(leads)):
                 model = next((n for n in staff if model.lower() in (n.lower(), self.agents[n].model.lower())), self.cfg.closest(model, staff))
                 self.log("warn", f"{mid} was put on {r['model']!r}; using {model}")
-            effort = r["effort"] if r["effort"] in ("low", "medium", "high") else ""
+            effort = r["effort"] if r["effort"] in EFFORTS else ""
             m = {"id": mid, "role": str(r["role"]), "agent": model, "effort": effort, "instructions": str(r["instructions"]), **({"leads": leads} if leads else {})}
             if old := self.memory.person(mid, m["role"]):
                 m.update(instructions=m["instructions"].strip() or old["instructions"], back=old["tasks"])
@@ -964,7 +1033,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 self.put_under(m, leads)
                 await self.comply()
             if leads == old["leads"] or any(m[k] != old[k] for k in ("role", "agent", "effort", "instructions")):  # else that is all they changed
-                self.log("team", f"{by or 'you'} changed {m['role']}: {m['agent']}{', ' + m['effort'] + ' effort' if m['effort'] else ''}", by=by)
+                self.log("team", f"{by or 'you'} changed {m['role']}: {m['agent']}{' at ' + spoken(m['effort']) if m['effort'] or e.get('effort') is not None else ''}", by=by)
             await self.switch(m)
         else:
             self.s["size"] = len(self.crew())  # they decide how many there are from now on
@@ -972,7 +1041,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             self.log("team", f"{by or 'you'} took {m['role']} off the team", by=by)
             await self.dismiss(m)
         elif e["op"] == "add":
-            self.log("team", f"{by or 'you'} added {m['role']}, on {m['agent']}", by=by)
+            self.log("team", f"{by or 'you'} added {m['role']}, on {on_model(self.s, m, m['agent'])}", by=by)
             self.store.save()
             if self.s["plan"]:
                 await self.steer(
@@ -1029,6 +1098,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                                            P.sharing(many, MOST, leads, top, self.s["lead"].get("area", "")) if more else "", after, self.talked_about(feedback) if previous else ""),
                                     P.leading(schema, self.staff()) if more else schema, self.integ_wt)
             self.said_only(data.get("allow"), feedback or self.s["goal"], by)
+            self.said_efforts(data.get("efforts"), feedback or self.s["goal"], by)
             await self.comply()
             if (says := str(data.get("reply", "")).strip()) and not data["tasks"]:  # it was a question, or there is nothing to build
                 self.s["status"] = "approval" if previous else "answered"
@@ -1312,11 +1382,10 @@ class Orchestrator(Leads, Hiring, Mainline):
             span["end"] = time.time()
 
     async def _run_task(self, t: dict) -> None:
-        agent, tid = self.spread(t["agent"], t) or self.agents[t["agent"]], t["id"]
+        agent, tid = (self.spread(t["agent"], t) or self.tuned(self.agents[t["agent"]])).at(self.effort(self.member(t), t["agent"])), t["id"]
         if t["session"] and t.get("on", "") != agent.lender:  # the conversation is on another computer
             t["session"] = None
         t["on"] = agent.lender
-        agent = replace(agent, effort=self.member(t)["effort"] or agent.effort)
         wt, branch, integ = self.home / tid, self.branch(t), self.s["integ"]
         self.log("step", f"started: {t['title']}" + (f" (on {agent.lender})" if agent.lender in self.machines else f" (on {agent.lender}'s account)" if agent.lender else ""), tid, agent.name)
         if not (wt / ".git").exists():
@@ -1556,7 +1625,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         # On this computer, because it has to run things. Someone other than the orchestrator, who has its own ideas of the work.
         able = [n for n in dict.fromkeys(["sonnet", "astra", *LEADERS, *self.agents]) if n in self.able() and not self.agents[n].lender]
         name = next((n for n in able if n != self.runs_on(self.chair())), able[0] if able else "")
-        agent = next((a for a in self.accounts(name) if not a.lender and self.up(a)), None) if name else None
+        agent = next((self.tuned(a) for a in self.accounts(name) if not a.lender and self.up(a)), None) if name else None
         if not agent:
             return ""
         wt, branch = self.home / "qa", f"agentos/{s['id']}/qa"
@@ -1705,6 +1774,8 @@ class Orchestrator(Leads, Hiring, Mainline):
         to = self.reach(who) if not sender else [i for i in self.reach(who) if i != sender] if how == "leads" and note.hops < 9 else [sender] if how == "led" and sender == self.head() and note.hops < 2 else []
         words = not by and bool(note.wish if note else not quiet)  # the user's own, so it can be them who asks for another agent
         schema = P.hiring(P.STEER if hands else P.heading(P.STEER), self.staff([who]), [*self.agents, *self.cfg.extra])
+        if not (tunes := who == self.chair() and not note and not quiet):
+            schema = P.without(schema, "efforts")
         if self.must_ask(who):
             schema = P.asking(schema, words)
         if waits := self.undecided() if not quiet and not by else "":
@@ -1718,7 +1789,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             return await self.think(P.steer(self.s["goal"], self.rules(), self.s["team"], self.s["tasks"],
                                             self.models(self.able([who])), self.signed(text, by) if not note else text,
                                             self.clock(), self.s["size"], self.ruled_out([who]), self.brief(), who, self.called(sender) if sender else "", shared, more,
-                                            how == "leads", hands, not self.several(), who == self.chair(), said, how == "led", self.permission(who, words), waits),
+                                            how == "leads", hands, not self.several(), who == self.chair(), said, how == "led", self.permission(who, words), waits, tunes),
                                     P.telling(schema, to, how), self.integ_wt, who=who)
         except RunFailed as e:
             self.chat(LEAD, f"I couldn't act on that: {e}", boss=who)
@@ -1751,6 +1822,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         try:
             if not quiet and (chair or not shared):
                 self.said_only(d.get("allow"), text, by, "" if chair else who)
+                self.said_efforts(d.get("efforts"), text, by)
                 await self.comply()
             if d.get("leads"):
                 self.s["leads"], names = self.appoint(d["leads"], self.s["leads"], 0 if quiet else MOST - len(there), update=True)
@@ -1794,7 +1866,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             elif t and not m and mine(t) and (r := next((r for r in requests(self.s) if r["member"] == a["owner"] and t["id"] not in r["takes"]), None)) and t["owner"] != a["owner"]:
                 r["takes"].append(t["id"])  # it gets that too, if it comes
         if not quiet:
-            for c in [*({"op": "change", **c, "effort": c["effort"].replace("default", "")} for c in d["change"]),
+            for c in [*({"op": "change", **c, "effort": {"same": None, "default": ""}.get(c["effort"], c["effort"])} for c in d["change"]),
                       *({"op": "remove", "id": i} for i in d["remove"])]:
                 try:
                     if c["id"] in self.leads() and (chair or c["op"] == "change" and c["id"] == who):
@@ -1810,7 +1882,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 except ValueError as e:
                     self.log("warn", f"the team wasn't changed: {e}")
                     continue
-                self.log("team", f"{m['role']} {'leaves the team' if m.get('gone') else 'is now on ' + m['agent']}")
+                self.log("team", f"{m['role']} " + ("leaves the team" if m.get("gone") else f"is now on {m['agent']}{' at ' + spoken(c['effort']) if c['effort'] is not None else ''}"))
                 await (self.dismiss(m) if m.get("gone") else self.switch(m))
                 if self.s["size"] or m.get("gone"):
                     self.s["size"] = len(self.crew())

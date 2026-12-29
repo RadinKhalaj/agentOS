@@ -18,8 +18,9 @@ import asyncio
 from dataclasses import dataclass
 
 from . import prompts as P
+from .config import EFFORTS, either, nearest, spoken
 from .faults import RunFailed
-from .talks import ALL, LEAD, OPEN
+from .talks import ALL, LEAD, OPEN, YOU
 
 MOST = 5  # at once, with the first one
 AUTO, NOBODY = "auto", "none"  # who leads the others, besides one of them: the first one decides, or nobody does
@@ -125,8 +126,8 @@ def find_lead(s: dict, name: str) -> str:
 def check_edit(e: dict, models) -> None:
     if e.get("model") and e["model"] not in models:
         raise ValueError(f"{e['model']} isn't available here. Choose from {', '.join(models)}")
-    if e.get("effort") not in (None, "", "low", "medium", "high"):
-        raise ValueError("effort is low, medium or high")
+    if e.get("effort") not in (None, "", *EFFORTS):
+        raise ValueError(f"effort is {either(EFFORTS)}")
     if (only := e.get("only")) is not None:
         if not isinstance(only, list):
             raise ValueError("say as a list which models its agents may use")
@@ -134,8 +135,34 @@ def check_edit(e: dict, models) -> None:
             raise ValueError(f"{listed(wrong)} {'is' if len(wrong) == 1 else 'are'}n't available here. Choose from {', '.join(models)}")
 
 
+def set_effort(x: dict, effort: str | None, by: str = YOU) -> None:
+    """How hard an orchestrator or an agent is to think, or nothing for as usual. None = nothing was said about it."""
+    if effort is not None:
+        x.update(effort=effort, effort_by=by)
+
+
+def own_effort(x: dict, model: str, efforts: dict) -> str:
+    """How hard one of them is to think, if that isn't up to the model it runs on. What you said about it counts first, then what you said about its
+    model (`efforts`), and then what the plan says."""
+    return x.get("effort") or "" if x.get("effort_by") == YOU or model not in efforts else ""
+
+
+def runs_at(s: dict, x: dict, model: str) -> str:
+    """How hard one of them thinks in a run, on this model. Empty = as usual for the model."""
+    efforts = s.get("efforts") or {}
+    wish, levels = own_effort(x, model, efforts) or efforts.get(model, ""), (s.get("thinks") or {}).get(model, {}).get("levels")
+    return wish if levels is None else nearest(wish, levels) if wish and levels else ""
+
+
+def on_model(s: dict, x: dict, model: str) -> str:
+    """What one of them runs on, for people: "opus", or "opus at max effort" if it isn't as usual."""
+    return f"{model} at {spoken(effort)}" if (effort := runs_at(s, x, model)) else model
+
+
 def _set(x: dict, e: dict) -> None:
-    x.update({k: str(e[k]).strip()[:4000] for k in ("effort", "instructions") if e.get(k) is not None})
+    set_effort(x, e.get("effort"))
+    if e.get("instructions") is not None:
+        x["instructions"] = str(e["instructions"]).strip()[:4000]
     if e.get("only") is not None:
         x["only"] = [*dict.fromkeys(e["only"])]
 
@@ -178,7 +205,7 @@ def edit_leads(s: dict, e: dict, models) -> dict:
             raise ValueError("unknown edit")
         x.update(area=x["area"] if e.get("area") is None else named([s.get("lead") or {}, *leads], x["id"], e["area"]),
                  agent=x["agent"] if e.get("model") is None else e["model"], by="user")
-    _set(x, e)
+    _set(x, {**e, "effort": e.get("effort") or None} if e["op"] == "add" else e)
     return x
 
 
@@ -208,16 +235,16 @@ def seats(c: dict) -> None:
 def arrange(c: dict, team: list[dict], e: dict, models) -> None:
     """Before a run: the user's edit to who orchestrates. `c` is from `choose`, `team` the agents they chose already. Besides what `edit_leads`
     takes there are {"op": "many", "id": "3"}, {"op": "head", "id": ...}, {"op": "line", "ids": [two of them], "on"}, {"op": "set", "many", "head",
-    "rows"} for all of it at once, and `crew`: the ids of the agents an orchestrator leads."""
+    "rows"} for all of it at once, and `crew`: the ids of the agents an orchestrator leads. A row has "id", "model", "area" and "effort"."""
     op, who = e.get("op"), str(e.get("id"))
     if op == "set":
         new = {"lead": {**c["lead"]}, "leads": [{**x} for x in c["leads"]], "head": AUTO, "many": 0, "lines": [*c.get("lines", ())]}
         rows = e["rows"]
-        edit_lead(new["lead"], {"op": "change", "model": rows[0]["model"], "area": rows[0]["area"]}, models)
+        edit_lead(new["lead"], {"op": "change", **{k: rows[0].get(k) for k in ("model", "area", "effort")}}, models)
         new["leads"] = [x for x in new["leads"] if x["id"] in {r["id"] for r in rows}]
         ids = [LEAD]
         for r in rows[1:]:
-            x = edit_leads(new, {"op": "change" if r["id"] else "add", "id": r["id"], "model": r["model"], "area": r["area"]}, models)
+            x = edit_leads(new, {"op": "change" if r["id"] else "add", **{k: r.get(k) for k in ("id", "model", "area", "effort")}}, models)
             ids.append(x["id"])
         new["many"] = max(int(e["many"]), len(ids)) if e["many"] else 0
         if new["many"] > MOST:
@@ -496,8 +523,9 @@ class Leads:
             if (update and model or not x["agent"]) and model != x["agent"]:
                 staff = self.staff()
                 x["agent"] = model if model in staff else self.cfg.closest(model, staff)
-            said = {"area": named([me, *leads], x["id"], r["area"]), "effort": r["effort"] if r["effort"] in ("low", "medium", "high") else "",
-                    "instructions": str(r["instructions"]).strip()[:4000]}
+            said = {"area": named([me, *leads], x["id"], r["area"]), "instructions": str(r["instructions"]).strip()[:4000]}
+            if r["effort"] in EFFORTS and x.get("effort_by") != YOU:
+                said["effort"] = r["effort"]
             x.update({k: v for k, v in said.items() if v and (update or not x[k])})
         return leads, names
 
@@ -577,7 +605,7 @@ class Leads:
         x = edit_leads(self.s, e, self.pickable())
         self.use(x["agent"])
         self.s["many"] = len(self.leads())  # they decide how many there are from now on
-        self.log("team", f"{by or 'you'} added another orchestrator{', for ' + x['area'] if x['area'] else ''}{', on ' + x['agent'] if x['agent'] else ''}", by=by)
+        self.log("team", f"{by or 'you'} added another orchestrator{', for ' + x['area'] if x['area'] else ''}{', on ' + on_model(self.s, x, x['agent']) if x['agent'] else ''}", by=by)
         self.settle(alone)
         if e.get("crew"):
             self.leads_over(x["id"], e["crew"])

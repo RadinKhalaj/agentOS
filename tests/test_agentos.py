@@ -6,6 +6,7 @@ import faulthandler
 import hashlib
 import http.server
 import io
+import itertools
 import json
 import os
 import re
@@ -46,7 +47,7 @@ NODE, BROWSER = shutil.which("node"), desktop.browser()  # before tests change w
 FAKE_CLI = Path(__file__).with_name("fake_cli.py")
 OK = {"verdict": "approve", "feedback": "fine", "talk_with": [], "fixer": ""}
 DONE = {"done": True, "summary": "built it", "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
-STEER = {"reply": "ok", "allow": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
+STEER = {"reply": "ok", "allow": [], "efforts": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
 
 
@@ -75,8 +76,8 @@ def staffed(tasks, team=None):
     return {"team": team, "tasks": [{k: v for k, v in t.items() if k != "_model"} for t in tasks]}
 
 
-def plan(*tasks, verify="", setup="", team=None, lint="", coverage="", allow=()):
-    return {"allow": [*allow], "reply": "", "summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
+def plan(*tasks, verify="", setup="", team=None, lint="", coverage="", allow=(), efforts=()):
+    return {"allow": [*allow], "efforts": [*efforts], "reply": "", "summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
@@ -694,6 +695,279 @@ class LimitTests(Base):
         self.assertIn("Any agent", self.agentos("only", "all")[1])
         next((self.tmp / "bin").glob("grok*")).unlink()
         self.assertIn("nobody left", self.agentos("only", "grok")[1])
+
+
+class EffortTests(Base):
+    """How hard everyone thinks: what the user says about one of them comes first, then about its model, then what the plan says, then the settings."""
+    LEVELS = [*config.EFFORTS]
+
+    def make(self, *a, **kw):
+        real = config.load
+
+        def load(root):  # like a real start, which asks the CLIs what they offer
+            cfg = real(root)
+            cfg.discover()
+            return cfg
+        with mock.patch.object(config, "load", load):
+            return super().make(*a, **kw)
+
+    def effort(self, call):
+        args = call["args"]
+        return next((args[i + 1] for i, x in enumerate(args) if x in ("--effort", "--reasoning-effort")), "")
+
+    def at(self, words):
+        """How hard whoever worked on the task with these words was told to think."""
+        return [self.effort(c) for c in self.calls() if words in c["prompt"] and not {"--json-schema", "--output-schema"} & {*c["args"]}]
+
+    def agentos(self, *args):
+        p = subprocess.run([sys.executable, "-m", "agentos", *args], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_however_someone_puts_it(self):
+        cfg = config.load(None)
+        cfg.discover()
+        every = {"opus": "max", "fable": "max", "sonnet": "max", "astra": "max", "grok": "xhigh"}  # each as near to it as it gets, and Gemini's CLI has no such setting
+        for said, new in (("opus max", {"opus": "max"}), ("opus=xhigh sonnet=low", {"opus": "xhigh", "sonnet": "low"}), ("astra and opus at high effort", {"astra": "high", "opus": "high"}),
+                          ("max for opus", {"opus": "max"}), ("Opus to Extra High, sonnet: low", {"opus": "xhigh", "sonnet": "low"}), ("low sonnet high opus", {"sonnet": "low", "opus": "high"}),
+                          ("openai max", {"astra": "max"}), ("gpt-6.2-sol xhigh", {"gpt-6.2-sol": "xhigh"}), ("opus usual", {"opus": ""}), ("maximum", every), ("all max", every),
+                          ("everyone usual", dict.fromkeys(cfg.installed(), ""))):
+            with self.subTest(said):
+                self.assertEqual(cfg.tuning(said), new)
+        for wrong, why in (("opus", "say which one and how hard"), ("opus harder", "say which one"), ("", "say which one"), ("opus max sonnet", "say which one"), ("sonner max", "Did you mean sonnet"),
+                           ("grok max", "grok takes low, medium, high, xhigh or usual"), ("gpt-6.2-sol max", "takes low, medium, high, xhigh or usual"), ("neon high", "gemini has no setting for it")):
+            with self.subTest(wrong), self.assertRaisesRegex(config.ConfigError, why):
+                cfg.tuning(wrong)
+        with self.assertRaisesRegex(config.ConfigError, "effort is low, medium, high, xhigh or max"):
+            cfg.heed({"opus": "harder"})
+
+    def test_what_each_takes(self):
+        cfg = config.load(None)
+        cfg.discover()
+        have = lambda n: (cfg.agents.get(n) or cfg.extra[n]).levels()
+        self.assertEqual((have("opus"), have("astra"), have("gpt-6.2-sol"), have("grok"), have("neon")), (self.LEVELS, self.LEVELS, self.LEVELS[:4], self.LEVELS[:4], []))
+        grok = cfg.agents["grok"]
+        self.assertEqual([grok.at(e).effort for e in ("low", "max", "", "harder", None)], ["low", "xhigh", grok.effort, grok.effort, grok.effort])
+        self.assertEqual(cfg.agents["neon"].at("max").effort, cfg.agents["neon"].effort)
+        self.assertEqual(config.nearest("low", ["high", "max"]), "high")
+        own = lambda *command: config.Agent("x", ["command"], "m", "high", command=[*command])
+        self.assertEqual((own("ai", "{prompt}").levels(), own("ai", "--think={effort}", "{prompt}").levels()), ([], self.LEVELS))
+        turn = Turn("what is {model} at {effort}?", self.root)
+        self.assertEqual(ADAPTERS["command"].build(own("ai", "--think={effort}", "{prompt}").at("max"), turn, self.tmp)[0], ["ai", "--think=max", turn.prompt])
+
+    def test_who_wins(self):
+        """The same in the program and in the window, whatever was said about whom."""
+        wants = lambda plan, you, model: you or model or plan  # what counts, from who said it
+        cases, out = [], []
+        for plan_, you, model, levels in itertools.product(("", "low", "max"), ("", "high", "max"), ("", "medium", "xhigh"), (self.LEVELS, self.LEVELS[:3], [], None)):
+            x = {"effort": you or plan_, **({"effort_by": "you"} if you else {})}
+            s = {"efforts": {"m": model} if model else {}, "thinks": {} if levels is None else {"m": {"usual": "medium", "levels": levels}}}
+            wish = wants(plan_, you, model)
+            cases.append((x, s))
+            out.append(wish if levels is None or not wish else config.nearest(wish, levels) if levels else "")
+        self.assertEqual([leads.runs_at(s, x, "m") for x, s in cases], out)
+        self.assertEqual(leads.runs_at({"efforts": {"m": "max"}}, {"effort": "", "effort_by": "you"}, "m"), "max")  # you said as usual for its model, and that's what you said about the model
+        if not NODE:
+            return
+        js = (Path(config.__file__).parent / "leads.js").read_text(encoding="utf-8")
+        part = re.search(r"/\* ---- how hard they think ---- \*/\n(.*?)\n/\* ---- ", js, re.S)[1]
+        script = f"let S = {{}}, lobby = null\n{part}\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(([x, s]) => (S = s, effortOf(x, 'm')))))"
+        p = subprocess.run([NODE, "-"], input=script, capture_output=True, encoding="utf-8")
+        self.assertEqual(json.loads(p.stdout or json.dumps(p.stderr)), out)
+
+    def test_everyone_is_told(self):
+        config.set_efforts(self.root, config.load(self.root), {"astra": "max", "sonnet": "xhigh"})
+        team = [member("a", "opus", effort="xhigh"), member("b", "astra", effort="low"), member("c", "sonnet"), member("d", "neon", effort="high"), member("e", "grok", effort="max")]
+        self.replies(plan=[plan(*(task(m["id"], f"Part {m['id']}.\nSH: echo 1 > {m['id']}.txt", owner=m["id"]) for m in team), team=team)], qa=[{"tried": ["it"], "problems": [], "summary": "works"}],
+                     opinion=[{"findings": [], "summary": "ok"}])
+        s = self.go(self.make(second_review="always", qa="always"))
+        self.assertEqual((s["status"], s["error"]), ("done", ""), [e["text"] for e in self.store.events if e["kind"] == "warn"])
+        usual = config.load(None).agents
+        self.assertEqual([self.at(f"Part {x}.")[0] for x in "abcde"], ["xhigh", "max", "xhigh", "", "xhigh"])  # neon can't be told, and grok has no max
+        self.assertEqual(self.effort(self.calls()[0]), usual["opus"].effort)
+        self.assertTrue(all(self.effort(c) == "max" for c in self.calls() if c["cli"] == "codex"))  # also as a second reviewer or tester
+        first = self.calls()[0]
+        self.assertIn("The user wants it to think at max effort, so default is that.", first["prompt"])
+        self.assertIn("Its effort can't be changed", first["prompt"])
+        self.assertEqual(json.loads(first["args"][first["args"].index("--json-schema") + 1])["properties"]["team"]["items"]["properties"]["effort"]["enum"], ["default", *self.LEVELS])
+
+    def test_changed_during_a_run(self):
+        self.replies(plan=[plan(task("a", "Part a.\nSH: touch $FAKE/x; sleep 1; echo 1 > a.txt"), task("b", "Part b.\nSH: echo 1 > b.txt", "opus", ["a"]), task("c", "Part c.\nSH: echo 1 > c.txt", deps=["a"]))])
+        s = self.go_and(self.make(), ("effort", json.dumps({"sonnet": "max", "opus": "low"})), ("effort", json.dumps({"neon": "high"})), ("effort", "nonsense"), ("effort", json.dumps({"opus": 3})),
+                        {"op": "change", "id": "b-dev", "effort": "high"}, {"op": "change", "id": "orchestrator", "effort": "xhigh"}, {"op": "change", "id": "a-dev", "effort": "hardest"},
+                        when=lambda s: (self.fake / "x").exists())
+        self.assertEqual((s["status"], s["efforts"], s["lead"]["effort"], s["lead"]["effort_by"]), ("done", {"sonnet": "max", "opus": "low"}, "xhigh", "you"))
+        self.assertEqual([self.at(f"Part {x}.")[0] for x in "abc"], ["medium", "high", "max"])  # what is being worked on goes on as it was
+        self.assertEqual(self.effort(self.calls()[-1]), "xhigh")  # the last look
+        self.assertEqual(config.load(self.root).efforts, {"sonnet": "max", "opus": "low"})  # remembered for the project
+        said = "\n".join(e["text"] for e in self.store.events)
+        for part in ("you said how hard they think: sonnet at max effort and opus at low effort", "b-dev expert: opus at high effort", "the orchestrator: opus at extra high effort", "gemini has no setting for it", "effort is low, medium"):
+            self.assertIn(part, said)
+
+    def test_back_to_usual(self):
+        orch = self.make()
+        orch.set_efforts({"opus": "max", "astra": "low"}, keep=True)
+        orch.set_efforts({"opus": "max"}, keep=True)  # nothing new
+        orch.set_efforts({"opus": ""}, keep=True)
+        self.assertEqual((orch.s["efforts"], config.load(self.root).efforts), ({"astra": "low"}, {"astra": "low"}))
+        self.assertEqual([e["text"] for e in self.store.events], ["you said how hard they think: opus at max effort and astra at low effort", "you said how hard they think: opus at usual effort"])
+        self.assertEqual((orch.choose("astra").effort, orch.choose("opus").effort), ("low", config.load(None).agents["opus"].effort))
+
+    def test_said_in_the_goal(self):
+        self.replies(plan=[plan(task("a", "Part a.\nSH: echo 1 > a.txt"), efforts=[{"model": "sonnet", "effort": "max"}])])
+        s = self.go(self.make(goal="build a thing, sonnet should think hard"))
+        self.assertEqual((s["status"], s["efforts"], self.at("Part a.")), ("done", {"sonnet": "max"}, ["max"]))
+        self.assertEqual(config.load(self.root).efforts, {})  # for this run
+        (self.fake / "plan.0").unlink()
+        self.replies(plan=[plan(task("b", "SH: echo 1 > b.txt"), efforts=[{"model": "sonnet", "effort": "max"}])])
+        self.assertEqual(self.go(self.make(goal="build another"))["efforts"], {})  # nobody asked for that
+
+    def test_said_in_chat(self):
+        self.replies(plan=[plan(task("a", "SH: until [ -f $FAKE/steer.1 ]; do sleep 0.1; done; sleep 1; echo 1 > a.txt"), task("b", "Part b.\nSH: echo 1 > b.txt", "grok", ["a"]), task("c", "Part c.\nSH: echo 1 > c.txt", "astra", ["a"]))],
+                     steer=[{**STEER, "efforts": [{"model": "grok", "effort": "medium"}], "change": [{"id": "b-dev", "model": "", "effort": "low"}, {"id": "c-dev", "model": "", "effort": "max"}]},
+                            {**STEER, "change": [{"id": "b-dev", "model": "grok", "effort": "default"}, {"id": "c-dev", "model": "opus", "effort": "same"}, {"id": "orchestrator", "model": "", "effort": "low"}]}])
+        s = self.go_and(self.make(), ("message", "grok at medium effort, b less than that, and c as hard as it can"), ("message", "b as usual after all, c on opus, and you quicker"))
+        self.assertEqual((s["status"], s["efforts"], config.load(self.root).efforts), ("done", {"grok": "medium"}, {}))
+        self.assertEqual((self.at("Part b."), self.at("Part c."), self.by_id(s)["c"]["agent"], self.effort(self.calls()[-1])), (["medium"], ["max"], "opus", "low"), [e["text"] for e in self.store.events if e["kind"] == "team"])
+
+    def test_a_model_that_doesnt_take_it(self):
+        (self.fake / "codex.levels").write_text("low medium high")
+        self.replies(plan=[plan(task("a", "Part a.\nSH: echo 1 > a.txt", "astra"), task("b", "Part b.\nSH: echo 1 > b.txt", "astra", deps=["a"]))])
+        orch = self.make()
+        orch.set_efforts({"astra": "max"})
+        s = self.go(orch)
+        self.assertEqual((s["status"], self.by_id(s)["a"]["agent"]), ("done", "astra"), [e["text"] for e in self.store.events if e["kind"] == "warn"])
+        self.assertEqual((self.at("Part a.")[:3], self.at("Part b.")[0]), (["max", "xhigh", "high"], "high"))
+        self.assertEqual([e["text"] for e in self.store.events if "can't be told" in e["text"]], ["astra can't be told to think at max effort, so it goes on at high effort"])
+        self.assertEqual({self.effort(c) for c in self.calls() if c["cli"] == "codex"}, {"max", "xhigh", "high"})
+        self.assertEqual(sum(self.effort(c) != "high" for c in self.calls() if c["cli"] == "codex"), 2)  # asked for it just once
+        self.assertEqual((s["thinks"]["astra"]["levels"], leads.runs_at(s, {}, "astra")), (["low", "medium", "high"], "high"))  # and so does the window
+
+    def test_a_model_that_fails_for_another_reason(self):
+        (self.fake / "codex.fail").write_text("Unsupported value for reasoning.effort, or whatever")  # it says so whatever it gets
+        self.replies(plan=[plan(task("a", "Part a.\nSH: echo 1 > a.txt", "astra"))])
+        orch = self.make()
+        orch.set_efforts({"astra": "xhigh"})
+        s = self.go(orch)
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertNotEqual(self.by_id(s)["a"]["agent"], "astra")
+        self.assertEqual([self.effort(c) for c in self.calls() if c["cli"] == "codex"][-1], "")
+        self.assertEqual((orch.agents["astra"].levels(), orch.agents["astra"].effort), (self.LEVELS, config.load(None).agents["astra"].effort))  # so we learned nothing about it
+
+    def test_a_teammates(self):
+        orch = self.make()
+        orch.agents.pop("astra")
+        orch.helpers = lend.Helpers()
+        orch.helpers.offer("Bo", {"agents": [{"name": "astra", "cli": "codex", "effort": "high", "takes": ["max", "low", "ultra", "high"]}, {"name": "opus", "cli": "claude"}, {"name": "gemini-5", "cli": "phone", "takes": []}]})
+        orch.meet_helpers()
+        have = lambda n: orch.lent[n]["Bo"].levels()
+        self.assertEqual((have("astra"), have("opus"), have("gemini-5")), (["low", "high", "max"], self.LEVELS[:3], []))  # an older AgentOS doesn't say what it takes
+        orch.set_efforts({"astra": "xhigh", "opus": "max"})
+        self.assertEqual((orch.s["efforts"], orch.choose("astra").effort), ({"astra": "high", "opus": "max"}, "high"))
+        self.assertEqual((orch.tuned(orch.lent["opus"]["Bo"]).effort, orch.choose("opus").effort), ("high", "max"))
+        with self.assertRaisesRegex(config.ConfigError, "phone has no setting for it"):
+            orch.set_efforts({"gemini-5": "low"})
+
+    def test_what_was_said_last_counts(self):
+        orch = self.make()
+        orch.set_efforts({"opus": "max"})
+        again = lambda: Orchestrator(self.root, config.load(self.root), self.store).s["efforts"]
+        self.assertEqual(again(), {"opus": "max"})  # said during the run, so it still holds when that goes on
+        time.sleep(0.01)
+        config.set_efforts(self.root, config.load(self.root), {"astra": "low"})
+        self.assertEqual(again(), {"astra": "low"})
+        (self.root / ".agentos" / "config.toml").write_text('[orchestrator]\nagent = "opus"\neffort = "xhigh"\n[agents.sonnet]\neffort = "max"\n')
+        cfg = config.load(self.root)
+        self.assertEqual((cfg.agents["sonnet"].effort, cfg.efforts, cfg.orchestrator["effort"], cfg.orchestrator["effort_by"]), ("max", {"astra": "low"}, "xhigh", "you"))
+        config.set_efforts(self.root, cfg, {"sonnet": "low", "opus": "low"})
+        orch = self.make()
+        self.assertEqual((orch.choose("sonnet").effort, orch.effort(orch.s["lead"], "opus")), ("low", "xhigh"))  # said about the orchestrator itself
+        (self.root / ".agentos" / "config.toml").write_text('[orchestrator]\neffort = "hard"\n')
+        with self.assertRaisesRegex(config.ConfigError, "orchestrator.effort"):
+            config.load(self.root)
+
+    def test_several_orchestrators_and_a_saved_team(self):
+        models, c = ["opus", "astra"], choose({"agent": "opus", "count": 0, "others": [], "lead": "auto"}, ["opus", "astra"])
+        arrange(c, [], {"op": "set", "many": 2, "head": "auto", "rows": [{"id": "orchestrator", "model": "opus", "area": "Screens", "effort": "max"}, {"id": "", "model": "astra", "area": "Backend", "effort": "low"}]}, models)
+        self.assertEqual([(x["effort"], x["effort_by"]) for x in (c["lead"], *c["leads"])], [("max", "you"), ("low", "you")])
+        arrange(c, [], {"op": "set", "many": 2, "head": "auto", "rows": [{"id": "orchestrator", "model": "opus", "area": "Screens"}, {"id": "orchestrator-2", "model": "astra", "area": "Data", "effort": ""}]}, models)
+        self.assertEqual([x["effort"] for x in (c["lead"], *c["leads"])], ["max", ""])  # nothing was said about the first one
+        with self.assertRaisesRegex(ValueError, "effort is low, medium"):
+            arrange(c, [], {"op": "change", "id": "orchestrator-2", "effort": "hardest"}, models)
+        p = packs.of_team("Duo", [{"id": "x", "role": "Cook", "agent": "opus", "effort": "xhigh", "instructions": "Taste it."}], c["lead"], "for tests", c)
+        self.assertEqual((p["lead"]["effort"], p["team"][0]["effort"]), ("max", "xhigh"))
+        self.assertEqual(packs.parse(packs.dump(p)), p)
+        with self.assertRaisesRegex(packs.PackError, "team member 1: effort is low, medium, high, xhigh or max"):
+            packs.parse(packs.dump(p).replace('"xhigh"', '"hard"'))
+
+    def test_from_the_terminal(self):
+        g.ensure_commit(self.root)
+        self.assertRegex(self.agentos("effort")[1], r"opus +high +Takes low, medium, high, xhigh or max\n(.*\n)*.*neon .*gemini has no setting for it")
+        code, said = self.agentos("effort", "opus=max", "sonnet", "extra", "high")
+        self.assertEqual((code, config.load(self.root).efforts), (0, {"opus": "max", "sonnet": "xhigh"}), said)
+        self.assertRegex(said, r"opus +max +you set it, usually high\. Takes low")
+        code, said = self.agentos("effort", "grok", "max")
+        self.assertEqual((code, "grok takes low, medium, high, xhigh or usual" in said), (1, True), said)
+        self.replies(plan=[plan(task("a", "Part a.\nSH: echo 1 > a.txt"))])
+        code, said = self.agentos("run", "-y", "--no-open", "--effort", "sonnet low", "build a")
+        self.assertEqual((code, self.at("Part a."), self.effort(self.calls()[-1])), (0, ["low"], "max"), said)
+        self.assertEqual(config.load(self.root).efforts, {"opus": "max", "sonnet": "xhigh"})  # that was for one run
+        self.agentos("effort", "all", "usual")
+        self.assertEqual(config.load(self.root).efforts, {})
+        self.assertIn("say low, medium, high, xhigh, max or usual", self.agentos("team", "set", "a-dev", "-e", "harder")[1])
+
+    def test_while_a_window_is_open(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        p = subprocess.Popen([sys.executable, "-u", "-m", "agentos", "run", "--no-open"], cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        base, token = next(re.search(r"http://\S+", line)[0] for line in p.stdout if "http://" in line).split("/#")
+        threading.Thread(target=p.stdout.read, daemon=True).start()
+
+        def call(path, text=None):
+            req = urllib.request.Request(base + path, None if text is None else json.dumps({"text": text}).encode(), {"X-Token": token})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.loads(r.read())
+
+        def lobby(ready):
+            for _ in range(200):
+                if ready(d := call("/api/state")["lobby"]):
+                    return d
+                time.sleep(0.05)
+            self.fail(json.dumps(d))
+        d = lobby(lambda d: d["thinks"])
+        self.assertEqual((d["efforts"], d["thinks"]["astra"], d["thinks"]["neon"]["levels"]), ({}, {"usual": config.load(None).agents["astra"].effort, "levels": self.LEVELS}, []))
+        call("/api/effort", json.dumps({"opus": "max", "grok": "max"}))
+        self.assertEqual(lobby(lambda d: d["efforts"])["efforts"], {"opus": "max", "grok": "xhigh"})
+        call("/api/effort", "nonsense")
+        call("/api/team", json.dumps({"op": "change", "id": "orchestrator", "effort": "low"}))
+        call("/api/team", json.dumps({"op": "add", "role": "Painter", "model": "opus"}))
+        d = lobby(lambda d: d["team"])
+        self.assertEqual((d["leader"]["effort"], d["leader"]["effort_by"], d["team"][0]["effort"]), ("low", "you", ""))
+        self.agentos("effort", "sonnet", "low")  # the window hears of it
+        self.assertEqual(lobby(lambda d: "sonnet" in d["efforts"])["efforts"], {"opus": "max", "grok": "xhigh", "sonnet": "low"})
+        call("/api/message", "build a")
+        while call("/api/state")["state"]["status"] != "approval":
+            time.sleep(0.05)
+        code, said = self.agentos("effort", "painter", "high")
+        self.assertRegex(said, r"orchestrator +low effort on opus, set by you\n +painter +high effort on opus, set by you\n +a-dev +low effort on sonnet, as you set for sonnet")
+        self.agentos("effort", "painter", "usual")
+        self.assertRegex(self.agentos("effort", "opus", "xhigh")[1], r"orchestrator +low effort on opus, set by you\n +painter +extra high effort on opus, as you set for opus")
+        self.assertRegex(self.agentos("team")[1], r"painter .*on opus at extra high effort")
+        call("/api/approve", "")
+        d = lobby(lambda d: d)  # and it's still so for what comes next
+        self.assertEqual((d["efforts"], d["leader"]["effort"]), (config.load(self.root).efforts, "low"))
+        self.assertEqual(d["efforts"], {"opus": "xhigh", "grok": "xhigh", "sonnet": "low"})
+        self.assertEqual({self.effort(c) for c in self.calls() if "claude-opus" in " ".join(c["args"]) and "--json-schema" in c["args"]}, {"low"})
+
+    def test_simulated(self):
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
+            root, orch = SimulateTests.simulated(self, "a todo app, with atlas at max effort and penny low")
+            s = self.go(orch)
+        self.assertEqual((s["status"], s["efforts"], self.calls()), ("done", {"atlas": "max", "penny": "low"}, []))
+        self.assertEqual({m["id"]: leads.runs_at(s, m, m["agent"]) for m in s["team"]}, {"foundation-engineer": "max", "interface-designer": "", "application-engineer": "max"})
+        self.assertEqual(simulate.one_of("The interface designer at low effort, and you think at max effort", ["interface-designer"], "orchestrator"),
+                         [{"id": "interface-designer", "model": "", "effort": "low"}, {"id": "orchestrator", "model": "", "effort": "max"}])
 
 
 class TalkTests(Base):
@@ -1439,8 +1713,11 @@ class HiringTests(Hiring):
         self.assertIn("the Backend orchestrator asks for another agent, a Database engineer, on grok. Nobody here knows databases", told["prompt"])
 
     def test_you_can_put_it_on_another_model(self):
-        s = self.asks(self.make(auto=False), self.answers(True, model="sonnet"))
+        s = self.asks(self.make(auto=False), self.answers(True, model="sonnet", effort="max"))
         self.assertEqual((s["status"], s["team"][-1]["agent"], s["tasks"][-1]["agent"]), ("done", "sonnet", "sonnet"))
+        (work,) = [c["args"] for c in self.calls() if "tables.txt" in c["prompt"] and c["cwd"].endswith(os.sep + "tables") and "--json-schema" not in c["args"]]
+        self.assertEqual(work[work.index("--effort") + 1], "max")
+        self.assertIn("you added Database engineer, on sonnet at max effort, which the Backend orchestrator asked for", self.texts())
 
     def test_waiting_work_goes_along(self):
         """It wants the new agent to take over a task that nobody has started yet. Until you say yes, it stays where it is."""
@@ -1570,14 +1847,14 @@ class HiringTests(Hiring):
         for cmd in ("team", "status"):
             self.assertRegex(self.cli(cmd)[1], r"\ndb +Database engineer on grok, for the Backend orchestrator  Nobody here knows databases\. The lead orchestrator decides at \d\d:\d\d:\d\d if nobody has by then\n")
         self.assertIn("say which one: db. For example: agentos team decline db", self.cli("team", "decline", "painter")[1])
-        self.assertEqual(self.cli("team", "approve", "db", "only the tables", "-m", "sonnet")[1].strip(), "sent")
+        self.assertEqual(self.cli("team", "approve", "db", "only the tables", "-m", "sonnet", "-e", "extra high")[1].strip(), "sent")
         wait(lambda s: not s["asks"])
         self.assertNotIn("Asked for", self.cli("team")[1])
         (self.fake / "go").touch()
         s = wait(lambda s: s["ended"])
         self.assertEqual((s["status"], s["team"][-1]["id"], s["team"][-1]["agent"], self.crew(s)), ("done", "db", "sonnet", ["b-dev", "c-dev", "db"]), "".join(out))
         for says in ("Nobody here knows databases. Type yes or no. If you don't within 2 minutes, the lead orchestrator decides.",
-                     "you added Database engineer, on sonnet, which the Backend orchestrator asked for, and said: only the tables"):
+                     "you added Database engineer, on sonnet at extra high effort, which the Backend orchestrator asked for, and said: only the tables"):
             self.assertIn(says, "".join(out))
 
     def test_what_the_terminal_says(self):
@@ -3446,7 +3723,7 @@ class ShareTests(Base):
         self.call(zoe, "/api/message", "and bigger")
         self.call(dash.url, "/api/message", "fine")
         self.assertEqual(sent, [("message", "make it blue", "Bo"), ("message", "and bigger", "Zoë"), ("message", "fine", "")])
-        for link, kind in ((judge, "message"), (judge, "approve"), (bo, "stop"), (bo, "share"), (bo, "people"), (judge, "lend/offer")):
+        for link, kind in ((judge, "message"), (judge, "approve"), (judge, "effort"), (bo, "stop"), (bo, "share"), (bo, "people"), (judge, "lend/offer")):
             self.refused(403, link, f"/api/{kind}", "x")
         self.assertEqual(len(sent), 3)
         # The host's key is no use from outside, and a guest's isn't on the host's own address.
@@ -3457,6 +3734,7 @@ class ShareTests(Base):
         ids = {p["name"]: p["id"] for p in self.call(dash.url, "/api/state")["share"]["guests"]}
         self.call(dash.url, "/api/people", body={"id": ids["Bo"], "can": ["approve", "nonsense"]})
         self.refused(403, bo, "/api/message", "still here?")
+        self.refused(403, bo, "/api/effort", '{"opus": "max"}')
         self.call(bo, "/api/approve", "")
         got = self.call(dash.url, "/api/people", body={"id": ids["Bo"], "op": "remove"})
         self.refused(403, bo, "/api/state")
@@ -3689,6 +3967,24 @@ class LendTests(Base):
         self.assertIn("by Bo", s["pushed"])
         self.assertEqual(s["cost"] > 0, True)
         self.assertEqual(set(s["lent"]), {"Bo", "Cy"})
+
+    def test_how_hard_a_teammates_agents_think(self):
+        self.replies(plan=[plan(task("a", "Part a.\nSH: until [ -f $FAKE/said ]; do sleep 0.1; done; echo 1 > a.txt", "opus"), task("b", "Part b.\nSH: echo 1 > b.txt", "astra", ["a"]))])
+        orch, dash = self.shared("Bo")
+        orch.agents.pop("astra")  # only Bo has it
+        orch.set_efforts({"opus": "max"})
+
+        async def during(jobs):
+            while "astra" not in orch.agents:
+                await asyncio.sleep(0.02)
+            orch.submit("effort", json.dumps({"astra": "low"}))
+            while "astra" not in orch.s["efforts"]:
+                await asyncio.sleep(0.02)
+            (self.fake / "said").touch()
+        s = self.play(orch, self.lending(dash, Bo=(["opus", "astra"], "")), dash, during)
+        self.assertEqual((s["status"], [t["on"] for t in s["tasks"]]), ("done", ["Bo", "Bo"]), s["error"])
+        told = {x: c["args"][c["args"].index("--effort") + 1] for c in self.calls() for x in "ab" if f"Part {x}." in c["prompt"] and "lent" in Path(c["cwd"]).parts}
+        self.assertEqual(told, {"a": "max", "b": "low"})
 
     def test_the_hosts_own_requests_use_the_hosts_account_and_are_not_pushed(self):
         bare = self.remote()
@@ -4062,6 +4358,23 @@ class PhoneTests(Base):
         self.assertIn("2 models", said.readline())
         agents = dash.helpers.all["Bo"].agents
         self.assertEqual({n: a.model for n, a in agents.items()}, {"neon": "gemini-4-neon", "vendor-some-model-free": "vendor/some-model:free"})
+        self.assertEqual({a.levels() == ["low", "medium", "high"] for a in agents.values()}, {True})  # how hard they can be told to think
+
+    def test_how_hard_a_phones_model_thinks(self):
+        no = lambda e: (400, {"error": {"message": f"Unsupported value: '{e}' is not supported with this model.", "type": "invalid_request_error", "param": "reasoning.effort", "code": "unsupported_value"}})
+        reply = lambda *output: [{"type": "response.completed", "response": {"status": "completed", "output": [*output], "usage": {"input_tokens": 10, "output_tokens": 1}}}]
+        write = lambda name: reply({"type": "function_call", "id": "f", "call_id": "c", "name": "write_file", "arguments": json.dumps({"path": name, "content": "1"}), "status": "completed"})
+        done = reply({"type": "message", "id": "m", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "Done.", "annotations": []}]})
+        api = self.service([{"id": "gpt-6.3-astra"}], [no("max"), no("xhigh"), write("a.txt"), done, write("b.txt"), done])
+        self.replies(plan=[plan(task("a", "write a", "astra"), task("b", "write b", "astra", ["a"]))])
+        g.ensure_commit(self.root)
+        orch, dash = self.shared("Bo")
+        orch.agents["astra"].takes = [*config.EFFORTS]
+        orch.set_efforts({"astra": "max"})
+        s = self.with_phone(orch, dash, api, provider="openai", key="sk-mine", models="gpt-6.3-astra")
+        self.assertEqual((s["status"], [t["on"] for t in s["tasks"]]), ("done", ["Bo", "Bo"]), [e["text"] for e in self.store.events])
+        self.assertEqual([a["reasoning"]["effort"] for _, _, a in self.asked], ["max", "xhigh", "high", "high", "high", "high"])
+        self.assertEqual([e["text"] for e in self.store.events if e["kind"] == "warn"], ["GPT-6.3 Astra can't think that hard. It works at high effort"])
 
     def test_the_api_most_others_have(self):
         (self.root / "a.txt").write_bytes(b"one\n")
@@ -4563,6 +4876,20 @@ class PackTests(Base):
         s = self.go(self.make())
         self.assertEqual((s["status"], s["error"], s["tasks"][0]["agent"], s["usage"]["helper"]["tokens"] if "helper" in s["usage"] else 7), ("done", "", "helper", 7))
         self.assertIn("did it with m1", s["tasks"][0]["note"])
+        fixed = config.load(self.root)
+        with self.assertRaisesRegex(config.ConfigError, "how hard helper thinks can't be changed: its command has no {effort} in it"):
+            fixed.tuning("helper low")
+        self.assertEqual(fixed.tuning("all low, helper usual"), {"opus": "low", "fable": "low", "sonnet": "low", "astra": "low", "grok": "low", "helper": ""})
+        # If its command can be told how hard to think, it is.
+        pack["plugins"]["mycli"] |= {"effort": ["--think", "{effort}"], "output": "text"}
+        packs.save(packs.parse(packs.dump(pack)))
+        script.write_text(script.read_text().replace("print('banner')", "print(' '.join(sys.argv[1:-1]))"))
+        self.replies(plan=[plan(task("b", "SH: echo 1 > b.txt", "helper"))])
+        orch = self.make()
+        orch.set_efforts({"helper": "xhigh"})
+        s = self.go(orch)
+        self.assertEqual((s["status"], s["error"]), ("done", ""))
+        self.assertIn("m1 --think xhigh", s["tasks"][0]["note"])
 
     def test_the_communitys_list(self):
         listed = self.tmp / "list"

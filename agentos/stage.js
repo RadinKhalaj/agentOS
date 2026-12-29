@@ -20,11 +20,11 @@ function leadDoes(id) {
     ?? (!on ? SAYS[S.status] : whole ? id === chair() ? "testing it all together" : "looking at its part" : talk ? `talking with ${others_(talk, id)}` : tests.length ? `${tests.length} ${kind}` : wanted ? "answering you" : at ? `${at} at work` : quiet) }
 }
 function agentDoes(m) {
-  if (m.asked) return { tone: "work", on: m.agent, big: "", what: toDecide().some(a => a.member === m.id) ? "needs your yes" : "asked for", more: S.tasks.find(t => t.owner === m.id)?.title || "" }
+  if (m.asked) return { tone: "work", on: onModel(m, m.agent), big: "", what: toDecide().some(a => a.member === m.id) ? "needs your yes" : "asked for", more: S.tasks.find(t => t.owner === m.id)?.title || "" }
   const mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), next = mine.filter(t => t.status === "pending"), done = mine.length > 0 && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
   const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id), s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
   const after = next.length && next[0].depends_on.map(d => task(d)).filter(d => d && d.status !== "done").map(d => d.title)
-  return { t, talk, done, on: model + (a && a.state !== "ready" ? `, ${a.state}` : ""), tone: S.before ? "" : talk ? "chat" : t ? TONE[t.status] : broke ? "bad" : done ? "good" : "", big: talk ? "" : s ? span(now() - s.start) : done ? "✓" : "",
+  return { t, talk, done, on: onModel(m, model) + (a && a.state !== "ready" ? `, ${a.state}` : ""), tone: S.before ? "" : talk ? "chat" : t ? TONE[t.status] : broke ? "bad" : done ? "good" : "", big: talk ? "" : s ? span(now() - s.start) : done ? "✓" : "",
     what: S.before ? "was there last time" : talk ? several() ? `talking with ${others_(talk, m.id)}` : "talking" : t ? doing(t) : broke ? "stuck" : done ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free",
     more: talk ? spoke ? line(spoke.text, 110) : "about: " + line(talk.topic, 60) : t ? !several() && t.status === "running" && line(events.findLast(e => e.task === t.id && by(e) === m.id)?.text || "", 60) || t.title : after?.length ? "after " + after.join(", ") : next.length ? "next: " + next[0].title : several() && mine.length ? mine.at(-1).title : "" }
 }
@@ -170,7 +170,7 @@ function dials() {
   $("players").style.height = h + "px"; $("rank").hidden = $("ownhead").hidden = $("how").hidden = true
   const lead = dial("lead"), L = at.lead, on = modelOf(LEAD), { tone, big, what } = leadDoes(LEAD), last = events.findLast(e => e.lead && (e.kind === "tool" || e.kind === "text") && by(e) === "lead")
   lead.className = `player round boss ${tone}${grip?.on && grip.id === "lead" ? " held" : ""}`; put(lead, L, P.big); lead.title = ""
-  face(lead, big, what, titled(LEAD), on ? `${on}${S.agents[on] ? ", " + S.agents[on].model : ""}` : "", last && !S.ended ? line(last.text, 80) : ""); beats(lead, "lead")
+  face(lead, big, what, titled(LEAD), on ? effortOf(leadOf(LEAD), on) ? onModel(leadOf(LEAD), on) : `${on}${S.agents[on] ? ", " + S.agents[on].model : ""}` : "", last && !S.ended ? line(last.text, 80) : ""); beats(lead, "lead")
   const wires = [], tall = $("lead").offsetHeight
   for (const m of team) {
     const b = dial(m.id), r = at[m.id], x = mid(r), d = agentDoes(m), word = S.before ? "last time" : d.what; put(b, r, P.d); if (phone) b.style.width = P.w + "px"; b.className = `player round ${d.tone}${phone ? " small" : ""}${S.before ? " before" : ""}${grip?.on && grip.id === m.id ? " held" : ""}`; b.title = m.instructions || ""
@@ -282,7 +282,7 @@ function chart() {
   const says = (b, name, on, state, now_, title, all = on) => { for (const [k, v] of [["name", name], ["on", on], ["state", state], ["now", now_]]) set(b.querySelector("." + k), v || ""); const full = [name, all, state, now_].filter(Boolean).join(", "); if (b.title !== title) b.title = title; if (b.ariaLabel !== full) b.ariaLabel = full }
   const fit = (texts, w, font = "12px system-ui, sans-serif") => texts.find(t => long_(t, font) <= w) ?? texts.at(-1), ranks = [], tag = i => i === top ? "the lead" : leadOf(i).area || `the ${nth(i)}`
   const card = id => player(id, "plate", el("span", "name"), el("span", "on"), el("span", "state"), el("span", "now"))
-  const drawLead = id => { const x = leadOf(id), d = leadDoes(id), on = modelOf(id), led = cols.filter(i => i !== top); put(card(seat(id)), at[seat(id)], `boss ${d.tone}${id === top ? " top" : ""}${on ? "" : " vacant"}`)
+  const drawLead = id => { const x = leadOf(id), d = leadDoes(id), on = onModel(x, modelOf(id)), led = cols.filter(i => i !== top); put(card(seat(id)), at[seat(id)], `boss ${d.tone}${id === top ? " top" : ""}${on ? "" : " vacant"}`)
     const runs = on || "the first one picks its model"; says(seatOf(seat(id)), titled(id), id !== top ? runs : fit([`${runs}, leads ${listed(led.map(tag))}`, `${runs}, leads ${led.length} others`, `leads ${led.length} others`], at[seat(id)].w - 28), d.what, "", x.instructions || "", id === top ? `${runs}, leads the ${listed(led.map(called))}` : undefined) }
   const drawAgent = m => { const d = agentDoes(m), who = certain(m) ? ledBy(m) : [], b = card(m.id); put(b, at[m.id], d.tone + (S.before ? " before" : m.asked ? " asked" : "") + (P.tight ? " tight" : ""))
     says(b, m.role, who.length > 1 ? fit([`${d.on}, shared by ${listed(who.map(tag))}`, `${d.on}, shared by ${who.length}`, `shared by ${who.length}`], at[m.id].w - (phone ? 150 : 28)) : who.length ? d.on : fit([`${d.on}, the plan decides who leads it`, "the plan decides who leads it"], at[m.id].w - (phone ? 90 : 28)), d.what + (d.big && !d.done && !S.before ? ` ${d.big}` : ""), P.tall ? d.more : "", m.instructions || "", who.length ? `${d.on}, ${who.length > 1 ? "shared by" : "led by"} the ${listed(who.map(called))}` : undefined); return d }

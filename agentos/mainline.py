@@ -377,11 +377,11 @@ class Mainline:
         return WANTED[1], text or "They didn't say what. Look at it again with the goal in mind, and say in your note what you changed.", []
 
     def answer(self, text: str, by: str = "") -> None:
-        """{"id", "ok", "text"}, from the window or the terminal. About another agent there can be a "model" for it too."""
+        """{"id", "ok", "text"}, from the window or the terminal. About another agent there can be a "model" and an "effort" for it too."""
         try:
             d = json.loads(text)
             if a := next((a for a in requests(self.s) if a["id"] == d.get("id")), None):
-                return self.answer_request(a, d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by, str(d.get("model") or ""))
+                return self.answer_request(a, d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by, str(d.get("model") or ""), effort=d.get("effort"))
             asked = self.answers.get(str(d.get("id")))
             if asked and not asked.done():  # else someone was quicker
                 asked.set_result((d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by))

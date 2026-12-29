@@ -77,6 +77,10 @@ def _areas(lead: dict, more: list[dict]) -> list[str]:
     return [str(lead.get("area") or "First"), *(str(x.get("area", "")) for x in more)]
 
 
+def _effort(where: str, x: dict) -> str:
+    return "" if x.get("effort", "") in ("", *config.EFFORTS) else f"{where} is {config.either(config.EFFORTS)}"
+
+
 def problems(p: dict) -> list[str]:
     """Everything that's wrong with a pack."""
     found = [_text("name", p.get("name"), 80, True), *(_text(k, p.get(k, ""), n) for k, n in (("about", 600), ("author", 80)))]
@@ -89,7 +93,7 @@ def problems(p: dict) -> list[str]:
     elif lead:
         found.append(_text("lead.area", lead.get("area", ""), 40))
         found.append(_text("lead.instructions", lead.get("instructions", ""), 4000))
-        found.append("" if lead.get("effort", "") in ("", "low", "medium", "high") else "lead.effort is low, medium or high")
+        found.append(_effort("lead.effort", lead))
     more = p.get("leads", [])
     if not isinstance(more, list) or not all(isinstance(x, dict) for x in more) or len(more) >= MOST:
         found.append(f"leads should be up to {MOST - 1} [[leads]] sections")
@@ -97,8 +101,7 @@ def problems(p: dict) -> list[str]:
     for i, x in enumerate(more, 2):
         found.append(_text(f"orchestrator {i}: area", x.get("area"), 40, True))
         found += [_text(f"orchestrator {i}: {k}", x.get(k, ""), n) for k, n in (("model", 80), ("instructions", 4000))]
-        if x.get("effort", "") not in ("", "low", "medium", "high"):
-            found.append(f"orchestrator {i}: effort is low, medium or high")
+        found.append(_effort(f"orchestrator {i}: effort", x))
         if odd := set(x) - {"area", "model", "effort", "instructions"}:
             found.append(f"orchestrator {i}: unknown: {', '.join(sorted(odd))}")
     areas = _areas(lead, more)
@@ -116,8 +119,7 @@ def problems(p: dict) -> list[str]:
     for i, m in enumerate(team, 1):
         found.append(_text(f"team member {i}: role", m.get("role"), 80, True))
         found += [_text(f"team member {i}: {k}", m.get(k, ""), n) for k, n in (("model", 80), ("instructions", 4000))]
-        if m.get("effort", "") not in ("", "low", "medium", "high"):
-            found.append(f"team member {i}: effort is low, medium or high")
+        found.append(_effort(f"team member {i}: effort", m))
         if m.get("suits", "") not in SUITS:
             found.append(f"team member {i}: suits is strong or cheap")
         if not isinstance(m.get("led_by", []), list) or any(n not in areas for n in m.get("led_by", [])):

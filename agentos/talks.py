@@ -189,7 +189,7 @@ class Talks:
             if not o.usable(name):
                 continue
             # In the session they're building in, unless it's busy: they know their work, and remember this later.
-            agent = o.choose(name, at.get("by", "") if at else "")
+            agent = o.choose(name, at.get("by", "") if at else "").at(o.effort(m, name))
             free = at and at["agent"] == name and at.get("on", "") == agent.lender and at["status"] != "running"
             for session in dict.fromkeys([at["session"] if free else None, None]):
                 r = await o.call(agent, Turn(prompt, cwd, session=session, readonly=True, schema=schema, timeout=300),

@@ -22,8 +22,9 @@ if "--prompt-file" in args:
 fake = Path(os.environ["FAKE"])
 
 if args == ["debug", "models"]:  # what codex offers. gpt-6.3-astra is already one of our agents
-    print(json.dumps({"models": [{"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2, "description": "everyday work"},
-                                 {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1}, {"slug": "secret", "visibility": "hide"}]}))
+    levels = [{"effort": e, "description": "x"} for e in ("low", "medium", "high", "xhigh", "max", "ultra")]
+    print(json.dumps({"models": [{"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2, "description": "everyday work", "supported_reasoning_levels": levels[:4]},
+                                 {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1, "supported_reasoning_levels": levels}, {"slug": "secret", "visibility": "hide"}]}))
     sys.exit()
 if args == ["models"]:
     print("Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5")
@@ -57,6 +58,12 @@ def next_reply(kind):
 
 if (fake / f"{name}.fail").exists():
     print((fake / f"{name}.fail").read_text(encoding="utf-8"), file=sys.stderr)
+    sys.exit(1)
+
+effort = next((args[i + 1] for i, x in enumerate(args) if x in ("--effort", "--reasoning-effort")), "")
+levels = fake / f"{name}.levels"  # how hard its model can think, if a test says so
+if effort and levels.exists() and effort not in levels.read_text(encoding="utf-8").split():
+    print(json.dumps({"error": {"message": f"Unsupported value: '{effort}' is not supported with this model.", "param": "reasoning.effort", "code": "unsupported_value"}}), file=sys.stderr)
     sys.exit(1)
 
 schema = None

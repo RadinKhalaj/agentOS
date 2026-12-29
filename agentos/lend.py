@@ -30,18 +30,17 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import faults, files, system
 from . import gitops as g
 from .adapters import Result, Turn, run_agent
-from .config import Agent
+from .config import EFFORTS, Agent
 
 AWAY = 40  # seconds without a sign of life before a teammate's computer counts as gone
 WAIT = 15  # seconds a request for work is held open
 LIMIT = 90_000_000  # bytes in one request. Cloudflare's tunnel allows 100 MB
-EFFORTS = ("", "low", "medium", "high")
 OPEN_WAIT = 300  # seconds the teammate's side keeps trying to get back
 
 
@@ -190,9 +189,10 @@ class Helpers:
         for a in (d.get("agents") or [])[:100]:
             if not (isinstance(a, dict) and re.fullmatch(r"[\w.-]{1,60}", str(a.get("name", "")))):
                 raise ValueError("bad agent")
-            clean = {k: " ".join(str(a.get(k, "")).split())[:n] for k, n in (("cli", 20), ("model", 80), ("good_at", 300))}
+            clean = {k: " ".join(str(a.get(k, "")).split())[:n] for k, n in (("cli", 20), ("model", 80), ("effort", 20), ("good_at", 300))}
             parallel = a.get("max_parallel")
-            agents[a["name"]] = Agent(a["name"], [clean["cli"]], clean["model"], good_at=clean["good_at"], lender=name,
+            takes = [e for e in EFFORTS if e in a["takes"]] if isinstance(a.get("takes"), list) else [*EFFORTS[:3]]  # an older AgentOS doesn't say, and knows these
+            agents[a["name"]] = Agent(a["name"], [clean["cli"]], clean["model"], clean["effort"], good_at=clean["good_at"], lender=name, takes=takes,
                                       max_parallel=min(max(parallel, 1), 20) if type(parallel) is int else 1)
             if a.get("more"):
                 more.add(a["name"])
@@ -420,7 +420,7 @@ class Lender:
                 pause = min(pause * 2, 20)
 
     async def run(self) -> None:
-        offer = {"agents": [{"name": n, "cli": a.resolve_cli(), "model": a.model, "good_at": a.good_at, "max_parallel": a.max_parallel, "more": n in self.more}
+        offer = {"agents": [{"name": n, "cli": a.resolve_cli(), "model": a.model, "effort": a.effort, "takes": a.levels(), "good_at": a.good_at, "max_parallel": a.max_parallel, "more": n in self.more}
                             for n, a in self.agents.items()], "author": self.author, "pushes": self.branch if self.repo else ""}
         await self._post("/api/lend/offer", offer)
         self.say("Connected. Keep this running while you work together. Ctrl-C to stop.")
@@ -509,8 +509,7 @@ class Lender:
             agent = self.agents.get(str(d["agent"]))
             if not agent:
                 return {"ok": False, "kind": faults.MISSING, "error": "not one of the agents on offer"}
-            if d.get("effort") in EFFORTS:
-                agent = replace(agent, effort=d["effort"] or agent.effort)
+            agent = agent.at(d.get("effort"))
             wt = await asyncio.to_thread(self._place, d)
             self.say(f"{agent.name}: {'answering a question' if d['readonly'] else 'working'}")
             # Always guarded, whatever the host uses for their own agents: this isn't their computer.

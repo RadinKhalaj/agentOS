@@ -7,8 +7,8 @@ import re
 import time
 from dataclasses import dataclass
 
-LIMITED, AUTH, MODEL, MISSING, NETWORK, CONTEXT, TIMEOUT, REPLY, CRASH, AWAY = (
-    "limited", "auth", "model", "missing", "network", "context", "timeout", "reply", "crash", "away")
+LIMITED, AUTH, MODEL, EFFORT, MISSING, NETWORK, CONTEXT, TIMEOUT, REPLY, CRASH, AWAY = (
+    "limited", "auth", "model", "effort", "missing", "network", "context", "timeout", "reply", "crash", "away")
 
 
 class RunFailed(Exception):
@@ -20,6 +20,7 @@ ADVICE = {
     LIMITED: "its plan's limit is used up for now",
     AUTH: "it isn't logged in. Log in with its CLI or add an API key with `agentos keys add`, then start again",
     MODEL: "its model isn't available on this account. Pick another one, or change it in the config",
+    EFFORT: "its model can't be told to think that hard. Pick another effort",
     MISSING: "its CLI isn't installed",
     NETWORK: "its service can't be reached. Check the internet connection",
     CONTEXT: "the conversation got too long for its model",
@@ -35,6 +36,8 @@ PATTERNS = [(kind, re.compile(text, re.I)) for kind, text in (
               r"|exceed\w*.{0,30}context.?(length|window|limit)|context_length_exceeded"),
     (LIMITED, r"rate.?limit|usage limit|hit your .{0,30}limit|limit reached|quota|resource.?exhausted"
               r"|overloaded|too many requests|\b429\b|\b529\b"),
+    (EFFORT, r"(?s:\b(effort|thinking.?(level|budget)|variant)\b.{0,200}?(not support|unsupported|invalid|unknown|not found|should be|must be|n't take)"
+             r"|(not support|unsupported|invalid|unknown).{0,200}?(effort|thinking.?(level|budget)|\bvariant)\b)"),
     (MODEL, r"unknown model|model.{0,40}(not found|does not exist|not supported)|no access to model"),
     (AUTH, r"not logged in|not signed in|not authenticated|log ?in again|please run /login|codex login"
            r"|invalid.{0,10}api.?key|api key not valid|authentication.?(error|failed)|unauthorized|\b401\b|set an auth method"),

@@ -15,8 +15,9 @@ import time
 
 from . import notices
 from . import prompts as P
+from .config import EFFORTS
 from .faults import RunFailed
-from .leads import listed
+from .leads import listed, on_model, set_effort
 from .talks import LEAD, OPEN, YOU
 
 AGENT = "agent"  # what kind of question this is. The others are about merging
@@ -110,7 +111,7 @@ class Hiring:
         self.start_clock(a)
         self.s["asks"].append(a)
         title, wait = f"The {self.called(who)} asks for another agent", self.patience()
-        self.log("ask", sentences(title, f"{m['role']}, on {m['agent']}", a["why"]), boss=who, ask=a["id"], then=self.called(a["then"]), wait=wait, tell=(notices.INFO if wait == 0 else notices.NEEDS, title))
+        self.log("ask", sentences(title, f"{m['role']}, on {on_model(self.s, m, m['agent'])}", a["why"]), boss=who, ask=a["id"], then=self.called(a["then"]), wait=wait, tell=(notices.INFO if wait == 0 else notices.NEEDS, title))
         self.store.save()
 
     def start_clock(self, a: dict) -> None:
@@ -164,9 +165,9 @@ class Hiring:
             x = says.get(a["id"], {"add": a["boss"] == who, "why": ""})
             self.answer_request(a, x["add"] is True, str(x["why"]).strip(), who=who)
 
-    def answer_request(self, a: dict, ok: bool, text: str = "", by: str = "", model: str = "", who: str = "") -> None:
+    def answer_request(self, a: dict, ok: bool, text: str = "", by: str = "", model: str = "", who: str = "", effort: str | None = None) -> None:
         """Yes or no to another agent: from the user, or a teammate `by` name, or from the orchestrator `who` in their place. `model` if they want it on
-        another one than it was asked for."""
+        another one than it was asked for, and `effort` if they say how hard it thinks."""
         s = self.s
         if a not in s["asks"]:
             return  # someone was quicker
@@ -176,6 +177,7 @@ class Hiring:
             del m["gone"], m["asked"]
             staff, had = self.staff(self.led_by(m)), m["agent"]
             m["agent"] = model if model in staff else had if had in staff else self.cfg.closest(had, staff)
+            set_effort(m, effort if effort in ("", *EFFORTS) else None)
             for t in work:
                 if t["owner"] != m["id"]:
                     self.give(t, m)
@@ -188,17 +190,17 @@ class Hiring:
         else:
             m.update(asked="no", said=text[:300])
         heirs = [] if ok else [*dict.fromkeys(self.back(t, boss) for t in work if t["owner"] == m["id"])]
-        rest, asker = f"The work goes to {listed(heirs)}" if heirs else "", f"the {self.called(boss)}"
+        rest, asker, on = f"The work goes to {listed(heirs)}" if heirs else "", f"the {self.called(boss)}", on_model(s, m, m["agent"])
         if who:
             late = f"You didn't answer within {P.span(minutes)}, so " if (minutes := self.patience()) else ""
-            self.chat(LEAD, sentences(f"{late}I decided: {asker} {'gets' if ok else 'does not get'} the {m['role']} it asked for{', on ' + m['agent'] if ok else ''}" if who != boss else
-                                      f"{late}{'the' if late else 'The'} {m['role']} I asked for joins the team, on {m['agent']}", text, rest), boss=who)
+            self.chat(LEAD, sentences(f"{late}I decided: {asker} {'gets' if ok else 'does not get'} the {m['role']} it asked for{', on ' + on if ok else ''}" if who != boss else
+                                      f"{late}{'the' if late else 'The'} {m['role']} I asked for joins the team, on {on}", text, rest), boss=who)
             if who != boss:
                 self.message(who, [boss], sentences(f"{'Yes' if ok else 'No'} to the {m['role']}", text))
         else:
             name = by or "you"
             said = f"{', and said' if ok else ''}: {text}" if text else ""
-            self.log("team", sentences((f"{name} added {m['role']}, on {m['agent']}, which {asker} asked for" if ok else f"{name} said no to the {m['role']} that {asker} asked for") + said, rest), boss=boss, by=by)
+            self.log("team", sentences((f"{name} added {m['role']}, on {on}, which {asker} asked for" if ok else f"{name} said no to the {m['role']} that {asker} asked for") + said, rest), boss=boss, by=by)
             if text:
                 self.message(YOU, [boss], text, by=by)
                 self.aside(self.steer({boss: P.answered(m["role"], ok, text)}, quiet=True, by=by))

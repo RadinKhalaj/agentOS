@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 
+from .config import EFFORTS
 from .system import describe
 
 
@@ -30,11 +31,12 @@ TASK = _obj(
     ask_first={"type": "boolean", "description": "true only if the user said they want to approve this piece of work themselves before it's merged"},
 )
 _TASKS = {"type": "array", "items": TASK}
+_EFFORT = {"type": "string", "enum": ["default", *EFFORTS], "description": "how hard it should think. default = as usual for its model"}
 MEMBER = _obj(
     id={"type": "string", "description": "short kebab-case name, unique, e.g. api, game-engine, designer"},
     role={"type": "string", "description": "who this agent is, e.g. 'Realtime backend engineer'"},
     model={"type": "string", "description": "which available model it runs on, by name"},
-    effort={"type": "string", "enum": ["default", "low", "medium", "high"], "description": "how hard it should think"},
+    effort=_EFFORT,
     instructions={"type": "string", "description": "standing brief: expertise to apply, priorities, pitfalls to avoid"},
 )
 _TEAM = {"type": "array", "items": MEMBER}
@@ -47,8 +49,11 @@ _DECISIONS = {"type": "array", "description": "choices that others have to build
                             why={"type": "string", "description": "the reason, and what was turned down"})}
 _ALLOW = {**_LIST, "description": "only if the user says which models may be used or that some may not, for example 'only astra and opus' or 'no fable': the names of "
           "all that may be used from now on, for everything. Else empty"}
+_EFFORTS = {"type": "array", "description": "only if the user says how hard a model should think, whoever runs on it, for example 'opus at max effort' or 'nobody has to think hard': which models, "
+            "and how hard. Else empty", "items": _obj(model=_S, effort=_EFFORT)}
 PLAN = _obj(
     allow=_ALLOW,
+    efforts=_EFFORTS,
     summary={"type": "string", "description": "what will be built and the approach, 2-4 sentences"},
     talks=_TALKS,
     conventions={"type": "string", "description": "shared contract every worker sees: stack, layout, "
@@ -158,7 +163,7 @@ LEADER = _obj(
     id={"type": "string", "description": "orchestrator-2, orchestrator-3 and so on, or the id of one there is already. Never yourself"},
     area={"type": "string", "description": "its part of the project in one to three words, e.g. Backend or Mobile app"},
     model={"type": "string", "description": "which available model it runs on, by name"},
-    effort=MEMBER["properties"]["effort"],
+    effort=_EFFORT,
     instructions={"type": "string", "description": "its brief: what belongs to its part and what doesn't, what it has to agree on with the others, what to watch for"},
 )
 PART = _obj(ready={"type": "boolean", "description": "true if your part does what the goal asks of it and fits the others"},
@@ -167,8 +172,9 @@ DOCS = _obj(text={"type": "string", "description": "the whole new document in Ma
 _ASSIGN = {"type": "array", "description": "pending tasks to hand to someone else",
            "items": _obj(task=_S, owner={"type": "string", "description": "a team member id"})}
 _CHANGE = {"type": "array", "description": "existing members to put on another model or effort",
-           "items": _obj(id=_S, model=_S, effort=MEMBER["properties"]["effort"])}
-STEER = _obj(reply={"type": "string", "description": "short answer to the user"}, allow=_ALLOW,
+           "items": _obj(id=_S, model={"type": "string", "description": "empty = the one it has"}, effort={
+               **_EFFORT, "enum": ["same", *_EFFORT["enum"]], "description": "same = as it is now, default = as usual for its model"})}
+STEER = _obj(reply={"type": "string", "description": "short answer to the user"}, allow=_ALLOW, efforts=_EFFORTS,
              ask={**_LIST, "description": "members who should answer the user themselves, because the user wants to hear from them"},
              cancel=_LIST, assign=_ASSIGN,
              ask_first={**_LIST, "description": "ids of unfinished tasks the user wants to approve themselves before they're merged"},
@@ -263,6 +269,10 @@ def _with(schema: dict, **props) -> dict:
     return _obj(**copy.deepcopy(schema["properties"]), **props)
 
 
+def without(schema: dict, *names) -> dict:
+    return _obj(**{k: v for k, v in schema["properties"].items() if k not in names})
+
+
 def judging(schema: dict, rows) -> dict:
     """The schema with `criterion` limited to those there are."""
     schema = copy.deepcopy(schema)
@@ -273,10 +283,13 @@ def judging(schema: dict, rows) -> dict:
 
 
 def hiring(schema: dict, models, known=()) -> dict:
-    """The schema with `model` limited to the models that can really be used, and `allow` to those there are."""
+    """The schema with `model` limited to the models that can really be used, and `allow` and `efforts` to those there are."""
     schema = copy.deepcopy(schema)
+    there = {"type": "string", "enum": list(dict.fromkeys([*models, *known]))}
     if "allow" in schema["properties"]:
-        schema["properties"]["allow"]["items"] = {"type": "string", "enum": list(dict.fromkeys([*models, *known]))}
+        schema["properties"]["allow"]["items"] = there
+    if "efforts" in schema["properties"]:
+        schema["properties"]["efforts"]["items"]["properties"]["model"] = there
     if "tasks" in schema["properties"]:
         schema["properties"]["team"]["items"]["properties"]["model"]["enum"] = list(models)
         schema["properties"]["tasks"]["items"]["properties"]["model"]["enum"] = ["", *models]
@@ -289,6 +302,8 @@ How to build the team:
 an extra agent only helps if it has something independent to do. Every agent costs money and coordination.
 - Design each for this project: a specific role, the model that suits it, how hard it should think, and a \
 standing brief with the expertise and pitfalls that matter here. Avoid generic roles.
+- Leave an agent's effort at default unless its work clearly calls for more or less. More takes longer and costs more: low is for routine \
+work that is fully specified, xhigh and max only for what is really hard or costly to get wrong. If the user says how hard someone should think, do exactly that.
 - One agent does one task at a time, so work that should run in parallel needs different agents. The same model \
 can power several agents, up to its limit.
 - Don't add testers or reviewers: you design the tests and review everything yourself, and AgentOS brings in a second reviewer \
@@ -322,16 +337,24 @@ whatever sits on the longest chain of dependent work goes first, so keep that ch
 
 def _roster(agents) -> str:
     return "\n".join(f"- {a.name} ({a.model or 'default model'}): {a.good_at or 'general'}. "
-                     f"Up to {a.max_parallel} at once" + (f". ${a.price} per million tokens in / out" if a.price else "") + (f". {a.record}" if a.record else "")
+                     f"Up to {a.max_parallel} at once" + (f". ${a.price} per million tokens in / out" if a.price else "") + (f". {a.record}" if a.record else "") + _thinks(a)
                      for a in agents)
+
+
+def _thinks(a) -> str:
+    if not (levels := a.levels()):
+        return ". Its effort can't be changed, so it's always default"
+    if a.tuned:
+        return f". The user wants it to think at {a.effort} effort, so default is that. Something else only for someone the user names"
+    return f". Default effort: {a.effort or 'its own'}. It takes {', '.join(levels)}"
 
 
 def _barred(names) -> str:
     return f"\nThe user doesn't allow {', '.join(names)}, so nothing may run on {'them' if len(names) > 1 else 'it'}." if names else ""
 
 
-SPEND = {"low": "\nThe user wants to spend little: give each task the cheapest model that can do it well, and strong ones only what is hard.",
-         "best": "\nThe user wants the best result and accepts what it costs: use the strongest models, also for normal tasks.",
+SPEND = {"low": "\nThe user wants to spend little: give each task the cheapest model that can do it well, and strong ones only what is hard. For simple work, low effort is enough.",
+         "best": "\nThe user wants the best result and accepts what it costs: use the strongest models, also for normal tasks, and more effort for what is hard.",
          "balanced": "\nMatch models to tasks: cheap ones for easy work, strong ones for hard work. The record shows how each has really done here."}
 
 
@@ -431,7 +454,7 @@ def replying(schema: dict, waiting: bool = False) -> dict:
 def _team(team, size=0, asks="") -> str:
     """`asks` if whoever reads this needs a yes for another agent."""
     led = any(m.get("leads") for m in team)
-    row = lambda m: f"{m['role']} (on {m['agent']})" + (f", led by {' and '.join(m.get('leads') or ['orchestrator'])}" if led else "")
+    row = lambda m: f"{m['role']} (on {m['agent']}{f', at {e} effort' if (e := m.get('effort')) else ''})" + (f", led by {' and '.join(m.get('leads') or ['orchestrator'])}" if led else "")
     text = "\n".join(f"- {m['id']}: {row(m)}" for m in team if not m.get("gone"))
     if gone := [m["role"] for m in team if m.get("gone") and not m.get("asked")]:
         text += f"\nTaken off the team, so don't bring them back: {'; '.join(gone)}."
@@ -531,7 +554,7 @@ def sharing(many, most, chosen, head="auto", own="") -> str:
         number = (("You decide whether there are more than the user chose. Another one only helps" if chosen else "You decide how many there are. One, which is you alone, is right for nearly every "
                    "project. Others only help") + " if there are big parts that can largely be built side by side, each with enough work for two or more agents, because every orchestrator costs money "
                   f"and has to be kept in the picture. There can be {most} at most, counting you.")
-    rows = "\n".join(f"- {x['id']}: {'its part is ' + x['area'] if x['area'] else 'you choose its part'}, {'it runs on ' + x['agent'] if x['agent'] else 'you choose its model'}"
+    rows = "\n".join(f"- {x['id']}: {'its part is ' + x['area'] if x['area'] else 'you choose its part'}, {'it runs on ' + x['agent'] if x['agent'] else 'you choose its model'}{' at ' + x['effort'] + ' effort' if x.get('effort') else ''}"
                      + (f", its agents may only run on {', '.join(x['only'])}" if x.get("only") else "") + (f". Its brief: {x['instructions']}" if x["instructions"] else "") for x in chosen)
     does = ("leads the others and no agents: every agent and every task belongs to one of the others. It talks to them, and they talk to each other through it. It settles what doesn't fit together, "
             "and has the last word on the whole")
@@ -1352,11 +1375,11 @@ In `lessons`, keep only what would have prevented real trouble here and is likel
 
 
 def steer(goal, conventions, team, tasks, agents, message, minutes, size=0, barred=(), event="", who="orchestrator", sender="", everyone=False, more=False, leads=False, hands=True, alone=True, chair=True,
-          said="", led=False, asks="", waits="") -> str:
+          said="", led=False, asks="", waits="", tunes=False) -> str:
     """What `who` is told. The message is the user's, or that of another orchestrator, the `sender`. `everyone` if others got it too, `more` if this one can
     also change who leads what, `leads` if it is the lead orchestrator of others, `led` if it is one of those, `hands` if it has agents to give work to, `alone` if there is no other, and
-    `chair` if it takes care of what is in nobody's part. `said` is the conversation with the user so far, `asks` how it gets another agent if it can't just add one, and `waits` what
-    the user hasn't decided yet."""
+    `chair` if it takes care of what is in nobody's part. `said` is the conversation with the user so far, `asks` how it gets another agent if it can't just add one, `waits` what
+    the user hasn't decided yet, and `tunes` if it can say how hard a model thinks."""
     shared = ""
     if everyone:
         shared = "\n\n(The user wrote this to several orchestrators. Each answers for its own part and does what this means there. " + (
@@ -1407,5 +1430,6 @@ Reply briefly.{scope} {work} You decide when agents should talk to each other an
 the user asks for it, or when their work can only be sorted out between them. If the user says who, it is exactly \
 them; otherwise pick only those whose work it touches. If the user wants a certain member to answer or explain something, \
 put them in `ask`: they get the message and reply themselves. If they ask for another \
-model in your own place, use `change` with the id "{who}". If they say which models may be used{' at all' if chair else ' by your agents'}, or that one may not, put \
+model in your own place, use `change` with the id "{who}". How hard someone thinks is their effort: change it if the user asks for that, or for deeper or quicker thinking, \
+with `change` for one agent or {'orchestrator, and with `efforts` for everyone on a model' if tunes else 'for you'}. It counts from their next step on. If they say which models may be used{' at all' if chair else ' by your agents'}, or that one may not, put \
 those that may be used from now on in `allow`: work on the others moves by itself. If the user settles something everyone has to follow, put it in `decisions`. If it was only a question, answer it and change nothing.{rules}"""

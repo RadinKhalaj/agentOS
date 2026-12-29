@@ -33,7 +33,7 @@ from .gate import check_commit, pushed
 from .lend import Lender, Link, Refused
 from .memory import Memory, Record
 from .hiring import requests
-from .leads import AUTO, MOST, NOBODY, active, arrange, called, choose, everyone, find_lead, head, linked, listed
+from .leads import AUTO, MOST, NOBODY, active, arrange, called, choose, everyone, find_lead, head, linked, listed, on_model, own_effort, runs_at
 from .orchestrator import LEAD, YOU, Orchestrator, Store, edit_team, go_on, latest_run, new_state, ready_to_resume, runs_dir, talked, unfinished
 from .prompts import span
 from .server import Dashboard
@@ -80,6 +80,13 @@ def how_many(text: str) -> int:
     if text.isdigit() and 1 <= int(text) <= MOST:
         return int(text)
     raise argparse.ArgumentTypeError(f"say 1 to {MOST}, or auto")
+
+
+def how_hard(text: str) -> str:
+    """An effort. Empty = as usual for the model."""
+    if (effort := config.heard(text)) is None:
+        raise argparse.ArgumentTypeError(f"say {config.either([*config.EFFORTS, config.USUAL[0]])}")
+    return effort
 
 
 # ---- live run ------------------------------------------------------------------------------------
@@ -153,10 +160,11 @@ def which_one(s: dict, asks: list[dict]) -> str:
 
 
 def orchestrators(s: dict) -> list[tuple[str, str, str, str]]:
-    """Of a run: the id, name, model and part of each. The part only where the name doesn't say it, which is for a lead orchestrator with agents."""
+    """Of a run: the id, name, model and part of each. The part only where the name doesn't say it, which is for a lead orchestrator with agents.
+    With the model comes how hard it thinks, unless that's as usual."""
     own = lambda i: i == head(s) and any(i in (m.get("leads") or ()) for m in s["team"] if not m.get("gone"))
     rows = [(LEAD, s.get("lead") or {}, s["orchestrator"]), *((x["id"], x, x["on"] or x["agent"]) for x in active(s.get("leads")))]
-    return [(i, name[:1].upper() + name[1:], on or "?", x.get("area", "") if own(i) else "") for i, x, on in rows for name in [called(s, i)]]
+    return [(i, name[:1].upper() + name[1:], on_model(s, x, on or "?"), x.get("area", "") if own(i) else "") for i, x, on in rows for name in [called(s, i)]]
 
 
 def print_plan(s: dict) -> None:
@@ -169,9 +177,8 @@ def print_plan(s: dict) -> None:
     for m in s["team"]:
         if m.get("gone"):
             continue
-        effort = f", {m['effort']} effort" if m["effort"] else ""
         under = f", led by the {listed(called(s, i) for i in m.get('leads') or [LEAD])}" if several else ""
-        print(f"  {paint(m['id'].ljust(14), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + effort + plain(under), 'dim')}")
+        print(f"  {paint(m['id'].ljust(14), 'cyan')} {plain(m['role'])} {paint('on ' + on_model(s, m, m['agent']) + plain(under), 'dim')}")
     print("\nTasks:")
     for t in s["tasks"]:
         after = f"  after {', '.join(t['depends_on'])}" if t["depends_on"] else ""
@@ -283,9 +290,9 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             else:
                 print(f"Say what's next{', here or' if typed else ''} in the window, and it goes on from here. Ctrl-C to quit.")
 
-            def heard():  # `agentos only`, in another terminal
-                if (config.settings(root).get("only_at") or 0) > cfg.only_at:
-                    config.remembered(cfg, root)
+            def heard():  # `agentos only` or `agentos effort`, in another terminal
+                knew = cfg.only_at, cfg.efforts_at
+                if (config.remembered(cfg, root).only_at, cfg.efforts_at) != knew:
                     limited(cfg, lobby)
                 remind(root, dash.store, said)
             said = hackathon.passed(hackathon.event(root)) if said is None else said
@@ -306,6 +313,13 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                         limited(cfg, lobby)
                     except (config.ConfigError, ValueError, TypeError, AttributeError) as err:
                         print(paint(f"Which agents may be used stays as it was: {err}", "yellow"))
+                elif kind == "effort":
+                    try:
+                        config.set_efforts(root, cfg, cfg.heed(json.loads(text)))
+                        args.effort = ""
+                        lobby.update(choices(cfg))
+                    except (config.ConfigError, ValueError, TypeError, AttributeError) as err:
+                        print(paint(f"How hard they think stays as it was: {err}", "yellow"))
                 elif kind == "template":
                     try:
                         start_with(text, cfg, lobby)
@@ -355,7 +369,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             else:
                 last = now
             said = state.get("marks")
-            cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if k in ("effort", "instructions") or k == "agent" and v})  # it stays as they left it
+            cfg.orchestrator.update({k: v for k, v in state.get("lead", {}).items() if k in ("effort", "effort_by", "instructions") or k == "agent" and v})  # it stays as they left it
             if args.quit:
                 return code
     except asyncio.CancelledError:
@@ -454,8 +468,9 @@ def allowed(cfg: config.Config) -> dict[str, str]:
 
 def choices(cfg: config.Config) -> dict:
     """What can be picked in the window before a run. Anyone can be put in charge, also if the limit is for the rest."""
-    return {"leaders": [*dict.fromkeys([*cfg.leaders(), *cfg.installed(), *cfg.extra])], "lead": first(cfg), "leader": cfg.orchestrator, "models": cfg.choices(),
-            "extra": [*cfg.extra], "only": cfg.run["only"]}
+    have = cfg.choices()
+    return {"leaders": [*dict.fromkeys([*cfg.leaders(), *cfg.installed(), *cfg.extra])], "lead": first(cfg), "leader": cfg.orchestrator, "models": have,
+            "extra": [*cfg.extra], "only": cfg.run["only"], "efforts": cfg.efforts, "thinks": {n: {"usual": a.effort, "levels": a.levels()} for n, a in {**cfg.agents, **cfg.extra}.items() if n in have}}
 
 
 def templates() -> list[dict]:
@@ -468,7 +483,7 @@ def start_with(name: str, cfg: config.Config, lobby: dict) -> None:
     p = packs.find(name) if name else {}
     lobby["team"] = []
     crew = lobby["crew"]
-    was = lobby.setdefault("was", copy.deepcopy({"lead": {k: cfg.orchestrator.get(k, "") for k in ("effort", "instructions", "area")}, **{k: crew[k] for k in ("leads", "head", "many", "lines")}}))
+    was = lobby.setdefault("was", copy.deepcopy({"lead": {k: cfg.orchestrator.get(k, "") for k in ("effort", "effort_by", "instructions", "area")}, **{k: crew[k] for k in ("leads", "head", "many", "lines")}}))
     cfg.orchestrator.update(was["lead"])
     crew.update({k: copy.deepcopy(was[k]) for k in ("leads", "head", "many", "lines")})
     if not p:
@@ -479,7 +494,9 @@ def start_with(name: str, cfg: config.Config, lobby: dict) -> None:
             arrange(crew, [], e, cfg.choices())
     for e in packs.staff(p, cfg):
         edit_team(lobby["team"], e, allowed(cfg), crew["leads"])
-    cfg.orchestrator.update({k: v for k, v in p.get("lead", {}).items() if v})
+    for x in (*crew["leads"], *lobby["team"]):
+        x.pop("effort_by", None)  # like in a plan: what you said about a model counts more
+    cfg.orchestrator.update({k: v for k, v in p.get("lead", {}).items() if v}, **({"effort_by": ""} if p.get("lead", {}).get("effort") else {}))
 
 
 def connect_machines(dash: Dashboard, cfg: config.Config, args) -> None:
@@ -534,6 +551,7 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
         """As they are at this moment of the run, for what else models are asked meanwhile."""
         now = copy.deepcopy(cfg)
         now.limit(s["only"])
+        now.think(s["efforts"], afresh=True)
         if lead := s["lead"]["agent"]:
             now.use(lead)
             now.orchestrator["agent"] = lead
@@ -643,6 +661,8 @@ def load_config(root: Path, args) -> config.Config:
         cfg.limit(cfg.named(args.only), time.time())
     elif gone := cfg.limit(cfg.run["only"], cfg.only_at):
         print(paint(f"You allow {', '.join(gone)}, but there is no such agent here{' any more' if cfg.only_at else ''}. See `agentos only`.", "yellow"))
+    if getattr(args, "effort", ""):
+        cfg.think(cfg.tuning(args.effort), time.time())
     o = cfg.orchestrator
     if args.orchestrator:
         names = [cfg.find(n) for n in args.orchestrator.split(",") if n.strip()]
@@ -1011,7 +1031,7 @@ def cmd_team(args) -> int:
         if not m.get("gone"):
             todo = [t["title"] for t in s["tasks"] if t["owner"] == m["id"] and t["status"] != "done"]
             under = f", led by the {listed(called(s, i) for i in m.get('leads') or [LEAD])}" if several else ""
-            print(f"{paint(m['id'].ljust(18), 'cyan')} {plain(m['role'])} {paint('on ' + m['agent'] + plain(under), 'dim')}"
+            print(f"{paint(m['id'].ljust(18), 'cyan')} {plain(m['role'])} {paint('on ' + on_model(s, m, m['agent']) + plain(under), 'dim')}"
                   f"{'  ' + plain('; '.join(todo)) if todo else ''}")
     print_requests(s)
     return 0
@@ -1025,7 +1045,7 @@ def team_answer(s: dict, args) -> dict:
     who = words.pop(0) if words else next(iter(open_)) if len(open_) == 1 else ""
     if who not in open_:
         raise Fail(f"say which one: {', '.join(open_)}. For example: agentos team {args.op} {next(iter(open_))}")
-    return {"id": open_[who], "ok": args.op == "approve", "text": " ".join(words), "model": args.model or ""}
+    return {"id": open_[who], "ok": args.op == "approve", "text": " ".join(words), "model": args.model or "", "effort": args.effort}
 
 
 def team_edit(s: dict, args) -> dict:
@@ -1108,6 +1128,62 @@ def cmd_only(args) -> int:
     if only and lead not in ("auto", *only):
         print(f"{lead} is in charge because you chose it, but gets no other work.")
     print("\nChange it: agentos only astra opus sonnet, agentos only not fable, or agentos only all")
+    return 0
+
+
+def there(info: dict) -> dict:
+    """Who orchestrates and who works, in the run there is now or as it was chosen for the next one."""
+    now = ask(info, "/api/state?since=999999999")
+    if not (lobby := now.get("lobby")):
+        return now["state"]
+    return {**lobby["crew"], "orchestrator": lobby["lead"], **{k: lobby[k] for k in ("team", "efforts", "thinks")}}
+
+
+def cmd_effort(args) -> int:
+    """How hard the models think in this project, and everyone in the run there is now."""
+    root = repo()
+    args.orchestrator, args.only = "", ""
+    cfg, info = load_config(root, args), live_info(root)
+    s = there(info) if info else {}
+    crew = {m["id"]: m for m in s.get("team", []) if not m.get("gone")}
+    if text := " ".join(args.words).strip():
+        who, _, effort = re.sub(r"[,;:=\s]+", " ", text).rpartition(" ")
+        one = who in crew and who or bool(s) and who.lower() not in (*config.ALL, *cfg.agents, *cfg.extra, *config.VENDORS) and find_lead(s, who)
+        if one and config.heard(effort) is not None:  # one of them, whatever it runs on
+            kind, new = "team", {"op": "change", "id": one, "effort": config.heard(effort), **({} if one in crew else {"kind": LEAD})}
+        else:
+            kind, new = "effort", cfg.tuning(text)
+        if info:  # the window or the run has to know, and remembers it itself
+            try:
+                ask(info, f"/api/{kind}", {"text": json.dumps(new)})
+            except OSError as e:
+                raise Fail(f"AgentOS is open here, but didn't take it: {e}") from None
+            time.sleep(0.3)
+            s = there(info)
+            crew = {m["id"]: m for m in s.get("team", []) if not m.get("gone")}
+        if kind == "team":
+            pass
+        elif info:
+            cfg.think(new)
+        else:
+            config.set_efforts(root, cfg, new)
+    elif "efforts" in s:
+        cfg.think(s["efforts"], afresh=True)  # something may have been said about it in this run
+    have = {n: a for n, a in {**cfg.agents, **cfg.extra}.items() if n in cfg.choices()}
+    print("How hard each model thinks in this project:" if have else nobody(cfg))
+    for n, a in have.items():
+        levels, now = a.levels(), cfg.efforts.get(n)
+        now = now and levels and config.nearest(now, levels)
+        why = f"you set it, usually {a.effort or 'up to the model'}. " if now else ""
+        print(f"  {n.ljust(18)} {paint((now or a.effort or 'as usual').ljust(9), 'bold' if now else 'dim')} " + paint(f"{why}Takes {config.either(levels)}" if levels else config.fixed(a).partition(": ")[2], "dim"))
+    if crew or len(everyone(s)) > 1:
+        print("\nWho thinks how hard right now:")
+        x = {LEAD: s.get("lead") or {}, **{x["id"]: x for x in s.get("leads") or ()}}
+        for i, on, one, colour in [*((i, on.partition(" at ")[0], x[i], "yellow") for i, _, on, _ in orchestrators(s)), *((i, m["agent"], m, "cyan") for i, m in crew.items())]:
+            effort = runs_at(s, one, on)
+            why = "" if not effort else f", as you set for {on}" if not own_effort(one, on, s.get("efforts") or {}) else ", set by you" if one.get("effort_by") == YOU else ", from the plan"
+            print(f"  {paint(i.ljust(18), colour)} {config.spoken(effort)}{paint(f' on {on}{why}', 'dim')}")
+    print("\nChange it: agentos effort opus max, agentos effort sonnet=low astra=high, or agentos effort all usual" + ("\nOne orchestrator or agent: agentos effort ID high" if crew else ""))
     return 0
 
 
@@ -1999,6 +2075,8 @@ def main() -> None:
                         help="a live terminal pane per agent, in tmux, zellij or cmux")
         sp.add_argument("--only", default="", metavar="AGENTS",
                         help="the agents it may use for this run, e.g. astra,opus,sonnet or \"not fable\". For every run: agentos only")
+        sp.add_argument("--effort", default="", metavar="HOW",
+                        help="how hard the models think in this run, e.g. \"opus max\" or \"opus xhigh, sonnet low\". For every run: agentos effort")
         sp.add_argument("-n", "--agents", type=int, default=0, metavar="N",
                         help="exactly this many agents; the orchestrator decides if left out")
         sp.add_argument("-t", "--time", type=minutes, help="time budget, e.g. 90m or 3h; wraps up when it runs out")
@@ -2039,6 +2117,10 @@ def main() -> None:
     running(sp)
     sp = sub.add_parser("only", help="which agents may be used in this project, e.g. only astra opus sonnet, only not fable, only all")
     sp.add_argument("which", nargs="*", metavar="AGENT", help="names, a vendor, or all; without any, shows how it is")
+    sp = sub.add_parser("effort", help="how hard the models think in this project, e.g. effort opus max, effort sonnet=low astra=high, effort all usual",
+                        description=f"How hard a model thinks: {config.either(config.EFFORTS)}, or usual, which is what its settings say. More takes longer and costs more. "
+                                    "In a run, it can also be one orchestrator or agent, by its id from `agentos team`.")
+    sp.add_argument("words", nargs="*", metavar="AGENT HOW", help="a name, a vendor or all, and how hard. Several one after another. Without any, shows how it is")
     sp = sub.add_parser("packs", help="saved teams, agents and settings: list, show, add, remove, or save the last run's team")
     sp.add_argument("do", nargs="?", choices=("add", "remove", "save", "show"))
     sp.add_argument("name", nargs="?", default="", help="its name. For add: a file, a web address, or one from the community")
@@ -2088,7 +2170,7 @@ def main() -> None:
                     "For connect: two orchestrators who talk to each other directly from now on, not only through the lead orchestrator. "
                     "For approve or decline: an agent that an orchestrator asks for, and a few words if you like")
     sp.add_argument("-m", "--model", help="which agent does the work: opus, astra, grok, ...")
-    sp.add_argument("-e", "--effort", choices=("low", "medium", "high"))
+    sp.add_argument("-e", "--effort", type=how_hard, metavar="HOW", help="how hard they think: low, medium, high, xhigh, max, or usual, which is as for everyone on that model")
     sp.add_argument("-b", "--brief", help="standing instructions for this agent")
     sp.add_argument("--led-by", default="", metavar="WHO", help="for an agent: the orchestrator who leads it. Several with commas share it")
     sp.add_argument("--part", metavar="NAME", help="for an orchestrator: its part of the project, e.g. Backend")
@@ -2143,7 +2225,7 @@ def main() -> None:
     for sig in system.stop_signals():  # so that agents are always stopped with us
         signal.signal(sig, signal.default_int_handler)
     args = p.parse_args(sys.argv[1:] or ["run"])
-    commands = {"hackathon": cmd_hackathon, "simulate": cmd_simulate, "only": cmd_only, "packs": cmd_packs, "community": cmd_community, "export": cmd_export, "import": lambda a: add_pack(a.name, a.yes), "health": cmd_health,
+    commands = {"hackathon": cmd_hackathon, "simulate": cmd_simulate, "only": cmd_only, "effort": cmd_effort, "packs": cmd_packs, "community": cmd_community, "export": cmd_export, "import": lambda a: add_pack(a.name, a.yes), "health": cmd_health,
                 "maintain": cmd_maintain, "pull-requests": cmd_pulls, "projects": cmd_projects, "run": cmd_run, "resume": cmd_resume, "land": cmd_land, "status": cmd_status, "checks": cmd_checks, "graph": cmd_graph, "rollback": cmd_rollback, "join": cmd_join, "connect": cmd_connect, "keys": cmd_keys, "memory": cmd_memory, "ui": cmd_ui,
                 "check": cmd_check, "panes": cmd_panes, "watch": cmd_watch, "team": cmd_team, "talk": cmd_talk, "share": cmd_share, "app": cmd_app, "desktop": cmd_desktop, "pre-push": cmd_pre_push,
                 "init": cmd_init, "doctor": cmd_doctor, "clean": cmd_clean,

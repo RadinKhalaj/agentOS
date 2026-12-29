@@ -346,16 +346,15 @@ class Command(Adapter):
     def build(self, a, t, tmp):
         path = tmp / "prompt.md"
         system.write(path, t.prompt)
-        values = {"{prompt_file}": str(path), "{prompt}": t.prompt, "{model}": a.model}
-        argv = []
-        for arg in a.command:
-            for key, val in values.items():
-                if key in arg:
-                    arg = arg.replace(key, val)
-                    break  # never expand placeholders that came from the prompt itself
-            argv.append(arg)
+        argv = fill(a.command, {"{prompt_file}": str(path), "{prompt}": t.prompt, "{model}": a.model, "{effort}": a.effort or "medium"})
         uses_prompt = any("{prompt" in arg for arg in a.command)
         return argv, "" if uses_prompt else t.prompt
+
+
+def fill(argv: list[str], values: dict[str, str]) -> list[str]:
+    """Put the values in, all in one go, so that placeholders inside the prompt itself stay as they are."""
+    any_of = "|".join(map(re.escape, values))
+    return [re.sub(any_of, lambda m: values[m[0]], arg) for arg in argv]
 
 
 def dig(data, path: str):
@@ -386,9 +385,7 @@ class Plugin(Command):
         at = s["command"].index("{options}") if "{options}" in s["command"] else len(s["command"])
         argv = [*s["command"][:at], *options, *s["command"][at + 1:]]
         values = {"{prompt_file}": str(path), "{prompt}": t.prompt, "{model}": a.model, "{effort}": a.effort, "{session}": t.session or ""}
-        # In one go, so that placeholders inside the prompt itself stay as they are.
-        fill = lambda arg: re.sub("|".join(map(re.escape, values)), lambda m: values[m[0]], arg)
-        return [fill(x) for x in argv], "" if any("{prompt" in x for x in argv) else t.prompt
+        return fill(argv, values), "" if any("{prompt" in x for x in argv) else t.prompt
 
     def parse(self, ev, r, emit):
         s = self.spec
@@ -417,7 +414,7 @@ class Simulated(Claude):
     def build(self, a, t, tmp):
         # From wherever this AgentOS is, also when it isn't installed.
         start = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent.parent)!r}); from agentos.simulate import main; main()"
-        argv = [sys.executable, "-P", "-c", start, a.name]
+        argv = [sys.executable, "-P", "-c", start, a.name, *(["--effort", a.effort] if a.effort else [])]
         if t.schema:
             system.write(tmp / "schema.json", json.dumps(t.schema))
             argv += ["--schema", str(tmp / "schema.json")]

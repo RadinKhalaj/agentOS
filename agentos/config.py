@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from . import keys, system
@@ -20,6 +20,29 @@ from . import keys, system
 
 class ConfigError(Exception):
     pass
+
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # how hard a model thinks, from quick to thorough
+# Which of them a CLI takes, as far as we know without asking it. Gemini's has no such setting. A CLI that can say it for each model is asked.
+LEVELS = {"claude": EFFORTS, "codex": EFFORTS[:4], "grok": EFFORTS[:4], "agy": EFFORTS[:3], "opencode": EFFORTS, "simulate": EFFORTS}
+USUAL = ("usual", "default", "normal", "auto", "reset")  # what people say for "leave it to the model's own setting"
+
+
+def spoken(effort: str) -> str:
+    """An effort, for people."""
+    return f"{'extra high' if effort == 'xhigh' else effort or USUAL[0]} effort"
+
+
+def either(names) -> str:
+    """For people: "low, medium or high"."""
+    *most, last = names
+    return f"{', '.join(most)} or {last}" if most else last
+
+
+def nearest(effort: str, levels) -> str:
+    """What to use if someone asked for a level that this one doesn't have: the closest that isn't harder, or its lowest."""
+    upto = [e for e in levels if EFFORTS.index(e) <= EFFORTS.index(effort)]
+    return upto[-1] if upto else levels[0]
 
 
 @dataclass
@@ -36,6 +59,8 @@ class Agent:
     args: list[str] = field(default_factory=list)  # extra flags, passed through
     record: str = ""  # how its work held up so far
     lender: str = ""  # the teammate whose computer and account it runs on. Empty = this one
+    takes: list[str] | None = None  # the efforts it can be told, if its CLI or the teammate's computer said so
+    tuned: bool = False  # the user set how hard it thinks in this project
 
     def dollars(self) -> float:
         """For a million tokens in and out. Nobody said = the most, so it's never taken for a cheap one."""
@@ -51,6 +76,20 @@ class Agent:
             if shutil.which(binary):
                 return cli
         return None
+
+    def levels(self) -> list[str]:
+        """How hard it can be told to think. None = there is no way to tell it."""
+        if self.takes is not None:
+            return [e for e in EFFORTS if e in self.takes]
+        cli = self.resolve_cli() or self.cli[0]
+        if cli == "command" or cli in PLUGINS:
+            return [*EFFORTS] if any("{effort}" in x for x in (self.command if cli == "command" else PLUGINS[cli].get("effort", ()))) else []
+        return [*LEVELS.get(cli, ())]
+
+    def at(self, effort: str) -> Agent:
+        """The same one, thinking that hard, or as near to it as it gets. Nothing said = as it is."""
+        levels = self.levels()
+        return replace(self, effort=nearest(effort, levels)) if effort in EFFORTS and levels else self
 
 
 # Who leads when the user doesn't say: the first of these that's installed.
@@ -134,7 +173,7 @@ TEMPLATE = """\
 agent = "auto"          # designs the team, writes the tests, reviews every change. Any agent below, from any
                         # vendor: "opus", "astra", "neon", "grok"... "auto" = the best one you have installed
 fallback = ["auto"]     # who takes over if it's rate limited. "auto" = any other; [] = wait for it instead
-effort = ""             # how hard it thinks: "low", "medium" or "high". Empty = as set for that agent below
+effort = ""             # how hard it thinks: "low", "medium", "high", "xhigh" or "max". Empty = as set for that agent below
 instructions = ""       # how you want it to lead, e.g. "Keep the team small. Be strict about accessibility."
 count = 0               # how many orchestrators share the project, 1 to 5. 0 = the one above decides, and it's usually one
 others = []             # who else orchestrates, e.g. ["astra", "grok"]. Then it's exactly these and the one above, unless count is higher
@@ -198,6 +237,9 @@ memory = ""             # the most each may use, e.g. "4g". Empty = no limit
 # Built-in agents: opus, fable, sonnet (claude), astra (codex), neon (agy or gemini), grok (grok).
 # Override any field, or switch one off:
 #
+# [agents.opus]
+# effort = "xhigh"      # how hard it thinks. Also in the window, and with `agentos effort opus xhigh`, which win over this
+#
 # [agents.fable]
 # enabled = false
 #
@@ -210,7 +252,7 @@ memory = ""             # the most each may use, e.g. "4g". Empty = no limit
 #
 # [agents.aider]
 # cli = "command"
-# command = ["aider", "--yes", "--no-auto-commits", "--message-file", "{prompt_file}"]
+# command = ["aider", "--yes", "--no-auto-commits", "--message-file", "{prompt_file}"]   # {model} and {effort} work too
 # good_at = "small edits"
 #
 # Teach AgentOS another CLI, so that several agents can use it, go on where they stopped, and report what they cost:
@@ -218,6 +260,7 @@ memory = ""             # the most each may use, e.g. "4g". Empty = no limit
 # [plugins.mycli]
 # command = ["mycli", "run", "{options}", "--prompt-file", "{prompt_file}"]   # or {prompt}; without either it gets the prompt on stdin
 # model = ["--model", "{model}"]          # these are added at {options}, each when it applies
+# effort = ["--effort", "{effort}"]       # low, medium, high, xhigh or max
 # resume = ["--resume", "{session}"]
 # readonly = ["--no-edit"]                # for planning and reviewing
 # output = "jsonl"                        # what it prints: "text", "json" or "jsonl"
@@ -239,21 +282,46 @@ def _ask(*argv: str) -> str:
         return ""
 
 
-def _codex_models() -> list[tuple[str, str]]:
+def _codex_models() -> list[tuple[str, str, list | None]]:
     try:
         found = [m for m in json.loads(_ask("codex", "debug", "models"))["models"] if m.get("visibility") == "list"]
-        return [(m["slug"], m.get("description") or "") for m in sorted(found, key=lambda m: m.get("priority", 99))]
+        return [(m["slug"], m.get("description") or "", [x["effort"] for x in m.get("supported_reasoning_levels") or ()] or None)
+                for m in sorted(found, key=lambda m: m.get("priority", 99))]
     except (ValueError, KeyError, TypeError, AttributeError):
         return []
 
 
-def _grok_models() -> list[tuple[str, str]]:
-    return [(m, "") for m in re.findall(r"^\s*[*-]\s+(grok-[\w.-]+)", _ask("grok", "models"), re.M)]
+def _grok_models() -> list[tuple[str, str, list | None]]:
+    return [(m, "", None) for m in re.findall(r"^\s*[*-]\s+(grok-[\w.-]+)", _ask("grok", "models"), re.M)]
 
 
-# How to find out what else a CLI can run. Claude's has no such command.
-LISTS = {"claude": lambda: [("claude-haiku-5-5", "quick, simple and well-specified changes; the cheapest Claude")],
+# How to find out what else a CLI can run: the model, what it's good at, and which efforts it takes if the CLI says so. Claude's has no such command.
+LISTS = {"claude": lambda: [("claude-haiku-5-5", "quick, simple and well-specified changes; the cheapest Claude", None)],
          "codex": _codex_models, "grok": _grok_models}
+
+
+def _joined(text: str) -> str:
+    return re.sub(r"\b(?:extra|very|x)[ _-]?high\b", "xhigh", text.strip().lower())
+
+
+def heard(text: str) -> str | None:
+    """An effort, however someone puts it. Empty = as usual, None = it isn't one."""
+    w = _joined(text)
+    return "" if w in USUAL else {"maximum": "max", "minimum": "low"}.get(w, w if w in EFFORTS else None)
+
+
+def fixed(a: Agent) -> str:
+    cli = a.resolve_cli() or a.cli[0]
+    return f"how hard {a.name} thinks can't be changed: " + ("its command has no {effort} in it" if cli == "command" or cli in PLUGINS else f"{cli} has no setting for it")
+
+
+def fitting(a: Agent, effort: str, levels: list[str]) -> str:
+    """What it comes to if someone wants a model to think that hard. Raises ConfigError if that can't be."""
+    if effort not in ("", *EFFORTS):
+        raise ConfigError(f"effort is {either(EFFORTS)}")
+    if effort and not levels:
+        raise ConfigError(fixed(a))
+    return effort and nearest(effort, levels)
 
 
 @dataclass
@@ -267,15 +335,20 @@ class Config:
     extra: dict[str, Agent] = field(default_factory=dict)  # what else the installed CLIs offer. Only used if the user picks it
     maintenance: dict = field(default_factory=lambda: dict(DEFAULTS["maintenance"]))
     only_at: float = 0.0  # when the user said which agents may be used, if that wasn't in a config file. What they said last counts
+    efforts: dict[str, str] = field(default_factory=dict)  # how hard they want some models to think in this project, whatever the settings say
+    efforts_at: float = 0.0  # and when they said it
 
     def discover(self) -> None:
         """Ask the CLIs which other models this account can use."""
         have = {a.resolve_cli() for a in self.installed().values()}
         known = {a.model for a in self.agents.values()}
         for cli in [c for c in LISTS if c in have]:
-            for model, about in LISTS[cli]():
+            for model, about, takes in LISTS[cli]():
                 if model not in known and model not in self.agents:
                     self.extra[model] = Agent(model, [cli], model, "" if cli == "claude" else "high", about, max_parallel=3)
+                for a in {**self.agents, **self.extra}.values():
+                    if a.model == model and takes and a.resolve_cli() == cli:
+                        a.takes = takes
         self.limit(self.run["only"], self.only_at)  # they may have allowed one of these
 
     def use(self, name: str) -> None:
@@ -358,6 +431,53 @@ class Config:
         self.run["only"], self.only_at = kept, when
         return gone
 
+    # ---- how hard they think ---------------------------------------------------------------------
+
+    def tuning(self, text: str) -> dict[str, str]:
+        """What someone means by "opus max", "opus=xhigh sonnet=low", "astra and opus high", "all usual" or "low opus": how hard each should
+        think. Nothing = as usual."""
+        words = [w for w in re.split(r"[,;:=\s]+", _joined(text)) if w not in ("", "and", "to", "at", "on", "for", "effort", "as")]
+        groups, names = [], []
+        first = bool(words) and heard(words[0]) is not None  # "max opus" instead of "opus max"
+        if first and len(words) == 1:
+            words.append(ALL[0])  # nobody in particular, so everyone
+        for w in words:
+            if (level := heard(w)) is None:
+                names.append(w)
+                if first:
+                    groups[-1][0].append(w)
+            elif first:
+                groups.append(([], level))
+            else:
+                groups.append((names, level))
+                names = []
+        if not groups or not all(g[0] for g in groups) or names and not first:
+            raise ConfigError(f"say which one and how hard, e.g. opus max. There is {either([*EFFORTS, USUAL[0]])}")
+        out = {}
+        for names, level in groups:
+            these = self.named(" ".join(names)) or [*dict.fromkeys([*self.installed(), *self.efforts])]
+            for n in these:
+                a = self.agents.get(n) or self.extra.get(n)
+                levels = a.levels() if a else []
+                if a and len(these) == 1 and level and level not in levels:  # said for several, each comes as near to it as it can
+                    raise ConfigError(f"{n} takes {either([*levels, USUAL[0]])}" if levels else fixed(a))
+                if levels or not level:
+                    out[n] = level and nearest(level, levels)
+        return out
+
+    def heed(self, new: dict) -> dict[str, str]:
+        """The same as `tuning` returns, from a window or another program, so it's checked first: {"opus": "max", "sonnet": ""}."""
+        out = {}
+        for n, effort in new.items():
+            a = self.agents.get(name := self.find(str(n))) or self.extra[name]
+            out[name] = fitting(a, effort, a.levels())
+        return out
+
+    def think(self, new: dict, when: float = 0.0, afresh: bool = False) -> None:
+        """From now on these models think that hard, and the others as before. `afresh` = and the others as usual."""
+        merged = {**({} if afresh else self.efforts), **new}
+        self.efforts, self.efforts_at = {str(n): e for n, e in merged.items() if e in EFFORTS}, when
+
     def closest(self, name: str, able) -> str:
         """Who can stand in for an agent that may not be used: the one that costs about the same, which says most about how strong it is."""
         have = {**self.extra, **self.agents}
@@ -396,11 +516,22 @@ def allow(root: Path, cfg: Config, names) -> None:
     change(root, only=cfg.run["only"], only_at=now)
 
 
+def set_efforts(root: Path, cfg: Config, new: dict) -> float:
+    """How hard some models think in this project, from now on and in every run. What isn't in `new` stays. Returns when that was."""
+    now, had = time.time(), settings(root).get("efforts")  # what was only said for one run isn't among them
+    cfg.think(new, now)
+    change(root, efforts={n: e for n, e in {**(had if isinstance(had, dict) else {}), **new}.items() if e}, efforts_at=now)
+    return now
+
+
 def remembered(cfg: Config, root: Path | None) -> Config:
-    """With what you chose for this project."""
+    """With what you chose for this project, unless something was said later than that."""
     d = settings(root) if root else {}
-    if isinstance(d.get("only"), list):
-        cfg.limit(d["only"], d["only_at"] if isinstance(d.get("only_at"), (int, float)) else 1.0)
+    at = lambda key: d[key] if isinstance(d.get(key), (int, float)) else 1.0
+    if isinstance(d.get("only"), list) and at("only_at") > cfg.only_at:
+        cfg.limit(d["only"], at("only_at"))
+    if isinstance(d.get("efforts"), dict) and at("efforts_at") > cfg.efforts_at:
+        cfg.think(d["efforts"], at("efforts_at"), afresh=True)
     return cfg
 
 
@@ -485,7 +616,7 @@ def load(root: Path | None) -> Config:
     return remembered(build(data), root)
 
 
-CHOICES = {"orchestrator.effort": ("", "low", "medium", "high"), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
+CHOICES = {"orchestrator.effort": ("", *EFFORTS), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
            "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
            "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
@@ -589,6 +720,8 @@ def build(data: dict) -> Config:
     agents = {name: Agent(name=name, **{**spec, "cli": [spec["cli"]] if isinstance(spec["cli"], str) else list(spec["cli"])})
               for name, spec in data["agents"].items()}
     o = dict(data["orchestrator"])
+    if o["effort"]:
+        o["effort_by"] = "you"  # so it counts whichever model it runs on
     cfg = Config(o, data["run"], data["project"], data["sandbox"], data["checks"], agents, maintenance=data["maintenance"])
     for name in o["fallback"]:
         if name != "auto":

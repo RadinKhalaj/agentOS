@@ -10,7 +10,7 @@ how many agents the job needs and what each one is: its role, model, effort and 
 each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
 what passes. Then it lands in your branch as commits **by you**.
 
-**[The guide (PDF, 38 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
+**[The guide (PDF, 39 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
 the ten habits that save the most time.
 
 ![A simulated run: the orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
@@ -147,6 +147,7 @@ in the middle of the run.
 - **Say which agents may be used** with **any agent** under the chat box: only Astra, Opus and Sonnet, for example. Or tell the
   orchestrator, "only use Astra, Opus and Sonnet" or "no Fable". It holds for the team, whoever steps in, second reviewers and testers.
   The orchestrator has to be one of them too, unless you put another in charge yourself. The project remembers it.
+- **Say how hard they think**: for a model, or for one orchestrator or agent. See [below](#how-hard-they-think).
 - **Pick a team size** next to the chat box, or `-n 3` on the command line.
 - **More than one orchestrator**, for big projects: see [below](#several-orchestrators).
 - Or just say it: "do this with two agents", "put Grok on the frontend".
@@ -157,6 +158,40 @@ a run under **Dashboard**, **Library**, or with `agentos packs save "My team"`, 
 From a terminal: `agentos team`, `agentos team add "Mobile developer" -m grok`, `agentos team set ID -m opus`,
 `agentos team remove ID`, `agentos team set orchestrator -m grok -b "Keep it simple"`. And `agentos only astra opus sonnet`,
 `agentos only not fable`, or `agentos only all` to lift it.
+
+### How hard they think
+
+Every orchestrator and every agent thinks at an effort: low, medium, high, extra high or max. More effort finds more, and it takes
+longer and costs more. If you change nothing, each model thinks as usual, and the orchestrator can pick another effort for an agent
+when it plans.
+
+- **For an orchestrator or an agent:** click it and choose under **Effort**. Before you start, you can also choose it for the one that
+  leads right under the chat box, next to its model, and for several under **orchestrators as needed**.
+- **For a model**, whoever runs on it: press **any agent** under the chat box and choose next to its name.
+- **In the chat:** "Opus should think at max effort", "everyone at low effort", "the tester can think less".
+- **In a terminal:**
+
+```bash
+agentos effort opus max
+```
+
+`agentos effort` alone shows what is set, `agentos effort opus usual` takes it back, and `agentos effort b-dev low` is for one agent of
+the run. For one run only, there is `agentos run --effort "opus max, sonnet low" "..."`.
+
+What you set for one of them counts first, then what you set for its model, then what the plan says. It counts from the next step on: what
+someone is doing right now goes on as it was. The window and `agentos effort` remember it for the project. What you say in the chat is for
+this run.
+
+| Tool | Levels |
+|---|---|
+| Claude Code | low, medium, high, extra high, max |
+| Codex | what the model offers: usually low to max, for some low to extra high |
+| Grok | low to extra high |
+| Antigravity | low, medium, high |
+| OpenCode | whatever the model offers under these names |
+| Gemini CLI | can't be changed |
+
+If you ask for more than a model takes, it gets the closest it has.
 
 ### At a hackathon
 
@@ -552,6 +587,7 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 | `agentos stop`, `agentos resume` | pause and continue; also recovers from a crash or closed laptop |
 | `agentos hackathon` | what the event asks for, and what to do next. Then `ideas`, `judges`, `rehearse`, `online`, `pitch`, `check` |
 | `agentos only` | which agents may be used: `astra opus sonnet`, `not fable`, `all`. For one run: `agentos run --only "astra, opus"` |
+| `agentos effort` | how hard they think: `opus max`, `b-dev low`, `opus usual`. For one run: `agentos run --effort "opus max"` |
 | `agentos check` | have the orchestrator test and review commits you haven't pushed yet |
 | `agentos land` | merge a run that finished with gaps |
 | `agentos ui` | look back at the last run |

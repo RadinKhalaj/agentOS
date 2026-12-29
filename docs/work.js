@@ -7,7 +7,7 @@ export class Refused extends Error {}
 class Wrong extends Error {}
 /** Why a model stopped. `kind` is one of those in faults.py. */
 export class Failed extends Error {
-  constructor(kind, why, wait = 0) { super(why); this.kind = kind; this.wait = wait }
+  constructor(kind, why, wait = 0, about = why) { super(why); this.kind = kind; this.wait = wait; this.about = about.toLowerCase() }
 }
 
 export const settings = { slow: 1 }  // tests don't wait
@@ -172,6 +172,10 @@ export const KNOWN = {
 export const modelOf = (from, id) => (KNOWN[from] || []).find(m => m.id === id)
   || model(id.replace(/[^\w.-]+/g, "-").slice(0, 60), id, id, "", [0, 0], 0, "general coding work")
 
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+/** How hard a model can be told to think. Claude and GPT know all of these, most others the first three. */
+const takes = (a, m) => m.takes || (["claude", "openai"].includes(provider(a.provider).kind) ? EFFORTS : EFFORTS.slice(0, 3))
+
 function cost(m, fresh, cached, said) {
   const more = m.above > 0 && fresh + cached > m.above ? m.more : [1, 1]
   return ((fresh * m.price[0] + cached * m.cached) * more[0] + said * m.price[1] * more[1]) / 1e6
@@ -222,7 +226,7 @@ function failure(a, code, body, after) {
     const all = typeof body === "string" ? JSON.parse(body) : body, d = Array.isArray(all) ? all[0] : all, e = d.error
     const text = dict(e) ? e.message : e ?? d.message ?? d.detail
     why = typeof text === "string" ? text : text ? JSON.stringify(text) : ""
-    if (dict(e)) type = [e.type, e.code, e.status].join(" ")
+    if (dict(e)) type = [e.type, e.code, e.status, e.param].join(" ")
   } catch { /* not one of theirs */ }
   why ||= "HTTP " + code
   const low = (why + " " + type).toLowerCase(), has = (...words) => words.some(w => low.includes(w))
@@ -231,7 +235,7 @@ function failure(a, code, body, after) {
     : code === 429 || code === 529 || has("overloaded", "rate_limit") ? "limited"
     : code >= 500 || has("api_error", "server_error") ? "network"
     : code === 413 || has("too long", "context_length", "context length", "context window", "maximum context") ? "context" : "crash"
-  return new Failed(kind, `${titleOf(a)}: ${why}`, Number(after) || 0)
+  return new Failed(kind, `${titleOf(a)}: ${why}`, Number(after) || 0, low)
 }
 
 // ---- one turn of an agent -------------------------------------------------------------------------------------------
@@ -299,10 +303,11 @@ class Brain {
 
   /** Work until done. The reply is in `text`; with a schema, it is returned parsed. */
   async work(prompt, effort, schema, files, readonly, until, tell) {
-    const say = this.begin(prompt, effort || this.model.effort, schema, readonly)
+    const want = effort || this.model.effort, can = this.model.takes || EFFORTS
+    const say = this.begin(prompt, can.includes(want) ? want : want && can.at(-1) || "", schema, readonly)
     let again = 0
     for (let step = 0; step < MAX_STEPS; step++) {
-      const r = await this.send(say, until)
+      const r = await this.send(say, until, tell)
       if (r.why === "form") {  // the API noticed itself that it isn't the form asked for
         if (again++ < 2) continue
         throw new Failed("reply", "it didn't answer in the form asked for")
@@ -339,22 +344,38 @@ class Brain {
     throw new Failed("timeout", "it took too many steps")
   }
 
+  /** How hard it is asked to think, where a model may not know what that is. */
+  hard(say) { return say.reasoning?.effort || say.reasoning_effort || "" }
+
+  /** Has it think a bit less hard. False if there is no less. */
+  easier(say) {
+    const less = EFFORTS[EFFORTS.indexOf(this.hard(say)) - 1]
+    if (less) say.reasoning ? say.reasoning = { effort: less } : say.reasoning_effort = less
+    return !!less
+  }
+
   /** One request, tried again while that can help. Nothing has been done with a reply that broke off, so that is safe. */
-  async send(say, until) {
+  async send(say, until, tell) {
+    const hard = this.hard(say)
     for (let n = 1; ; n++) {
       if (this.stopped) throw new Failed("crash", "stopped")
       if (Date.now() > until) throw new Failed("timeout", "it took too long")
       let wrong
       try {
-        return await this.once(say, until)
+        const r = await this.once(say, until), now = this.hard(say)
+        if (now !== hard) {
+          this.model.takes = EFFORTS.slice(0, EFFORTS.indexOf(now) + 1)
+          tell("warn", this.model.title + (now ? ` can't think that hard. It works at ${now} effort` : " can't be told how hard to think"))
+        }
+        return r
       } catch (e) {
         if (this.stopped) throw new Failed("crash", "stopped")
         if (!(e instanceof Failed)) {
           wrong = new Failed("network", `${titleOf(this.account)} can't be reached: ${e.message}`)
         } else {
-          const extra = e.kind === "crash" && this.optional().find(([field, word]) => field in say && e.message.toLowerCase().includes(word))
-          if (extra) {  // leaves out what this model doesn't know
-            delete say[extra[0]]
+          const extra = e.kind === "crash" && this.optional().find(([field, word]) => field in say && e.about.includes(word))
+          if (extra) {  // asks for less, or leaves out what this model doesn't know
+            if (extra[1] !== "effort" || !this.easier(say)) delete say[extra[0]]
             n--
             continue
           }
@@ -536,7 +557,7 @@ class Chat extends Brain {
     const all = schema ? `${prompt}\n\nWhen you are done, reply with only one JSON object that matches this JSON Schema, without anything around it:\n${JSON.stringify(schema)}` : prompt
     return {
       model: this.model.id, stream: true, stream_options: { include_usage: true }, tools: tools(readonly).map(t => ({ type: "function", function: t })),
-      messages: [{ role: "system", content: SYSTEM }, { role: "user", content: all }], ...effort && { reasoning_effort: ["xhigh", "max"].includes(effort) ? "high" : effort },
+      messages: [{ role: "system", content: SYSTEM }, { role: "user", content: all }], ...effort && { reasoning_effort: effort },
     }
   }
 
@@ -626,8 +647,8 @@ export class Lender {
 
   /** Until stopped. Throws `Refused` when the host says no, or our access ended. */
   async run() {
-    const n = this.models.size, offer = { plain: true, agents: [...this.models.values()].map(([, m]) => (
-      { name: m.name, cli: "phone", model: m.id, max_parallel: 2, good_at: m.about + ". On a phone, so it can't run commands" })) }
+    const n = this.models.size, offer = { plain: true, agents: [...this.models.values()].map(([a, m]) => (
+      { name: m.name, cli: "phone", model: m.id, effort: m.effort, takes: takes(a, m), max_parallel: 2, good_at: m.about + ". On a phone, so it can't run commands" })) }
     try {
       await this.post("/api/lend/offer", offer)
       this.say(n === 1 ? "1 model works for you here" : n + " models work for you here")

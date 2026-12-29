@@ -22,9 +22,9 @@ from . import config, system
 from . import gitops as g
 
 AGENTS = {
-    "atlas": {"cli": "simulate", "model": "pretend-strong", "good_at": "pretends to be a strong model", "price": "5 / 25", "max_parallel": 3},
-    "swift": {"cli": "simulate", "model": "pretend-quick", "good_at": "pretends to be a quick model", "price": "2 / 10", "max_parallel": 4},
-    "penny": {"cli": "simulate", "model": "pretend-cheap", "good_at": "pretends to be a cheap model", "price": "0.5 / 2", "max_parallel": 4},
+    "atlas": {"cli": "simulate", "model": "pretend-strong", "effort": "high", "good_at": "pretends to be a strong model", "price": "5 / 25", "max_parallel": 3},
+    "swift": {"cli": "simulate", "model": "pretend-quick", "effort": "medium", "good_at": "pretends to be a quick model", "price": "2 / 10", "max_parallel": 4},
+    "penny": {"cli": "simulate", "model": "pretend-cheap", "effort": "low", "good_at": "pretends to be a cheap model", "price": "0.5 / 2", "max_parallel": 4},
 }
 PACE = "AGENTOS_SIMULATE_PACE"  # 1 is about as fast as is nice to watch, 0 doesn't wait at all
 
@@ -138,13 +138,13 @@ def plan(prompt: str, models: list[str]) -> dict:
     crew = people(between(prompt, "# Team members the user chose\n"))
     size = int(m[1]) if (m := re.search(r"a team of exactly (\d+)", prompt)) else max(3, len(crew))
     team = []
-    roles = [("Foundation engineer", "atlas"), ("Interface designer", "swift"), ("Application engineer", "atlas"), *((f"Guide writer {n}", "penny") for n in range(1, 30))]
-    for role, model in roles:
+    roles = [("Foundation engineer", "atlas", ""), ("Interface designer", "swift", ""), ("Application engineer", "atlas", "xhigh"), *((f"Guide writer {n}", "penny", "") for n in range(1, 30))]
+    for role, model, effort in roles:
         if len(crew) >= size:
             break
         mid = role.lower().replace(" ", "-")
         crew.append(mid)
-        team.append({"id": mid, "role": role, "model": model if model in models else models[0], "effort": "default",
+        team.append({"id": mid, "role": role, "model": model if model in models else models[0], "effort": effort or "default",
                      "instructions": "Pretend to work with care."})
     owner = lambda role, n: next((c for c in crew if c == role.lower().replace(" ", "-")), crew[n % len(crew)])
     tasks = [{"id": key, "title": title, "owner": owner(role, n), "prompt": f"Write {file} for: {goal}\nIt is one part of a pretend project, so keep it small.",
@@ -176,6 +176,25 @@ def only(text: str, schema: dict) -> list[str]:
     """ "Use only atlas and penny": those that are named after the word."""
     said = re.findall(r"[a-z]+", text.lower().partition("only")[2])
     return [n for n in schema["properties"]["allow"]["items"].get("enum", []) if n in said]
+
+
+HARD = r"\b(low|medium|high|xhigh|extra high|max|usual|default)\b"  # the words for how hard someone should think
+
+
+def hard(said: str) -> str:
+    return {"extra high": "xhigh", "usual": "default"}.get(said.lower(), said.lower())
+
+
+def efforts(text: str, schema: dict) -> list[dict]:
+    """ "atlas at max effort, penny low": how hard everyone on a model should think."""
+    names = schema["properties"].get("efforts", {}).get("items", {}).get("properties", {}).get("model", {}).get("enum", [])
+    return [{"model": n, "effort": hard(m[1])} for n in names if (m := re.search(rf"(?i)\b{re.escape(n)}\b[^.,;]{{0,30}}?{HARD}", text))]
+
+
+def one_of(text: str, crew: list[str], me: str) -> list[dict]:
+    """ "the interface designer at low effort", or "you ...": how hard one of them should think."""
+    names = [(i, i.replace("-", "[ -]")) for i in crew] + [(me, "you|yourself")]
+    return [{"id": i, "model": "", "effort": hard(m[1])} for i, name in names if (m := re.search(rf"(?i)\b(?:{name})\b[^.,;]{{0,30}}?{HARD}", text))]
 
 
 # ---- for a hackathon -----------------------------------------------------------------------------
@@ -258,6 +277,10 @@ def heard(schema: dict) -> list[str]:
     return schema["properties"].get("tell", {}).get("items", {}).get("properties", {}).get("to", {}).get("enum", [])
 
 
+def my_id(prompt: str) -> str:
+    return m[1] if (m := re.search(r"^You are the .+? orchestrator \(id ([\w-]+)", prompt, re.M)) else "orchestrator"
+
+
 def part_of(prompt: str) -> str:
     """The part of the orchestrator who is asked."""
     return m[1] if (m := re.search(r"^You are the (.+?) orchestrator \(id ", prompt, re.M)) else ""
@@ -307,6 +330,8 @@ def steer(prompt: str, schema: dict) -> dict:
         return {**nothing, "reply": "There is another orchestrator now. It brings in whom it needs. (Pretend, like everything here.)",
                 "leads": [{"id": "orchestrator-9", "area": "Extras", "model": schema["properties"]["leads"]["items"]["properties"]["model"]["enum"][-1], "effort": "default", "instructions": "Look after what nobody else has."}]}
     this = f"This is the {me} orchestrator. " if me else ""
+    if re.search(r"(?i)\beffort\b|\bthink", message) and (new := {"efforts": efforts(message, schema), "change": one_of(message, crew, my_id(prompt))}) and any(new.values()):
+        return {**nothing, **{k: v for k, v in new.items() if k in nothing}, "reply": this + "Done. It counts from the next step on, and what is being worked on right now goes on as it was."}
     if asks or not crew:
         return {**nothing, "reply": this + "I'm a pretend orchestrator, so I can't really answer that. A real one would look at the project and tell you."}
     if "tasks" not in schema["properties"]:
@@ -326,8 +351,9 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
     if kind in ("facts", "ideas", "choice", "jury", "todo", "start", "kit"):
         return hackathon(kind, prompt, schema)
     if kind == "plan":
-        allow = only(between(prompt, "# What has to change\n") or between(prompt, "# Goal\n"), schema)
-        return {"allow": allow, **plan(prompt, allow or schema["properties"]["team"]["items"]["properties"]["model"].get("enum") or ["atlas"])}
+        said = between(prompt, "# What has to change\n") or between(prompt, "# Goal\n")
+        allow = only(said, schema)
+        return {"allow": allow, "efforts": efforts(said, schema), **plan(prompt, allow or schema["properties"]["team"]["items"]["properties"]["model"].get("enum") or ["atlas"])}
     if kind == "tests":
         return design(prompt)
     if kind == "review":
@@ -385,13 +411,15 @@ THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "id
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("name")
+    p.add_argument("--effort", default="", choices=("", *config.EFFORTS))
     p.add_argument("--schema")
     p.add_argument("--resume", default="")
     args = p.parse_args()
     for stream in (sys.stdin, sys.stdout):
         stream.reconfigure(encoding="utf-8")
     prompt = sys.stdin.read()
-    pace = float(os.environ.get(PACE) or 1)
+    more = {"low": 0.8, "xhigh": 1.2, "max": 1.4}.get(args.effort, 1)  # who thinks harder takes longer, and uses more
+    pace = float(os.environ.get(PACE) or 1) * more
     used = 0
 
     def emit(**ev) -> None:
@@ -403,7 +431,7 @@ def main() -> None:
 
     def do(what: str, **tool) -> None:
         nonlocal used
-        used += random.randint(300, 1500)
+        used += int(random.randint(300, 1500) * more)
         emit(type="assistant", message={"content": [{"type": "tool_use", "id": secrets.token_hex(4), "name": what, "input": tool}]})
 
     data, text = None, ""
