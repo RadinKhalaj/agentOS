@@ -378,6 +378,13 @@ def tidy(name: str) -> str:
     return posixpath.normpath(name.strip().replace("\\", "/")) if name.strip() else ""
 
 
+def within(wt: Path, name: str) -> str:
+    """The same for someone who gives whole paths too."""
+    if Path(name).is_absolute() and Path(name).resolve().is_relative_to(wt.resolve()):
+        name = Path(name).resolve().relative_to(wt.resolve()).as_posix()
+    return tidy(name)
+
+
 def safe_new_file(wt: Path, name: str, mine=()) -> Path:
     """Resolve a path the model chose for a test file. Refuses anything but a new, committable file."""
     path = wt / name
@@ -400,12 +407,10 @@ def unsaved(wt: Path, which: str = "-o") -> list[str]:
 def written(wt: Path, listed: list[tuple[str, str]], mine=()) -> list[dict]:
     """The new files someone says they have written in this worktree, and what's in them. They can also hand one in as text. `mine` are those
     they had written before."""
-    new, home, found = {*unsaved(wt)}, wt.resolve(), []
+    new, found = {*unsaved(wt)}, []
     changed = new | {*unsaved(wt, "-m")}
     for name, text in listed:
-        if Path(name).is_absolute() and Path(name).resolve().is_relative_to(home):
-            name = Path(name).resolve().relative_to(home).as_posix()
-        name = tidy(name)
+        name = within(wt, name)
         path = safe_new_file(wt, name, {*mine, *new})
         if name in changed or not text:
             if path.is_symlink() or not path.is_file():

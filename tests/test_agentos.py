@@ -2470,6 +2470,60 @@ class ReviewGateTests(Base):
         orch.cfg.project["verify"] = "grep 2 c.txt"  # the user's own command stays as it is
         self.assertEqual((self.go(orch)["status"], len([c for c in self.calls() if asked in c["prompt"]])), ("failed", 2))
 
+    def test_a_wrong_test_of_other_work_is_corrected_right_there(self):
+        """A follow-up can show that one of the orchestrator's tests for something else is wrong. It would fail all the work from then on."""
+        wants = lambda n: f'test "$(cat a.txt)" = {n}'
+        old, new, stored = tests("all.sh", wants(1)), f"echo '{wants(2)}' > all.sh", lambda: json.loads((self.store.path / "tests" / "integration.json").read_text())[0]["content"]
+        parts, nothing = plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt")), {"cases": [], "files": [], "command": "", "reason": ""}
+        fix = {"verdict": "fix_tests", "feedback": "all.sh still wants a 1", "decisions": [], "talk_with": [], "fixer": ""}
+        change = lambda verify="": {**DONE, "done": False, **staffed([task("c", "SH: echo 2 > a.txt", verify=verify)])}
+        asked = lambda what: [c["prompt"] for c in self.calls() if what in c["prompt"]]
+
+        def fresh():
+            for f in [*self.fake.glob("*.[0-9]*"), *(self.root / n for n in ("a.txt", "b.txt", "c.sh", "all.sh"))]:
+                f.unlink(missing_ok=True)
+            self.git("add", "-A")
+            self.git("commit", "-qm", "Start again")
+
+        def corrected(s):
+            self.assertEqual((s["status"], [x["status"] for x in s["tasks"]], (self.root / "a.txt").read_text()), ("done", ["done"] * 3, "2\n"), [x["error"] for x in s["tasks"]])
+            self.assertEqual((self.git("show", "HEAD:all.sh"), stored().strip(), s["integration"]["tests"]["passed"]), (wants(2), wants(2), True))
+            self.assertIn("corrected its own test in all.sh", [e["text"] for e in self.store.events if e["task"] == "c"])
+
+        # The command that checks the work runs it too. What else the orchestrator did there is thrown away.
+        self.replies(plan=[parts], tests=[NO_TESTS, NO_TESTS, old, NO_TESTS], final=[change("sh all.sh"), DONE], check=[{"SH": new + "; echo 3 > a.txt", "instead": "", "why": "a is 2 now"}])
+        s = self.go(self.make())
+        corrected(s)
+        self.assertEqual((s["tasks"][2]["revisions"], s["tasks"][2]["verify"]), (1, "sh all.sh"))
+        self.assertTrue(any("that was the test's fault, not the work's: a is 2 now" in e["text"] for e in self.store.events))
+
+        # The review finds out. The tests for the work itself stay, whether it lists them again or not.
+        both = {**tests("c.sh", "grep 2 a.txt"), "files": [{"path": "all.sh", "content": ""}, {"path": "c.sh", "content": ""}]}
+        for answer in ({**nothing, "SH": new}, {**both, "SH": new}, {**nothing, "files": [{"path": "all.sh", "content": wants(2) + "\n"}]}):
+            fresh()
+            self.replies(plan=[parts], tests=[NO_TESTS, NO_TESTS, old, tests("c.sh", "grep 2 a.txt"), answer], final=[change(), DONE], review=[OK, OK, fix, OK])
+            s = self.go(self.make())
+            corrected(s)
+            self.assertEqual((s["tasks"][2]["revisions"], s["tasks"][2]["tests"]["paths"], len(s["tasks"][2]["tests"]["cases"])), (0, ["c.sh"], 1))
+            self.assertEqual(["Your tests for other work, which are in the project too: all.sh" in p for p in asked("reviewing one agent's work")], [False, False, True, True])
+            self.assertEqual(["If it's one of those that is wrong, correct it right there" in p for p in asked("Design the tests")], [False] * 4 + [True])
+
+        # The user's own command stays, but a test that it runs can be wrong.
+        fresh()
+        self.replies(plan=[parts], tests=[NO_TESTS, NO_TESTS, old, NO_TESTS], final=[change(own := "test ! -e all.sh || sh all.sh"), DONE], check=[{"SH": new, "instead": "true", "why": "a is 2 now"}], review=[OK])
+        orch = self.make()
+        orch.cfg.project["verify"] = own
+        s = self.go(orch)
+        corrected(s)
+        self.assertEqual(s["tasks"][2]["verify"], own)
+
+        # If that work never gets in, the test for the other work is as it was.
+        fresh()
+        self.replies(plan=[parts], tests=[NO_TESTS, NO_TESTS, old, NO_TESTS], final=[change("sh all.sh"), DONE], check=[{"SH": new, "instead": "", "why": "a is 2 now"}],
+                     review=[OK, OK, {"verdict": "revise", "feedback": "SH: echo 2 > a.txt", "decisions": [], "talk_with": [], "fixer": ""}])
+        s = self.go(self.make(max_revisions=1, max_handovers=0))
+        self.assertEqual(([x["status"] for x in s["tasks"]], stored().strip(), self.git("show", f"{s['integ']}:all.sh") if not s["landed"] else self.git("show", "HEAD:all.sh")), (["done", "done", "failed"], wants(1), wants(1)))
+
     def test_test_files_cannot_escape_or_overwrite(self):
         bad = [tests(p, "x") for p in ("../out.sh", "a.txt")]
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[*bad, tests("ok.sh", "true")])

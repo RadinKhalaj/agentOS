@@ -1508,30 +1508,70 @@ class Orchestrator(Leads, Hiring, Mainline):
     def test_files(self, t: dict) -> list[dict]:
         return json.loads(system.read(self.tests_file(t))) if t["tests"] and t["tests"]["paths"] else []
 
+    def all_tests(self, t: dict) -> dict[str, dict]:
+        """Every test file the orchestrator has written in this run, and what it's for. `t` can be one that isn't on the list of tasks."""
+        return {p: o for o in [*self.s["tasks"], self.s["integration"] or {}, t] if o.get("tests") for p in o["tests"]["paths"]}
+
+    def mends_file(self, t: dict) -> Path:
+        return self.store.path / "tests" / f"{t['id']}.others.json"
+
+    def mends(self, t: dict) -> list[dict]:
+        """Tests for other work that the orchestrator has corrected along with this, because they were wrong."""
+        return json.loads(system.read(self.mends_file(t))) if t.get("mends") else []
+
+    def mended(self, wt: Path, tests, listed=()) -> list[dict]:
+        """Which of these tests it has just corrected here. It can also have handed them in as text."""
+        changed, said = {*g.unsaved(wt, "-m")}, {g.within(wt, n): text for n, text in listed if text}
+        return g.written(wt, [(n, said.get(n, "")) for n in tests if (wt / n).is_file() and (n in changed or n in said and said[n] != system.read(wt / n))], tests)
+
+    def mend(self, t: dict, files: list[dict]) -> None:
+        """Keep that. What was for other work goes along with this one, and isn't changed for the others until this is merged."""
+        new, mine = {f["path"]: f for f in files}, self.test_files(t)
+        if any(f["path"] in new for f in mine):
+            system.write(self.tests_file(t), json.dumps([new.pop(f["path"], f) for f in mine]))
+        if new:
+            new = {**{f["path"]: f for f in self.mends(t)}, **new}
+            self.mends_file(t).parent.mkdir(exist_ok=True)
+            system.write(self.mends_file(t), json.dumps([*new.values()]))
+            t["mends"] = [*new]
+        self.log("test", f"corrected its own test{'s' * (len(files) > 1)} in {', '.join(f['path'] for f in files)}", t["id"])
+
+    def share_mends(self, t: dict) -> None:
+        """It's merged, so from now on these tests are like that for everyone."""
+        new, tests = {f["path"]: f for f in self.mends(t)}, self.all_tests(t)
+        for o in {tests[n]["id"]: tests[n] for n in new if n in tests}.values():
+            system.write(self.tests_file(o), json.dumps([new.get(f["path"], f) for f in self.test_files(o)]))
+        t.pop("mends", None)
+
     def place_tests(self, t: dict, wt: Path) -> None:
-        for f in self.test_files(t):
+        for f in [*self.test_files(t), *self.mends(t)]:
             if (wt / f["path"]).is_symlink() or (wt / f["path"]).is_dir():  # never write through something a worker put there
                 raise RunFailed(f"{f['path']} was replaced by a link or folder")
             g.put(wt, f["path"], f["content"])
 
     async def design_tests(self, t: dict, wt: Path, base: str, verified: str, feedback: str = "") -> None:
         """Have the orchestrator write tests for this work. It does that in the worktree, where it can also run them, and all that stays
-        of what it did there are the tests. Code always needs them."""
+        of what it did there are the tests. Code always needs them. With `feedback` it corrects them, or the ones for other work."""
         self.set(t, "testing")
         if command := (self.s["plan"] or {}).get("coverage"):
             verified += f"\n\nCoverage is measured with `{command}`. Put your tests where that runs them too."
-        taken = {p for o in [*self.s["tasks"], self.s["integration"] or {}] if o.get("tests") and o["id"] != t["id"]
-                 for p in o["tests"]["paths"]}
-        mine = t["tests"]["paths"] if t["tests"] else []
+        taken = {p for p, o in self.all_tests(t).items() if o["id"] != t["id"]}
+        there = [p for p in sorted(taken) if (wt / p).is_file()] if feedback else []
+        mine, fixed = t["tests"]["paths"] if t["tests"] else [], []
         stat, patch = g.diff(wt, base, mine)
-        code = [f for f in g.changed(wt, base) if f not in mine and Path(f).suffix.lower() in CODE]
+        code = [f for f in g.changed(wt, base) if f not in mine and f not in taken and Path(f).suffix.lower() in CODE]
         previous = json.dumps({k: t["tests"][k] for k in ("cases", "paths", "command", "reason")}, indent=1) if t["tests"] else None
         try:
             for _ in range(3):
                 d = await self.think(P.design_tests(self.s["goal"], self.rules(), t["title"], t["prompt"],
-                                                    stat, patch, verified, feedback, previous), P.TESTS, wt, t["id"], hands=True)
+                                                    stat, patch, verified, feedback, previous, there), P.TESTS, wt, t["id"], hands=True)
                 try:
                     listed = [(str(f["path"]), str(f.get("content") or "")) for f in d["files"]]
+                    fixed = self.mended(wt, there, listed)
+                    listed = [(n, text) for n, text in listed if g.within(wt, n) not in there]
+                    if fixed and not listed and t["tests"] and not {*g.unsaved(wt, "-m")} & {*mine}:
+                        files = None  # it was only one of those, so the ones for this work stay as they are
+                        break
                     if not listed and (command := d["command"].strip()):  # there is something to run, so they only weren't named
                         listed = [(n, "") for n in dict.fromkeys([*(n for n in mine if (wt / n).is_file()), *(n for n in g.unsaved(wt) if re.search("test|spec", n, re.I) or Path(n).name in command)])]
                     files = g.written(wt, listed, mine)
@@ -1553,6 +1593,11 @@ class Orchestrator(Leads, Hiring, Mainline):
                 raise RunFailed(f"the orchestrator could not write usable tests: {feedback}")
         finally:  # what it tried out isn't part of the work
             g.scrub(wt)
+        if fixed:
+            self.mend(t, fixed)
+        if files is None:
+            self.place_tests(t, wt)
+            return self.store.save()
         for name in set(mine) - {f["path"] for f in files}:
             (wt / name).unlink(missing_ok=True)
         path = self.tests_file(t)
@@ -1597,7 +1642,8 @@ class Orchestrator(Leads, Hiring, Mainline):
                 other = await self.second_opinion(t, wt, stat, patch, report)
             who = self.boss(t)
             unchanged = bool(t.get("seen")) and g.same(wt, t["seen"], t["tests"]["paths"])
-            v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, report, self.s["team"], other, t.get("asked", ()), unchanged),
+            others = [p for p, o in sorted(self.all_tests(t).items()) if o["id"] != t["id"] and (wt / p).is_file()]
+            v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, report, self.s["team"], other, t.get("asked", ()), unchanged, others),
                                  P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
             self.tell(who, v.get("tell"))
             self.decide(v.get("decisions"))
@@ -1614,21 +1660,34 @@ class Orchestrator(Leads, Hiring, Mainline):
             return "the orchestrator's tests fail", f"{v['feedback']}\n\n{report}"
         return "review asked for changes", v["feedback"]
 
-    async def which_side(self, t: dict, wt: Path, base: str, tail: str) -> str | None:
-        """Whether the work is wrong or the command that checks it, which is the orchestrator's own and was written before there was anything
-        to try it on. Returns what's wrong with the work, or None if there is another command now."""
-        if t.get("corrected", 0) == 2 or t["verify"] == self.cfg.project["verify"]:  # the user's own command isn't ours to change
+    async def which_side(self, t: dict, wt: Path, base: str, tail: str, save=lambda: None) -> str | None:
+        """Whether the work is wrong or what checks it: the command, which the orchestrator wrote before there was anything to try it on, or one
+        of its own tests that the command runs. Returns what's wrong with the work, or None if something else was, and has been corrected."""
+        theirs = t["verify"] == self.cfg.project["verify"]  # the user's own command isn't ours to change
+        tests = [p for p in sorted(self.all_tests(t)) if (wt / p).is_file()]
+        if t.get("corrected", 0) == 2 or theirs and not tests:
             return ""
         stat, patch = g.diff(wt, base, t["tests"]["paths"] if t["tests"] else ())
         try:
-            d = await self.think(P.which_side(self.s["goal"], self.rules(), t, stat, patch, tail), P.CHECK, wt, t["id"], hands=True)
-        except RunFailed as e:
+            d = await self.think(P.which_side(self.s["goal"], self.rules(), t, stat, patch, tail, tests, theirs), P.CHECK, wt, t["id"], hands=True)
+            fixed = self.mended(wt, tests)
+        except (RunFailed, ValueError) as e:
             self.log("warn", f"the orchestrator couldn't look into it: {e}", t["id"])
             return ""
         finally:
             g.scrub(wt)
-        if (command := d["instead"].strip()) and command != t["verify"]:
+        command = "" if theirs else d["instead"].strip()
+        command = "" if command == t["verify"] else command
+        if fixed or command:
             t["corrected"] = t.get("corrected", 0) + 1
+        if fixed:
+            self.mend(t, fixed)
+            self.place_tests(t, wt)
+            save()
+            if not command:
+                self.log("review", f"that was the test's fault, not the work's: {d['why']}", t["id"])
+                return None
+        if command:
             for x in [t, self.s["plan"], *(o for o in self.s["tasks"] if o["status"] in OPEN)]:
                 if x["verify"] == t["verify"] and x is not t:  # the same mistake
                     x["verify"] = command
@@ -1732,7 +1791,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 verified = f"`{t['verify']}` passed."
                 break
             t["failing"] = t.get("failing", 0) + 1
-            why = "" if t["failing"] % 2 else await self.which_side(t, wt, base, tail)  # it fails again, so it may be the command that's wrong
+            why = "" if t["failing"] % 2 else await self.which_side(t, wt, base, tail, lambda: g.collapse(wt, branch, integ))  # it fails again, so it may be the command that's wrong
             if why is not None:
                 return "the check command failed", f"$ {t['verify']}\n{tail}" + (f"\n\nThe orchestrator has looked into it: {why}" if why else ""), []
 
@@ -2048,7 +2107,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             if not t["tests"] or t["fix"]:
                 await self.design_tests(t, wt, self.s["base_sha"], "\n".join(report) or "Nothing has run yet.", t["fix"])
                 t["fix"] = ""
-                self.keep_tests(t, wt)
+            self.keep_tests(t, wt)
             ok, text = await self.run_tests(t, wt)
             good &= ok
             g.scrub(wt)
@@ -2128,6 +2187,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", "Correct integration tests" if t.get("sha") else "Add integration tests")
             t["sha"] = g.out(self.integ_wt, "rev-parse", "HEAD")
             self.version(t["sha"], onto, "Tests of how the pieces work together", "integration", good=None)
+        self.share_mends(t)
         g.scrub(wt)
         g.git(wt, "checkout", "--detach", self.s["integ"])
 

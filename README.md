@@ -668,7 +668,8 @@ Set `check_pushes = false` to turn it off.
 - **The project took a wrong turn:** press **Versions** and go back to one from before. What came after is kept on a branch, unfinished
   work comes along, and the orchestrator plans again what's still needed. It can also decide to go back by itself.
 - **A task still fails:** whatever depends on it is held, the partial work stays on a branch, and the orchestrator plans a follow-up.
-- **The orchestrator's own test or check command is wrong:** it corrects it and runs it again, and the agent isn't blamed.
+- **The orchestrator's own test or check command is wrong:** it corrects it and runs it again, and the agent isn't blamed. That goes for every test it
+  has written, also for those of earlier work that a follow-up shows to be wrong.
 - **AgentOS or the computer crashes:** start `agentos` again in the project, and it picks the run up where it was. `--fresh` starts
   a new one instead. If something breaks inside AgentOS while it runs, it goes on from the last saved state by itself, twice at most.
 - **A service can't be reached:** it waits and tries again a few times before another model takes over.

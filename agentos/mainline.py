@@ -152,6 +152,7 @@ class Mainline:
         t["sha"] = sha
         t["exact"] = bool(t["tests"] and t["tests"]["paths"]) and self.tested(t) == g.out(self.integ_wt, "rev-parse", f"{sha}^{{tree}}")
         self.s["clean"].update(t.pop("clean", {}))
+        self.share_mends(t)
         t.pop("clash", None)
         works = t.pop("works", None)
         if sha != onto:  # else everything it did was there already

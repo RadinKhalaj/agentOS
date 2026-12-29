@@ -717,12 +717,12 @@ git commit -m "Add the pitch"</pre></div>
   <header><h1>Quality and safety</h1><p class="lead">Agents make mistakes, quickly and with confidence. This is what catches them, and what is left to you.</p></header>
   <div class="two">
     <div class="close"><h3>What every piece of work goes through</h3>
-      <ol><li><b>A second look</b> by whoever built it. For everyone, your own words are the measure, not the plan.</li>
+      <ol><li><b>A second look</b> by whoever built it. The measure is always your own words, not the plan. What they leave open is decided once, for everyone.</li>
         <li><b>Tests</b> that the orchestrator writes from what you asked for, not from what was built. Code without tests is never merged, and the tests stay in your project.</li>
         <li><b>The project's own check.</b> What worked before has to keep working.</li>
         <li><b>A review</b> by the orchestrator. It can't overrule a failing test. Hard tasks get a second reviewer, from another company if you have one.</li>
         <li><b>The queue.</b> Tasks are merged one at a time, and each is tested again on top of everything before it.</li>
-        <li><b>The whole.</b> At the end everything is tested together in a fresh copy, and another agent tries out what you asked for.</li>
+        <li><b>The whole.</b> At the end everything is tested together in a fresh copy, and another agent tries out what you asked for. What it finds gets fixed, or the log says why it can stay.</li>
         <li><b>Dependencies</b> are looked up at osv.dev. Work that adds one with a serious known hole is sent back.</li></ol></div>
     <div class="close"><h3>What is left to you</h3>
       <ul class="tick"><li><b>Use it for five minutes after every run.</b> Tests only find what somebody thought of.</li><li><b>Read what the public will read:</b> texts, names, numbers. Models make things up that sound right.</li><li><b>Know where pictures and data come from,</b> and whether you may use them.</li><li><b>Look closer before real people use it,</b> above all at logins, payments and personal data.</li><li><b>Click the orchestrator now and then.</b> You see how much of the code the tests run, known holes, and what was decided for you.</li></ul></div>
@@ -730,11 +730,11 @@ git commit -m "Add the pitch"</pre></div>
   <div class="close"><h3>Turn it up or down</h3>
     <table class="plain"><tr><th style="width: 62mm">You want</th><th style="width: 52mm">Setting</th><th>Good to know</th></tr>
       <tr><td>A second reviewer for every task</td><td><code>second_review = "always"</code></td><td>One more call per review</td></tr>
-      <tr><td>Someone who always tries out the result</td><td><code>qa = "always"</code></td><td>Normally not after a single easy task</td></tr>
+      <tr><td>Someone who always tries it out</td><td><code>qa = "always"</code></td><td>Normally not after a single easy task</td></tr>
       <tr><td>A minimum of tested lines</td><td><code>min_coverage = 60</code></td><td>In percent of the lines a run adds</td></tr>
       <tr><td>Nothing merged without you</td><td><code>approve = "all"</code></td><td>Slow. Better mark only what matters</td></tr>
       <tr><td>Commands only ever in a container</td><td><code>containers = "always"</code></td><td>Then there are no rehearsals</td></tr>
-      <tr><td>To push without a check</td><td><code>check_pushes = false</code></td><td>Or once, at the deadline: <code>git push --no-verify</code></td></tr></table></div>
+      <tr><td>To push without a check</td><td><code>check_pushes = false</code></td><td>Or once: <code>git push --no-verify</code></td></tr></table></div>
   <div class="two">
     <div class="close"><h3>Your computer</h3><p>Agents run commands without asking each time. With <code>autonomy = "guarded"</code>, the default, every tool keeps its own protection. <code>"yolo"</code> switches that off, so use it only in a virtual machine.</p>
       <p>If Docker or Podman is running, setup, checks and tests run in a container that sees only a copy of the project. The agents' own tools and rehearsals don't.</p></div>
