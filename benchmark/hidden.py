@@ -9,6 +9,7 @@ import math
 import os
 import queue
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -19,12 +20,81 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 AT_ONCE = 6
-# What was built may have an endless loop that eats all the memory there is, so nothing gets more than 3 GB.
-MODEST = [] if os.name == "nt" else ["sh", "-c", 'ulimit -v 3000000 2>/dev/null; exec "$@"', "sh"]
+MOST, ALL = 3 << 30, 6 << 30  # bytes of memory for one program, and for all of them together
+GREEDY = "it takes too much memory"
 
 
 class Wrong(Exception):
     """Something isn't what the spec says."""
+
+
+# ---- starting what was built ----
+
+RUNNING: dict[int, subprocess.Popen] = {}
+
+
+def start(argv: list, **how) -> subprocess.Popen:
+    """What was built may have an endless loop that eats all the memory there is. So somebody keeps an eye on it, except on Windows.
+    It's about memory in use: a server with a hundred threads may well reserve much more than that."""
+    p = subprocess.Popen(argv, start_new_session=os.name != "nt", **how)
+    p.greedy = False
+    if os.name != "nt":
+        RUNNING[p.pid] = p
+        with LOCK:
+            if not any(t.name == "memory" for t in threading.enumerate()):
+                threading.Thread(target=watch, name="memory", daemon=True).start()
+    return p
+
+
+LOCK = threading.Lock()
+
+
+def stop(p: subprocess.Popen) -> None:
+    """With everything it has started."""
+    if os.name != "nt":
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        RUNNING.pop(p.pid, None)
+    p.kill()
+    p.wait(10)
+
+
+def memory() -> dict[int, int]:
+    """Bytes in use by each group of processes."""
+    sums: dict[int, int] = {}
+    if Path("/proc/self/stat").exists():
+        page = os.sysconf("SC_PAGE_SIZE")
+        for name in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                said = Path("/proc", name, "stat").read_text("utf-8", "replace")
+            except OSError:  # it's over
+                continue
+            x = said[said.rindex(")") + 2:].split()
+            sums[int(x[2])] = sums.get(int(x[2]), 0) + int(x[21]) * page
+    else:
+        for line in subprocess.run(["ps", "-axo", "pgid=,rss="], capture_output=True, text=True).stdout.splitlines():
+            group, kb = map(int, line.split())
+            sums[group] = sums.get(group, 0) + kb * 1024
+    return sums
+
+
+def watch() -> None:
+    while True:
+        time.sleep(0.1)
+        if not RUNNING:
+            continue
+        used = {pid: n for pid, n in memory().items() if pid in RUNNING}
+        while used and (max(used.values()) > MOST or sum(used.values()) > ALL):
+            pid = max(used, key=used.get)
+            del used[pid]
+            if p := RUNNING.pop(pid, None):
+                p.greedy = True
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    pass
 
 
 def equal(a, b) -> bool:
@@ -82,7 +152,7 @@ class Server:
     def __init__(self, argv: list[str], cwd: Path, env: dict, log: Path, port: int):
         self.port, self.log = port, log
         with log.open("ab") as f:
-            self.proc = subprocess.Popen([*MODEST, *argv], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f)
+            self.proc = start(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f)
         end = time.monotonic() + 15
         while True:
             try:
@@ -108,8 +178,7 @@ class Server:
             c.close()
 
     def kill(self) -> None:
-        self.proc.kill()
-        self.proc.wait(10)
+        stop(self.proc)
 
 
 class Trial:
@@ -123,11 +192,18 @@ class Trial:
 
     def run(self, *argv, stdin: str = "", env: dict | None = None, timeout: float = 20, cwd: Path | None = None) -> Done:
         """Runs `python3 ARGV` where the project is."""
+        p = start([self.python, *map(str, argv)], cwd=cwd or self.work, env={**self.env, **(env or {})}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            p = subprocess.run([*MODEST, self.python, *map(str, argv)], cwd=cwd or self.work, env={**self.env, **(env or {})}, input=stdin.encode(), capture_output=True, timeout=timeout)
+            said = p.communicate(stdin.encode(), timeout)
         except subprocess.TimeoutExpired:
             raise Wrong(f"{' '.join(map(str, argv))[:80]}: no end after {timeout:.0f} s") from None
-        out, err = (x.decode("utf-8", "replace").replace("\r\n", "\n") for x in (p.stdout, p.stderr))
+        finally:
+            stop(p)
+            for f in (p.stdin, p.stdout, p.stderr):
+                f.close()
+        if p.greedy:
+            raise Wrong(f"{' '.join(map(str, argv))[:80]}: {GREEDY}")
+        out, err = (x.decode("utf-8", "replace").replace("\r\n", "\n") for x in said)
         return Done(p.returncode, out, err)
 
     def serve(self, *argv, env: dict | None = None) -> Server:
@@ -212,8 +288,8 @@ def many(task: Path, work: Path, cases: list[dict], python: str, seconds: float,
     def part(todo: list[dict]) -> None:
         stuck = 0
         while todo and stuck < hangs:
-            p = subprocess.Popen([*MODEST, python, "-X", "utf8", str(Path(__file__).resolve()), str(task), str(work)], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                 env={k: v for k, v in os.environ.items() if not k.startswith("PYTHON")} | {"PYTHONDONTWRITEBYTECODE": "1"})
+            p = start([python, "-X", "utf8", str(Path(__file__).resolve()), str(task), str(work)], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                      env={k: v for k, v in os.environ.items() if not k.startswith("PYTHON")} | {"PYTHONDONTWRITEBYTECODE": "1"})
             said: queue.Queue = queue.Queue()
             threading.Thread(target=lambda: [*map(said.put, p.stdout), said.put(b"")], daemon=True).start()
             threading.Thread(target=feed, args=(p, todo), daemon=True).start()
@@ -225,7 +301,7 @@ def many(task: Path, work: Path, cases: list[dict], python: str, seconds: float,
                     why = f"no answer after {seconds:.0f} s" if ready else "it can't be started"
                     break
                 if not line:
-                    why = "it took the whole process down"
+                    why = GREEDY if p.greedy else "it took the whole process down"
                     break
                 name, wrong = json.loads(line)
                 if name is None:  # there's nothing to try the cases with
@@ -237,8 +313,7 @@ def many(task: Path, work: Path, cases: list[dict], python: str, seconds: float,
                     continue
                 found[name] = wrong
                 todo = todo[1:]
-            p.kill()
-            p.wait(10)
+            stop(p)
             if todo and why:
                 found[todo[0]["name"]] = why
                 todo, stuck = todo[1:], stuck + 1

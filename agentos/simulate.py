@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, system
+from . import config, prompts, system
 from . import gitops as g
 
 AGENTS = {
@@ -393,6 +393,8 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
         return {"findings": [], "summary": "Nothing stood out. A real second model would read the code independently."}
     if kind == "qa":
         return {"tried": ["Opened the page", "Added an entry", "Added one that is only spaces"], "problems": [], "summary": "It worked as a user would expect, as far as a simulation can tell."}
+    if kind == "check":
+        return {"instead": "", "why": "The check is right, so start from what it says."}
     if kind == "docs":
         return {"text": "# Architecture\n\nA pretend project, made by `agentos simulate`.\n\n```mermaid\nflowchart LR\n  index.html --> style.css\n  index.html --> app.js\n  app.js --> data.json\n```\n\n"
                         "- `index.html`: the page, with a form and a list\n- `style.css`: how it looks\n- `app.js`: what happens when you add something\n- `data.json`: a few examples\n"}
@@ -404,7 +406,7 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
 
 KINDS = (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
          ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("part", "ready"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
-         ("start", "start"), ("kit", "tagline"), ("permit", "requests"))
+         ("start", "start"), ("kit", "tagline"), ("permit", "requests"), ("check", "instead"))
 THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "ideas": 3, "jury": 3, "kit": 3}
 
 
@@ -446,6 +448,11 @@ def main() -> None:
         wait(THINKING.get(kind, 1))
         data = answer(kind, prompt, schema)
         text = json.dumps(data)
+    elif prompt.startswith(prompts.look_again()[:40]):
+        for step in ("Read the task again", "Try everything once more"):
+            emit(type="assistant", message={"content": [{"type": "text", "text": step + "."}]})
+            wait(1)
+        text = (f"Wrote {PIECES[piece][4]}. " if piece in PIECES else "") + "I went over it once more, and it's all there. This was pretend work, so there is nothing to check by hand."
     else:
         fixing = "isn't merged yet" in prompt
         steps = ["Read what was wrong", "Fix just that"] if fixing else PIECES[piece][5] if piece in PIECES else ["Read the request", "Write it down"]

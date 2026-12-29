@@ -18,7 +18,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 
 import cell  # noqa: E402
-from agentos import config, faults, system  # noqa: E402
+from agentos import config, faults, gitops, system  # noqa: E402
 
 WORDS = ("Build what SPEC.md describes. Follow it exactly and completely: it gets checked afterwards with tests you don't see, for every rule in it. Use only Python and its standard library. "
          "Work offline: don't download anything, and don't look outside this folder. Test your work before you finish.")
@@ -156,8 +156,10 @@ class Side:
 
     def records(self) -> list[Path]:
         """What Claude Code wrote down about all the sessions that ran here."""
-        slug = re.sub(r"[^A-Za-z0-9]", "-", str(self.seen / "project"))
-        return [p for d in (self.base / "records" if self.cell else cell.records()).glob(f"{slug}*") for p in d.rglob("*.jsonl")]
+        if self.cell:
+            return [*(self.base / "records").rglob("*.jsonl")]
+        places = self.project, gitops.worktree_home(self.project, "")  # where AgentOS's agents have their checkouts
+        return [p for x in places for d in cell.records().glob(re.sub(r"[^A-Za-z0-9]", "-", str(x)) + "*") for p in d.rglob("*.jsonl")]
 
     def used(self) -> tuple[dict, list[str]]:
         """The tokens of all sessions, whoever ran them, and what they did that looks like getting help from outside."""

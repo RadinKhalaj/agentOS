@@ -586,7 +586,7 @@ class Orchestrator(Leads, Hiring, Mainline):
 
     async def ask_lead(self, agent: Agent, turn: Turn, task: str, who: str = LEAD) -> Result | None:
         """One orchestrator turn. None if the user put another model in charge meanwhile."""
-        turn_ = asyncio.create_task(self.call(agent, turn, task, **({"boss": who} if who != LEAD else {})))
+        turn_ = asyncio.create_task(self.call(agent, turn, task, **({"boss": who} if who != LEAD else {}), **({"hands": True} if not turn.readonly else {})))
         swap = asyncio.create_task(self.swap(who).wait())
         try:
             await asyncio.wait([turn_, swap], return_when=asyncio.FIRST_COMPLETED)
@@ -729,16 +729,18 @@ class Orchestrator(Leads, Hiring, Mainline):
         self.s["more"] = {n: a.model for n, a in self.cfg.extra.items()}
         self.s["thinks"] = {n: {"usual": a.effort, "levels": self.levels(n)} for n, a in {**self.cfg.extra, **self.agents}.items()}
 
-    async def call(self, agent: Agent, turn: Turn, task: str = "", speaker: str = "", job: str = "", boss: str = "") -> Result:
+    async def call(self, agent: Agent, turn: Turn, task: str = "", speaker: str = "", job: str = "", boss: str = "", hands: bool = False) -> Result:
         """Run one agent turn, record its cost and take the agent out of rotation if it can't work.
-        `job` is what it was for, if it is neither a member's nor an orchestrator's own. `boss` is which orchestrator's, if not the first."""
-        if self.s["deadline"] and not turn.readonly:
+        `job` is what it was for, if it is neither a member's nor an orchestrator's own. `boss` is which orchestrator's, if not the first,
+        and `hands` if it is an orchestrator that can run things and write files."""
+        leading = turn.readonly or hands
+        if self.s["deadline"] and not leading:
             turn.timeout = min(turn.timeout, max(60, self.s["deadline"] - time.time()))
         def emit(kind, text):
             if kind != "session":
                 if not (speaker and kind == "text"):  # what they say is logged as a message
-                    self.log(kind, text, task, agent.name, lead=turn.readonly and not speaker, **({"boss": boss} if boss else {}))
-            elif not turn.readonly and (t := self.task(task)):  # remembered right away, so an interrupted task can pick up its session
+                    self.log(kind, text, task, agent.name, lead=leading and not speaker, **({"boss": boss} if boss else {}))
+            elif not leading and (t := self.task(task)):  # remembered right away, so an interrupted task can pick up its session
                 t["session"] = text
 
         if self.s["files"] and turn.cwd.is_relative_to(self.home):
@@ -771,7 +773,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         self.s["tokens"] += r.tokens
         if r.session and any(r.total):
             self.s["sessions"][r.session] = [*r.total]
-        who = speaker or job or (boss or LEAD if turn.readonly else (self.task(task) or {}).get("owner", ""))
+        who = speaker or job or (boss or LEAD if leading else (self.task(task) or {}).get("owner", ""))
         self.spent(who, task, agent, r, time.time() - began)
         if t := self.task(task):
             t["cost"], t["tokens"] = t.get("cost", 0) + r.cost, t.get("tokens", 0) + r.tokens
@@ -800,9 +802,10 @@ class Orchestrator(Leads, Hiring, Mainline):
         mine = [u for u in self.s["usage"] if u["task"] == t["id"] and u["agent"] == t["agent"] and u["who"] in {x["owner"] for x in t["spans"]}]
         self.record.add(t["agent"], t, merged, (sum(u["tokens"] for u in mine), sum(u["cost"] for u in mine)))
 
-    async def think(self, prompt: str, schema: dict, cwd: Path, task: str = "", who: str = "") -> dict:
+    async def think(self, prompt: str, schema: dict, cwd: Path, task: str = "", who: str = "", hands: bool = False) -> dict:
         """Ask the orchestrator, moving down its fallback list on failure. If all that's wrong is a
-        rate limit, wait for it to pass. If there are several: `who`, or whoever has the task."""
+        rate limit, wait for it to pass. If there are several: `who`, or whoever has the task.
+        With `hands` it can also run things and write files there, and whoever asks cleans up after it."""
         errors = []
         while True:
             me = who if who in self.leads() else self.boss(self.task(task))  # it can be taken off meanwhile, and its work goes to another
@@ -820,8 +823,8 @@ class Orchestrator(Leads, Hiring, Mainline):
                             self.log("step", f"{name} takes over as {self.called(me)}", task, boss=me)
                         self.put_on(me, name)
                     agent = self.choose(name).at(self.effort(lead, name))  # the host's if there is one, because this includes what decides about merging
-                    r = await self.ask_lead(agent, Turn(prompt + self.among(me) + P.standing(self.s["lead"]["instructions"], me == LEAD), cwd, readonly=True,
-                                                        schema=schema, timeout=900), task, me)
+                    r = await self.ask_lead(agent, Turn(prompt + self.among(me) + P.standing(self.s["lead"]["instructions"], me == LEAD), cwd, readonly=not hands,
+                                                        schema=schema, autonomy=self.cfg.run["autonomy"], timeout=900), task, me)
                     if r is None:
                         swapped = True
                         break
@@ -1385,6 +1388,13 @@ class Orchestrator(Leads, Hiring, Mainline):
         finally:
             span["end"] = time.time()
 
+    def look_again(self, t: dict) -> bool:
+        """Whether whoever has just finished should go over it again first. They still know everything about it, so that is quick, and cheaper than
+        having it sent back later."""
+        how, left = self.cfg.run["self_review"], self.minutes_left()
+        return bool(t["session"]) and not t.get("looked") and not t["fix"] and (how == "always" or how == "auto" and t.get("difficulty") != "easy") and \
+            (left is None or left > 10) and not self.over_budget()
+
     async def _run_task(self, t: dict) -> None:
         agent, tid = (self.spread(t["agent"], t) or self.tuned(self.agents[t["agent"]])).at(self.effort(self.member(t), t["agent"])), t["id"]
         if t["session"] and t.get("on", "") != agent.lender:  # the conversation is on another computer
@@ -1446,6 +1456,10 @@ class Orchestrator(Leads, Hiring, Mainline):
                 self.set(t, "pending", f"{agent.name}: {r.error[:300]}")
                 return
             t["note"] = r.text.strip()[-2500:]
+            if self.look_again(t):
+                t["looked"], reply = True, P.look_again()
+                self.log("step", "goes over it once more before it's tested", tid, agent.name)
+                continue
             self.message(t["owner"], [self.boss(t)], t["note"] or "Done.", tid)
 
             problem = await self.check(t, wt, branch, conflicts)
@@ -1496,14 +1510,13 @@ class Orchestrator(Leads, Hiring, Mainline):
 
     def place_tests(self, t: dict, wt: Path) -> None:
         for f in self.test_files(t):
-            path = wt / f["path"]
-            if path.is_symlink() or path.is_dir():  # never write through something a worker put there
+            if (wt / f["path"]).is_symlink() or (wt / f["path"]).is_dir():  # never write through something a worker put there
                 raise RunFailed(f"{f['path']} was replaced by a link or folder")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            system.write(path, f["content"])
+            g.put(wt, f["path"], f["content"])
 
     async def design_tests(self, t: dict, wt: Path, base: str, verified: str, feedback: str = "") -> None:
-        """Have the orchestrator write tests for this work and put them in the worktree. Code always needs them."""
+        """Have the orchestrator write tests for this work. It does that in the worktree, where it can also run them, and all that stays
+        of what it did there are the tests. Code always needs them."""
         self.set(t, "testing")
         if command := (self.s["plan"] or {}).get("coverage"):
             verified += f"\n\nCoverage is measured with `{command}`. Put your tests where that runs them too."
@@ -1512,30 +1525,31 @@ class Orchestrator(Leads, Hiring, Mainline):
         mine = t["tests"]["paths"] if t["tests"] else []
         stat, patch = g.diff(wt, base, mine)
         code = [f for f in g.changed(wt, base) if f not in mine and Path(f).suffix.lower() in CODE]
-        for _ in range(3):
-            previous = json.dumps({**t["tests"], "files": self.test_files(t)}, indent=1) if t["tests"] else None
-            d = await self.think(P.design_tests(self.s["goal"], self.rules(), t["title"], t["prompt"],
-                                                stat, patch, verified, feedback, previous), P.TESTS, wt, t["id"])
-            try:
-                files = [{"path": g.tidy(str(f["path"])), "content": str(f["content"])} for f in d["files"]]
-                for f in files:
-                    g.safe_new_file(wt, f["path"], mine)
-                    if f["path"] in taken:
-                        raise ValueError(f"{f['path']} is already used by another task's tests")
-                if files and not d["command"].strip():
-                    raise ValueError("there is no command to run the tests")
-                if files and not d["cases"]:
-                    raise ValueError("the cases they cover aren't listed")
-                if not files and code:
-                    raise ValueError(f"there are none, but this work contains code ({', '.join(code[:5])}). Code is never "
-                                     "merged untested. At the very least, test that it loads and does its main job")
-                if not files and not d["reason"].strip():
-                    raise ValueError("there are no tests and no reason why")
-                break
-            except (ValueError, KeyError, TypeError) as e:
-                feedback = f"{feedback}\nThe tests were rejected: {e}".strip()
-        else:
-            raise RunFailed(f"the orchestrator could not write usable tests: {feedback}")
+        previous = json.dumps({k: t["tests"][k] for k in ("cases", "paths", "command", "reason")}, indent=1) if t["tests"] else None
+        try:
+            for _ in range(3):
+                d = await self.think(P.design_tests(self.s["goal"], self.rules(), t["title"], t["prompt"],
+                                                    stat, patch, verified, feedback, previous), P.TESTS, wt, t["id"], hands=True)
+                try:
+                    files = g.written(wt, [(str(f["path"]), str(f.get("content") or "")) for f in d["files"]], mine)
+                    if both := [f["path"] for f in files if f["path"] in taken]:
+                        raise ValueError(f"{both[0]} is already used by another task's tests")
+                    if files and not d["command"].strip():
+                        raise ValueError("there is no command to run the tests")
+                    if files and not d["cases"]:
+                        raise ValueError("the cases they cover aren't listed")
+                    if not files and code:
+                        raise ValueError(f"there are none, but this work contains code ({', '.join(code[:5])}). Code is never "
+                                         "merged untested. At the very least, test that it loads and does its main job")
+                    if not files and not d["reason"].strip():
+                        raise ValueError("there are no tests and no reason why")
+                    break
+                except (ValueError, KeyError, TypeError) as e:
+                    feedback = f"{feedback}\nThe tests were rejected: {e}. What you wrote is still in the current directory.".strip()
+            else:
+                raise RunFailed(f"the orchestrator could not write usable tests: {feedback}")
+        finally:  # what it tried out isn't part of the work
+            g.scrub(wt)
         for name in set(mine) - {f["path"] for f in files}:
             (wt / name).unlink(missing_ok=True)
         path = self.tests_file(t)
@@ -1594,6 +1608,29 @@ class Orchestrator(Leads, Hiring, Mainline):
             return "the orchestrator's tests fail", f"{v['feedback']}\n\n{report}"
         return "review asked for changes", v["feedback"]
 
+    async def which_side(self, t: dict, wt: Path, base: str, tail: str) -> str | None:
+        """Whether the work is wrong or the command that checks it, which is the orchestrator's own and was written before there was anything
+        to try it on. Returns what's wrong with the work, or None if there is another command now."""
+        if t.get("corrected", 0) == 2 or t["verify"] == self.cfg.project["verify"]:  # the user's own command isn't ours to change
+            return ""
+        stat, patch = g.diff(wt, base, t["tests"]["paths"] if t["tests"] else ())
+        try:
+            d = await self.think(P.which_side(self.s["goal"], self.rules(), t, stat, patch, tail), P.CHECK, wt, t["id"], hands=True)
+        except RunFailed as e:
+            self.log("warn", f"the orchestrator couldn't look into it: {e}", t["id"])
+            return ""
+        finally:
+            g.scrub(wt)
+        if (command := d["instead"].strip()) and command != t["verify"]:
+            t["corrected"] = t.get("corrected", 0) + 1
+            for x in [t, self.s["plan"], *(o for o in self.s["tasks"] if o["status"] in OPEN)]:
+                if x["verify"] == t["verify"] and x is not t:  # the same mistake
+                    x["verify"] = command
+            t["verify"] = command
+            self.log("review", f"the check command was wrong, not the work. From now on it's: {command}\n{d['why']}", t["id"])
+            return None
+        return d["why"].strip()
+
     async def second_opinion(self, t: dict, wt: Path, stat: str, patch: str, tested: str) -> str:
         """Another model reads the work, without knowing who made it. What it finds goes to the orchestrator, who decides."""
         how = self.cfg.run["second_review"]
@@ -1621,8 +1658,9 @@ class Orchestrator(Leads, Hiring, Mainline):
         """An agent uses the combined result like a person would, in a copy that is thrown away."""
         how, s = self.cfg.run["qa"], self.s
         merged = [t for t in s["tasks"] if t["status"] == "done"]
+        small = len(merged) < 2 and (all(t.get("difficulty") == "easy" for t in merged) or not any(Path(f).suffix.lower() in CODE | {".html"} for f in g.changed(self.integ_wt, s["base_sha"])))
         minutes = self.minutes_left()
-        if how == "off" or how == "auto" and len(merged) < 2 or minutes is not None and minutes < 10 or self.over_budget():
+        if how == "off" or how == "auto" and small or minutes is not None and minutes < 10 or self.over_budget():
             return ""
         if (last := s.get("qa")) and last["sha"] == g.out(self.integ_wt, "rev-parse", "HEAD"):
             return P.qa_report(last["agent"], last)  # nothing changed since
@@ -1638,7 +1676,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             self.clear(wt)
             g.delete_branch(self.root, branch)
             await self.prepare(wt, branch, s["integ"])
-            r = await self.call(agent, Turn(P.qa(s["goal"], self.rules(), s["tasks"], checked), wt, autonomy=self.cfg.run["autonomy"], schema=P.QA,
+            r = await self.call(agent, Turn(P.qa(s["goal"], self.rules(), merged, checked), wt, autonomy=self.cfg.run["autonomy"], schema=P.QA,
                                             timeout=min(self.cfg.run["task_timeout_min"], 15, (minutes or 99) / 3) * 60), job="qa")
             if not r.ok:
                 raise ValueError(r.error[:300])
@@ -1679,14 +1717,18 @@ class Orchestrator(Leads, Hiring, Mainline):
         if any(manifest(f) for f in g.changed(wt, base)):
             await self.install(wt, tid)
         verified = "No check command for this task."
-        if t["verify"]:
+        while t["verify"]:
             self.set(t, "verifying")
             ok, tail = await self.sh(t["verify"], wt, "check", tid)
             g.scrub(wt)  # the work is committed; whatever the check wrote is not part of it
             self.log("verify", f"{'passed' if ok else 'FAILED'}: {t['verify']}", tid, sha=self.s["checks"][-1]["sha"])
-            if not ok:
-                return "the check command failed", f"$ {t['verify']}\n{tail}", []
-            verified = f"`{t['verify']}` passed."
+            if ok:
+                verified = f"`{t['verify']}` passed."
+                break
+            t["failing"] = t.get("failing", 0) + 1
+            why = "" if t["failing"] % 2 else await self.which_side(t, wt, base, tail)  # it fails again, so it may be the command that's wrong
+            if why is not None:
+                return "the check command failed", f"$ {t['verify']}\n{tail}" + (f"\n\nThe orchestrator has looked into it: {why}" if why else ""), []
 
         problem, notes = await self.inspect(t, wt, base)
         if problem:
@@ -2105,11 +2147,15 @@ class Orchestrator(Leads, Hiring, Mainline):
         for lock in g.stale_locks(self.root, [p for p in self.home.iterdir() if (p / ".git").exists()], f"agentos/{s['id']}"):
             lock.unlink(missing_ok=True)
         for t in s["tasks"]:
-            wt = self.home / t["id"]
-            if t.pop("was", "") == "merging" and (wt / ".git").exists() and (sha := g.already_merged(wt, self.branch(t), s["integ"])):
+            wt, was = self.home / t["id"], t.pop("was", "")
+            if not (wt / ".git").exists():
+                continue
+            if was == "merging" and (sha := g.already_merged(wt, self.branch(t), s["integ"])):
                 if sha not in [c["sha"] for c in s["commits"]]:
                     self.merged(t, sha, g.out(self.root, "rev-parse", f"{sha}^"))
                 self.finish(t)
+            elif was in ("verifying", "testing"):  # the work was committed by then, and what lies around is from trying it out
+                g.scrub(wt)
 
     async def execute(self) -> None:
         """Everything from planning to landing. Leaves the outcome in state['status']."""

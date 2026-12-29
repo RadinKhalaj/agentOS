@@ -110,6 +110,7 @@ DEFAULTS = {
         "max_rounds": 2,
         "check_pushes": True,
         "spend": "balanced",
+        "self_review": "auto",
         "second_review": "auto",
         "qa": "auto",
         "docs": "auto",
@@ -191,10 +192,11 @@ max_handovers = 4       # times it may then give the task a fresh start, with th
 max_rounds = 2          # follow-up rounds the orchestrator may add at the end
 check_pushes = true     # git pre-push hook: nothing leaves this machine without the orchestrator's approval
 spend = "balanced"      # which models get the work: "low" = the cheapest that can do it, "best" = the strongest there are
+self_review = "auto"    # an agent goes over its own work once more before it's tested: "auto" = unless the task is easy, "always", or "off"
 second_review = "auto"  # another model also reads the work before the orchestrator decides. "auto" = for hard tasks,
                         # "always" = for every task, "off" = never
-qa = "auto"             # an agent uses the finished product like a person would. "auto" = if several tasks were merged
-                        # and there is time, "always", or "off"
+qa = "auto"             # an agent uses the finished product like a person would. "auto" = if there is time, and more to it than
+                        # one easy task or one without code, "always", or "off"
 docs = "auto"           # keep ARCHITECTURE.md up to date with what was built: "auto" = in projects that have one or that AgentOS started,
                         # "always", or "off"
 machines = []           # your other computers that take work too, over SSH, e.g. ["me@desktop"]. AgentOS has to be installed there
@@ -569,7 +571,7 @@ def added() -> list[tuple[Path, dict]]:
 
 # What a pack may set. Nothing that decides what is allowed, where work goes, or which commands a project runs: that's yours alone.
 SHARED = {"orchestrator": ("effort", "instructions"), "checks": ("min_coverage",),
-          "run": ("max_agents", "max_revisions", "max_handovers", "max_rounds", "spend", "second_review", "qa", "docs", "task_timeout_min")}
+          "run": ("max_agents", "max_revisions", "max_handovers", "max_rounds", "spend", "self_review", "second_review", "qa", "docs", "task_timeout_min")}
 
 
 def shared(settings) -> dict:
@@ -617,7 +619,7 @@ def load(root: Path | None) -> Config:
 
 
 CHOICES = {"orchestrator.effort": ("", *EFFORTS), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
-           "run.spend": ("low", "balanced", "best"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
+           "run.spend": ("low", "balanced", "best"), "run.self_review": ("auto", "always", "off"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
            "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
 LIMITS = {"orchestrator.count": (0, 5), "orchestrator.answer_minutes": (0, 1440), "run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),

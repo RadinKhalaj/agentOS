@@ -624,8 +624,12 @@ from your last commit.
 
 ## Nothing gets through unchecked
 
+- **Your words are the measure:** the goal, and every document it points to. The plan is only the team's reading of them, so whoever builds,
+  tests or reviews goes back to what you wrote.
+- **Agents go over their work once more** before anyone else looks at it, unless it was easy. They still have everything in mind, so that's quick,
+  and it finds what was forgotten. `self_review = "always"` or `"off"` changes that.
 - **Every task** gets edge-case tests written by the orchestrator, from what was asked for and not just from what was
-  built. Code without tests is
+  built. It tries them out while it writes them. Code without tests is
   never merged, and a failing test can't be overruled by a good review. The agents can't change these tests: the originals are put
   back before every run. They are committed with the work, so you keep them.
 - **Tasks line up to be merged.** Whoever is first gets everyone else's finished work, and its checks run again on exactly that. So
@@ -641,8 +645,9 @@ from your last commit.
   `min_coverage = 60` under `[checks]`. Click the orchestrator to see this and the dependencies.
 - **Hard tasks get a second reviewer:** another model, from another company if you have one, that isn't told who built it. The
   orchestrator checks what it finds and decides. `second_review = "always"` does this for every task.
-- **A QA agent uses the result** like a person would, in a copy that is thrown away, when several tasks were merged and there
-  are at least ten minutes left. What it finds goes into the final review. `qa = "always"` or `"off"` changes that.
+- **A QA agent uses the result** like a person would, in a copy that is thrown away, and goes through what you asked for sentence by sentence. What it
+  finds goes into the final review. It stays out if there was only one task and that was easy or had no code, or if less than ten minutes are left. `qa = "always"` or `"off"`
+  changes that.
 - **Every push** goes through a git `pre-push` hook. Commits from a completed run pass straight through. Anything else, such
   as your own commits, is tested and reviewed first, which takes a few minutes. If it isn't approved, the push is blocked
   and you're told why.
@@ -732,7 +737,7 @@ any follow-up tasks, which come later.
 
 ### Costs
 
-Every task costs at least three model calls (build, write tests, review), and agents running in parallel use up plan limits quickly.
+Every task costs at least three model calls (build, write tests, review), and one more unless it's easy (going over it again). Agents running in parallel use up plan limits quickly.
 QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), [rule out](#your-team-your-call) expensive ones, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
 

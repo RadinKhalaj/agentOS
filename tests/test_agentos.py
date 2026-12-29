@@ -81,6 +81,18 @@ def plan(*tasks, verify="", setup="", team=None, lint="", coverage="", allow=(),
 
 
 class Base(unittest.TestCase):
+    def run(self, result=None):
+        """When a test fails, what its runs did says more than the line it failed at."""
+        def bad():
+            return len(result.failures) + len(result.errors) if result else 0
+        before = bad()
+        super().run(result)
+        if bad() > before:
+            for store in getattr(self, "stores", [])[-3:]:
+                print(f"\n--- a run in {self.id()}: {store.state['status']} {store.state['error']}", *(f"{t['id']} on {t['agent']}: {t['status']} {t['error'][:300]}" for t in store.state["tasks"]),
+                      *(f"{e['kind']:<8}{e['task']:<4}{e['text'][:300]!r}" for e in store.events[-120:] if e["kind"] not in ("text", "tool", "out")), sep="\n", file=sys.stderr)
+        return result
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
@@ -110,8 +122,8 @@ class Base(unittest.TestCase):
         self.git("config", "--global", "init.defaultBranch", "main")
         self.git("init", "-q")
         (self.tmp / "config" / "agentos").mkdir(parents=True)  # SandboxTests is where containers are tested
-        (self.tmp / "config" / "agentos" / "config.toml").write_text('[orchestrator]\ncount = 1\n[sandbox]\ncontainers = "off"\n[run]\nqa = "off"\ndocs = "off"\n')
-        self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER])
+        (self.tmp / "config" / "agentos" / "config.toml").write_text('[orchestrator]\ncount = 1\n[sandbox]\ncontainers = "off"\n[run]\nqa = "off"\ndocs = "off"\nself_review = "off"\n')
+        self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER], check=[{"instead": "", "why": ""}])
 
     def install(self, bin_, cli):
         """Put a fake CLI on PATH, the way npm would on this system."""
@@ -475,11 +487,11 @@ class EditedTeamTests(Base):
             orch = self.make()
             real, asked = orch.call, []
 
-            async def call(agent, turn, task=""):
+            async def call(agent, turn, task="", **how):
                 asked.append(agent.name)
                 if len(asked) == 1:
                     await asyncio.sleep(60)
-                return await real(agent, turn, task)
+                return await real(agent, turn, task, **how)
             orch.call = call
             job = asyncio.create_task(orch.execute())
             while not asked:
@@ -2167,9 +2179,37 @@ class TeamworkTests(Base):
         self.assertEqual(self.git("branch", "--format=%(refname:short)"), "main")
         self.assertEqual(len(self.prompts("QA (sonnet, who used")), 1)
         (self.fake / "plan.0").unlink()
-        self.replies(plan=[plan(task("c", "SH: echo 1 > c.txt"))])
-        self.go(self.make(qa="auto"))  # one small task isn't worth it
+        easy, code = plan(task("c", "SH: echo 1 > c.py")), plan(task("d", "SH: echo 1 > d.py"))
+        easy["tasks"][0]["difficulty"] = "easy"
+        self.replies(plan=[easy, plan(task("e", "SH: echo 1 > e.txt")), code], tests=[tests("c_test.sh", "test -f c.py"), NO_TESTS, tests("d_test.sh", "test -f d.py")])
+        self.go(self.make(qa="auto"))  # one easy task isn't worth it
+        self.go(self.make(qa="auto"))  # and there is nothing to try out without code
         self.assertEqual(len(self.prompts("You are the QA engineer")), 1)
+        self.go(self.make(qa="auto"))
+        self.assertEqual(len(self.prompts("You are the QA engineer")), 2)
+
+    def test_whoever_is_done_goes_over_it_once_more(self):
+        """In the same session, before anybody else looks at it. What is sent back later isn't gone over again."""
+        def one(name, difficulty):
+            p = plan(task(name, f"SH: echo 1 > {name}.txt"))
+            p["tasks"][0]["difficulty"] = difficulty
+            return p
+        self.replies(plan=[one("a", "normal"), one("b", "easy"), one("c", "easy"), one("d", "hard")], work=["echo 2 >> a.txt", "true"], opinion=[self.opinion],
+                     review=[{"verdict": "revise", "feedback": "SH: echo 3 >> a.txt", "talk_with": [], "fixer": ""}, OK])
+        s = self.go(self.make(self_review="auto"))
+        self.assertEqual((s["status"], (self.root / "a.txt").read_text().split()), ("done", ["1", "2", "3"]), s["error"])
+        [asked] = self.prompts(P.look_again())
+        self.assertIn("--resume", asked["args"])
+        self.assertEqual(len([e for e in self.store.events if e["kind"] == "msg" and e["sender"] == "a-dev"]), 2)  # that it's done, and that it's fixed
+        self.assertTrue(any("goes over it once more" in e["text"] for e in self.store.events))
+        for how, n in (("auto", 1), ("always", 2), ("off", 2)):
+            self.assertEqual(self.go(self.make(self_review=how))["status"], "done")
+            self.assertEqual(len(self.prompts(P.look_again())), n, how)
+
+    def test_nobody_goes_over_it_again_when_time_is_short(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))])
+        s = self.go(self.make(self_review="always", minutes=8))
+        self.assertEqual((s["status"], len(self.prompts(P.look_again()))), ("done", 0))
 
 
 class MemoryTests(Base):
@@ -2338,6 +2378,52 @@ class ReviewGateTests(Base):
         s = self.go(self.make())
         self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0))
         self.assertEqual(self.git("ls-files").split(), ["a.txt", "good.sh"])
+
+    def test_the_orchestrator_writes_its_tests_where_it_can_run_them(self):
+        """Only the tests it lists stay. What it did to the work is thrown away."""
+        write = "mkdir -p tests; echo '. tests/help.sh; same a.txt 1' > tests/a.sh; echo 'same() { test $(cat $1) = $2; }' > tests/help.sh; echo 2 > a.txt; echo x > junk.txt"
+        both = [{"path": p, "content": ""} for p in ("tests/a.sh", "tests/help.sh")]
+        first = {**tests("tests/a.sh", ""), "SH": write, "files": [{"path": "test/a.sh", "content": ""}]}
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[first, {**tests("tests/a.sh", ""), "files": both}, {**tests("tests/a.sh", ""), "SH": "echo 'same a.txt 1' >> tests/a.sh", "files": both}],
+                     review=[{"verdict": "fix_tests", "feedback": "look twice", "talk_with": [], "fixer": ""}, OK])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["tasks"][0]["revisions"]), ("done", 0), s["tasks"][0]["error"])
+        asked = [c["prompt"] for c in self.calls() if "Design the tests" in c["prompt"]]
+        self.assertIn("test/a.sh isn't there", asked[1])  # and what it wrote still is, so it doesn't have to write it again
+        self.assertIn("# What was wrong with them\nlook twice", asked[2])
+        self.assertEqual(self.git("ls-files").split(), ["a.txt", "tests/a.sh", "tests/help.sh"])
+        self.assertEqual(((self.root / "a.txt").read_text(), (self.root / "tests" / "a.sh").read_text().count("same")), ("1\n", 2))
+        self.assertEqual({u["who"]: u["turns"] for u in s["usage"] if u["task"]}, {"a-dev": 1, "orchestrator": 5})  # it's the orchestrator's work, and the agent's session is its own
+
+    def test_only_new_text_files_are_taken_as_tests(self):
+        (self.root / "old.txt").write_text("old\n")
+        g.ensure_commit(self.root)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        for name, text in (("new.txt", b"a\r\nb"), ("old.txt", b"changed"), ("mine.txt", b"mine"), ("blob", b"\xff\xfe")):
+            (self.root / name).write_bytes(text)
+        self.assertEqual(g.written(self.root, [(str(self.root / "new.txt"), ""), ("./sub/said.txt", "said"), ("mine.txt", "not what's there")], ["mine.txt"]),
+                         [{"path": "new.txt", "content": "a\r\nb"}, {"path": "sub/said.txt", "content": "said"}, {"path": "mine.txt", "content": "mine"}])
+        for name, text, why in (("old.txt", "", "already exists"), ("old.txt", "x", "already exists"), ("nothing.txt", "", "isn't there"), ("blob", "", "isn't a text file"),
+                                (str(self.tmp / "elsewhere"), "", "not a path inside"), ("half.txt", "\ud800", "surrogates")):
+            with self.assertRaisesRegex(ValueError, why):
+                g.written(self.root, [(name, text)])
+
+    def test_a_check_that_is_wrong_itself_is_corrected(self):
+        """The orchestrator wrote it before there was anything to try it on. When it fails again, it looks at both sides."""
+        wrong, asked = "grep 2 a.txt", "The command that checks one agent's task has failed twice"
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify=wrong), verify=wrong), plan(task("b", "SH: echo 1 > b.txt", verify="grep 2 b.txt")), plan(task("c", "SH: echo 1 > c.txt", verify="grep 2 c.txt"))],
+                     check=[{"SH": "echo junk > a.txt", "instead": "grep 1 a.txt", "why": "nobody asked for a 2"}, {"instead": "", "why": "It has to be a 2.\nSH: echo 2 > b.txt"}])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], s["tasks"][0]["verify"], s["plan"]["verify"], s["tasks"][0]["revisions"]), ("done", "grep 1 a.txt", "grep 1 a.txt", 1), s["tasks"][0]["error"])
+        self.assertEqual((self.root / "a.txt").read_text(), "1\n")
+        self.assertTrue(any("the check command was wrong, not the work" in e["text"] for e in self.store.events))
+        s = self.go(self.make())  # this time it's the work
+        self.assertEqual((s["status"], s["tasks"][0]["revisions"], (self.root / "b.txt").read_text()), ("done", 2, "2\n"))
+        self.assertEqual(len([c for c in self.calls() if asked in c["prompt"]]), 2)
+        orch = self.make(max_handovers=0)
+        orch.cfg.project["verify"] = "grep 2 c.txt"  # the user's own command stays as it is
+        self.assertEqual((self.go(orch)["status"], len([c for c in self.calls() if asked in c["prompt"]])), ("failed", 2))
 
     def test_test_files_cannot_escape_or_overwrite(self):
         bad = [tests(p, "x") for p in ("../out.sh", "a.txt")]
@@ -3975,7 +4061,7 @@ class LendTests(Base):
         orch, dash = self.shared("Bo")
         orch.agents.pop("astra")  # the host has no Codex
         s = self.play(orch, self.lending(dash, Bo=(["opus"], "github.com/team/app"), Cy=(["opus", "astra"], "")), dash)
-        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]]), ("done", ["done"] * 3), s["error"])
         tasks = self.by_id(s)
         self.assertEqual([(tasks[i]["agent"], tasks[i]["on"]) for i in "abc"], [("opus", "Bo"), ("grok", ""), ("astra", "Cy")])
         self.assertNotIn(".env", (self.root / "ls.txt").read_text().split())  # secrets stay with the host
@@ -4589,6 +4675,19 @@ class RecoveryTests(Base):
         s = self.go(again)
         self.assertEqual((s["status"], [t["status"] for t in s["tasks"]]), ("done", ["done", "done"]), s["error"])
         self.assertEqual(sum("handoff" in e["text"] and e["task"] == "a" and e["kind"] == "text" for e in store.events) <= 1, True)
+
+    def test_what_was_only_tried_out_is_gone_after_a_crash(self):
+        """The orchestrator tries things in the agent's checkout while it writes tests. None of that may end up in the work."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], tests=[{**NO_TESTS, "SH": "echo 2 > a.txt; echo 3 > b.txt; touch $FAKE/x; sleep 30"}, NO_TESTS])
+        with mock.patch.object(O.g, "scrub"):  # nothing is cleaned up when the power is cut
+            self.crash(self.make(), lambda s: (self.fake / "x").exists())
+        s = self.at_crash
+        self.assertEqual(s["tasks"][0]["status"], "testing")
+        O.ready_to_resume(s)
+        store = Store(self.store.path, s)
+        self.stores.append(store)
+        s = self.go(Orchestrator(self.root, config.load(self.root), store, auto_approve=True))
+        self.assertEqual((s["status"], self.git("ls-files"), (self.root / "a.txt").read_text()), ("done", "a.txt", "1\n"), s["error"])
 
     @unittest.skipIf(system.WINDOWS, "there, they end with us")
     def test_processes_left_running_are_ended(self):
@@ -6097,10 +6196,10 @@ sys.exit(subprocess.run(["sh", "-c", a[-1].split("||")[1]]).returncode)
 
 
 
-class BenchmarkTests(Base):
+class Benchmark(Base):
     """benchmark/, the comparison with one agent alone. The stand-ins here say nothing about who is better, only that it's measured right."""
 
-    OWN = ("split", "sheet") if system.WINDOWS else ("split", "sheet", "backlog", "tickets", "quiz")  # the others start hundreds of programs, which takes long there
+    OWN = ("split", "sheet", *(["backlog", "tickets", "quiz"] if sys.platform == "linux" else []))  # those start hundreds of programs, which takes long elsewhere
 
     def setUp(self):
         super().setUp()
@@ -6122,6 +6221,10 @@ class BenchmarkTests(Base):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = self.bench.main([*map(str, argv)])
         return code, out.getvalue()
+
+
+class HiddenTests(Benchmark):
+    """What the results are judged by."""
 
     def test_right_solutions_pass(self):
         for name in self.OWN:
@@ -6152,12 +6255,19 @@ class BenchmarkTests(Base):
         (work / "built.py").write_text("import os, time\nprint('hello')\ndef do(x):\n    print('noise', flush=True)\n    if x == 'dies': os._exit(3)\n    if x == 'hangs': time.sleep(60)\n    return 'no' if x == 'wrong' else ''\n")
         found = self.hidden.many(self.tmp / "t", work, cases, self.hidden.bare_python(), 3 if system.WINDOWS else 1)
         self.assertEqual([*found.values()], ["", "no", "it took the whole process down", f"no answer after {3 if system.WINDOWS else 1} s", ""])
-        if sys.platform == "linux":
-            (work / "built.py").write_text("def do(x):\n    try: return 'too much' if len(bytearray(4 << 30)) else ''\n    except MemoryError: return ''\n")
-            self.assertEqual({*self.hidden.many(self.tmp / "t", work, cases, self.hidden.bare_python(), 20).values()}, {""})
+        if not system.WINDOWS:  # one that eats all the memory there is, but also one that reserves a lot and uses little
+            (work / "built.py").write_text("import mmap\nkeep = [mmap.mmap(-1, 1 << 30) for _ in range(4)]\n"
+                                           "def do(x):\n    while x == 'wrong': keep.append(b'x' * (8 << 20))\n    return ''\n")
+            with mock.patch.object(self.hidden, "MOST", 200 << 20):
+                found = self.hidden.many(self.tmp / "t", work, cases, self.hidden.bare_python(), 20)
+            self.assertEqual([*found.values()], ["", "it takes too much memory", "", "", ""])
         (work / "built.py").write_text("import nothing_like_that")
         found = self.hidden.many(self.tmp / "t", work, cases, self.hidden.bare_python(), 1)
         self.assertTrue(all("nothing_like_that" in v for v in found.values()), found)
+
+
+class BenchmarkTests(Benchmark):
+    """Both sides, the rule and the report."""
 
     def test_from_beginning_to_end(self):
         good = self.bench.TASKS / "split" / "reference" / "split.py"
@@ -6182,7 +6292,7 @@ class BenchmarkTests(Base):
         self.assertEqual(self.bench_("grade", "try")[0], 0)
         self.assertEqual((self.tmp / "results" / "try" / "split-1.json").read_text("utf-8"), before)
         said = self.bench_("report", "try")[1]
-        for text in ("This was practice", "no clear difference between AgentOS and one agent that had one go", "| split | 16 | 81.2% | 100.0% | 100.0% |", "not shut off"):
+        for text in ("This was practice", "can't tell whether AgentOS does better than one agent that had one go", "| split | 16 | 81.2% | 100.0% | 100.0% |", "not shut off"):
             self.assertIn(text, said)
         self.assertIn("81.2%", (self.tmp / "results" / "try" / "chart.svg").read_text("utf-8"))
 
@@ -6243,7 +6353,7 @@ class BenchmarkTests(Base):
 
     def test_what_is_published_fits_the_records(self):
         real = FAKE_CLI.parent.parent / "benchmark" / "results"
-        for folder in [p for p in real.glob("*") if p.is_dir()]:
+        for folder in [p.parent for p in real.glob("*/README.md")]:
             mine = self.tmp / "again" / folder.name
             shutil.copytree(folder, mine)
             self.report.save(mine)

@@ -60,7 +60,7 @@ Each task is built three times. What counts is how many of the hidden tests pass
 - The difference is the average over the tasks. Its 95% interval comes from drawing tasks, and builds within them, again and again at random (10,000 times).
 - The p-value comes from the tasks alone: if AgentOS made no difference, each task would be as likely to come out for one side as for the other. It's the share of all 256 combinations that are at
   least as far apart as what was measured.
-- AgentOS is **better** only if the whole interval is above zero and p is below 0.05. It's **worse** if the whole interval is below zero and p is below 0.05. Anything else is **no clear difference**.
+- AgentOS is **better** only if the whole interval is above zero and p is below 0.05. It's **worse** if the whole interval is below zero and p is below 0.05. Anything else is **open**: then this can't tell.
 
 ## What this can't tell
 

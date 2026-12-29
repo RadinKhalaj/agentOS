@@ -2,8 +2,8 @@
 """Stands in for claude, codex, gemini or grok, depending on the name it is run as.
 
 As a worker it runs each "SH: ..." line of its prompt. As the orchestrator it answers from
-$FAKE/<plan|tests|review|final|steer>.json, a list of replies used in order (the last one repeats). In $FAKE/work.json
-are commands for a worker whose prompt has none.
+$FAKE/<plan|tests|review|final|steer>.json, a list of replies used in order (the last one repeats). If such a reply has
+"SH", it runs that first. In $FAKE/work.json are commands for a worker whose prompt has none.
 """
 import json
 import os
@@ -92,11 +92,14 @@ else:
 data, text = None, "handoff: did it"
 if schema:
     kind = next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"), ("part", "ready"),
-                                      ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"), ("start", "start"), ("kit", "tagline"), ("permit", "requests"))
+                                      ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"), ("start", "start"), ("kit", "tagline"), ("permit", "requests"),
+                                      ("check", "instead"))
                 if key in schema["required"])
     data = next_reply(kind)
     if kind == "permit":  # the same about everyone who is asked for
         data = {"requests": [{"id": i, **data} for i in schema["properties"]["requests"]["items"]["properties"]["id"]["enum"]]}
+    if isinstance(data, dict) and (cmd := data.pop("SH", "")):
+        subprocess.run([*shell(), cmd])
     text = json.dumps(data)
 else:
     if "conflict markers" in prompt:

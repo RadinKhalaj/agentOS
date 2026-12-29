@@ -190,9 +190,9 @@ def collapse(wt: Path, branch: str, onto: str) -> str:
     if _staged(wt) or merging:
         git(wt, "commit", "--no-verify", "-m", f"wip: {branch}")
     base = out(wt, "merge-base", "HEAD", onto)
-    git(wt, "reset", "--soft", base)
-    if _staged(wt):
-        git(wt, "commit", "--no-verify", "-m", f"wip: {branch}")
+    tree, before = out(wt, "rev-parse", "HEAD^{tree}", f"{base}^{{tree}}").split()
+    # In one step, so that a crash never leaves the branch without the work.
+    git(wt, "reset", "--soft", base if tree == before else out(wt, "commit-tree", tree, "-p", base, "-m", f"wip: {branch}"))
     return base
 
 
@@ -385,6 +385,36 @@ def safe_new_file(wt: Path, name: str, mine=()) -> Path:
     if git(wt, "check-ignore", "-q", name, check=False).returncode == 0:
         raise ValueError(f"{name} is ignored by git")
     return path
+
+
+def written(wt: Path, listed: list[tuple[str, str]], mine=()) -> list[dict]:
+    """The new files someone says they have written in this worktree, and what's in them. They can also hand one in as text. `mine` are those
+    they had written before."""
+    def names(which):
+        return {n for n in git(wt, "ls-files", which, "--exclude-standard", "-z").stdout.split("\0") if n}
+    new, home, found = names("-o"), wt.resolve(), []
+    changed = new | names("-m")
+    for name, text in listed:
+        if Path(name).is_absolute() and Path(name).resolve().is_relative_to(home):
+            name = Path(name).resolve().relative_to(home).as_posix()
+        name = tidy(name)
+        path = safe_new_file(wt, name, {*mine, *new})
+        if name in changed or not text:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"{name} isn't there. Write it in the current directory, at exactly that path")
+            try:
+                text = path.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError(f"{name} isn't a text file. Have your tests make what isn't text") from None
+        text.encode("utf-8")  # half a character can't be written to a file
+        found.append({"path": name, "content": text})
+    return found
+
+
+def put(wt: Path, name: str, text: str) -> None:
+    path = wt / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
 
 
 def land(root: Path, base_branch: str, integ: str, title: str) -> str:
