@@ -213,6 +213,8 @@ class RunTests(Base):
         self.assertEqual(self.by_id(s)["a"]["revisions"], 2)
         self.assertEqual(sorted(self.git("ls-files").split()), ["a.txt", "fixed", "reviewed"])
         self.assertEqual(sum("--resume" in c["args"] for c in self.calls()), 2)
+        self.assertAlmostEqual(s["cost"], 0.01 * len(self.calls()))  # each of them once, though the CLI reports the whole session
+        self.assertEqual(s["tokens"], 10 * len(self.calls()))
 
     def test_check_artifacts_are_not_committed(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", verify="echo junk > coverage.out"),
@@ -3247,6 +3249,25 @@ class AdapterTests(Base):
         r = asyncio.run(run_agent(a, Turn("hello {model}", self.root), lambda *a: None))
         self.assertEqual((r.ok, r.text), (True, "hello {model}\ndone"))
 
+    def test_what_a_session_has_used_is_counted_once(self):
+        for name, cost in ("sonnet", 0.01), ("astra", 0):
+            a, run = config.load(None).agents[name], lambda **kw: asyncio.run(run_agent(a, Turn("SH: true", self.root, **kw), lambda *a: None))
+            first = run()
+            second = run(session=first.session, before=first.total)
+            third = run(session=first.session, before=second.total)
+            self.assertEqual([(round(r.cost, 6), r.tokens) for r in (first, second, third)], [(cost, 10)] * 3)
+            self.assertEqual((third.session, round(third.total[0], 6), third.total[1]), (first.session, 3 * cost, 30))
+        # Until 2.1.277, Claude Code reported each turn by itself.
+        r = adapters.Result(total=(0.05, 40), all_tokens=40)
+        r.count((0.01, 30))
+        self.assertEqual(r.cost, 0.05)
+        # It may report more than once in a turn, when something in the background ends later.
+        r = adapters.Result()
+        for cost, tokens in ((0.02, 5), (0.03, 8)):
+            ADAPTERS["claude"].parse({"type": "result", "total_cost_usd": cost, "usage": {"input_tokens": tokens}, "modelUsage": {"m": {"inputTokens": 20 + tokens}}}, r, None)
+        r.count((0.01, 15))
+        self.assertAlmostEqual(r.cost, 0.02)
+
     def test_nothing_gets_away_before_it_is_in_a_group(self):
         port = free_port()
         p = subprocess.Popen([*system.shell(), f"( {serving(self.tmp, port)}\n) 2>&1"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **system.Group.SPAWN)
@@ -3967,6 +3988,20 @@ class LendTests(Base):
         self.assertIn("by Bo", s["pushed"])
         self.assertEqual(s["cost"] > 0, True)
         self.assertEqual(set(s["lent"]), {"Bo", "Cy"})
+
+    def test_what_a_teammates_agents_have_used_is_counted_once(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", "opus"))], review=[{"verdict": "revise", "feedback": "SH: touch more", "talk_with": [], "fixer": ""}, OK])
+        orch, dash = self.shared("Bo")
+        lender, = self.lending(dash, Bo=(["opus"], ""))
+        s = self.play(orch, [lender], dash)
+        self.assertEqual((s["status"], self.by_id(s)["a"]["on"], self.by_id(s)["a"]["revisions"]), ("done", "Bo", 1), s["error"])
+        calls = [c for c in self.calls() if "lent" in Path(c["cwd"]).parts]
+        self.assertIn("--resume", calls[1]["args"])
+        self.assertAlmostEqual(s["lent"]["Bo"], 0.01 * len(calls))
+        self.assertAlmostEqual(lender.cost, s["lent"]["Bo"])
+        self.assertEqual(lend.pair([0.5, 7]), (0.5, 7))
+        for odd in (None, [1], [1, "2"], [-1, 2], [float("inf"), 1], [True, 1], {"a": 1}):
+            self.assertEqual(lend.pair(odd), (0.0, 0), odd)
 
     def test_how_hard_a_teammates_agents_think(self):
         self.replies(plan=[plan(task("a", "Part a.\nSH: until [ -f $FAKE/said ]; do sleep 0.1; done; echo 1 > a.txt", "opus"), task("b", "Part b.\nSH: echo 1 > b.txt", "astra", ["a"]))])
@@ -6059,6 +6094,211 @@ sys.exit(subprocess.run(["sh", "-c", a[-1].split("||")[1]]).returncode)
             self.assertTrue(machines.valid(good), good)
         for bad in ("-oProxyCommand=evil", "a b", "me@box;ls", "", "$(x)"):
             self.assertFalse(machines.valid(bad), bad)
+
+
+
+class BenchmarkTests(Base):
+    """benchmark/, the comparison with one agent alone. The stand-ins here say nothing about who is better, only that it's measured right."""
+
+    OWN = ("split", "sheet") if system.WINDOWS else ("split", "sheet", "backlog", "tickets", "quiz")  # the others start hundreds of programs, which takes long there
+
+    def setUp(self):
+        super().setUp()
+        here = str(FAKE_CLI.parent.parent / "benchmark")
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        os.environ["AGENTOS_BENCHMARK_CACHE"] = str(self.tmp / "suites")
+        import bench
+        import cell
+        import hidden
+        import report
+        import sides
+        self.bench, self.cell, self.hidden, self.report, self.sides = bench, cell, hidden, report, sides
+        patch = mock.patch.object(bench, "RESULTS", self.tmp / "results")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def bench_(self, *argv):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = self.bench.main([*map(str, argv)])
+        return code, out.getvalue()
+
+    def test_right_solutions_pass(self):
+        for name in self.OWN:
+            wrong = {k: v for k, v in self.hidden.grade(self.bench.TASKS / name, self.bench.TASKS / name / "reference").items() if v}
+            self.assertEqual(wrong, {}, name)
+
+    def test_mistakes_are_noticed(self):
+        for path in sorted(self.bench.TASKS.glob("*/mistakes.py")):
+            task, changes = path.parent, self.hidden.load(path.parent, "mistakes").CHANGES
+            for i, change in enumerate(changes):  # `bench.py mistakes` tries all of them, which takes minutes
+                work = self.bench.broken(task, change, self.tmp / task.name / str(i))
+                if task.name in self.OWN and i % 15 == 3 and len(change) == 3:
+                    self.assertTrue(any(self.hidden.grade(task, work).values()), change)
+
+    def test_every_hidden_test_quotes_what_it_is_about(self):
+        for path in self.bench.TASKS.iterdir():
+            module = self.hidden.load(path)
+            spec = " ".join("\n".join(p.read_text("utf-8") for p in (path / "SPEC.md", path / "start" / "README.md") if p.exists()).split())
+            for name, test in self.hidden.tests_of(module).items():
+                self.assertIn(" ".join((test.__doc__ or "nothing").split()), spec, f"{path.name}: {name}")
+
+    def test_a_program_that_never_ends_or_breaks_everything(self):
+        work = self.tmp / "work"
+        work.mkdir()
+        cases = [{"name": n} for n in ("fine", "wrong", "dies", "hangs", "fine too")]
+        (self.tmp / "t").mkdir()
+        (self.tmp / "t" / "tests.py").write_text("MODULE, SECONDS = 'built', 1\ndef one(m, case):\n    return m.do(case['name'])\n")
+        (work / "built.py").write_text("import os, time\nprint('hello')\ndef do(x):\n    print('noise', flush=True)\n    if x == 'dies': os._exit(3)\n    if x == 'hangs': time.sleep(60)\n    return 'no' if x == 'wrong' else ''\n")
+        found = self.hidden.many(self.tmp / "t", work, cases, self.hidden.bare_python(), 3 if system.WINDOWS else 1)
+        self.assertEqual([*found.values()], ["", "no", "it took the whole process down", f"no answer after {3 if system.WINDOWS else 1} s", ""])
+        if sys.platform == "linux":
+            (work / "built.py").write_text("def do(x):\n    try: return 'too much' if len(bytearray(4 << 30)) else ''\n    except MemoryError: return ''\n")
+            self.assertEqual({*self.hidden.many(self.tmp / "t", work, cases, self.hidden.bare_python(), 20).values()}, {""})
+        (work / "built.py").write_text("import nothing_like_that")
+        found = self.hidden.many(self.tmp / "t", work, cases, self.hidden.bare_python(), 1)
+        self.assertTrue(all("nothing_like_that" in v for v in found.values()), found)
+
+    def test_from_beginning_to_end(self):
+        good = self.bench.TASKS / "split" / "reference" / "split.py"
+        half = self.tmp / "half.py"
+        half.write_text(good.read_text("utf-8").replace("int(p[2] or 1)", "1"), "utf-8")
+        copy_ = lambda path: f"cp '{Path(path).as_posix()}' split.py"
+        self.replies(work=[copy_(half), copy_(good), "true"], plan=[plan(task("all", f"SH: {copy_(good)}"))], tests=[tests("t.sh", "test -f split.py\n")])
+        argv = ("run", "try", "--agent", "sonnet", "--tasks", "split", "--times", "1", "--open", "--folder", self.tmp / "place")
+        code, said = self.bench_(*argv)
+        self.assertEqual(code, 0, said)
+        r = json.loads((self.tmp / "results" / "try" / "split-1.json").read_text("utf-8"))
+        self.assertEqual({k: v["passed"] for k, v in r["score"].items()}, {"one": 13, "kept": 16, "team": 16}, said)
+        self.assertEqual((r["team"]["status"], r["team"]["landed"], len(r["team"]["tasks"])), ("done", "by itself", 1))
+        self.assertEqual([g["changed"] for g in r["kept"]["goes"]], [True, True, False, False])  # it stops when there's nothing left to do
+        self.assertLess(r["kept"]["cost"], r["team"]["cost"])
+        self.assertEqual((r["versions"]["cli"], r["shut_off"]), ("0.0 (stand-in)", False))
+        asked = [c["prompt"] for c in self.calls() if c["prompt"] in (self.sides.WORDS, self.sides.AGAIN)]
+        self.assertEqual(asked, [self.sides.WORDS] + [self.sides.AGAIN] * 3)
+        self.assertTrue(any(self.sides.WORDS in c["prompt"] and "--json-schema" in c["args"] for c in self.calls()))  # AgentOS was told the same
+        self.assertIn("0 matches to go", self.bench_(*argv)[1])
+        before = (self.tmp / "results" / "try" / "split-1.json").read_text("utf-8")
+        self.assertEqual(self.bench_("grade", "try")[0], 0)
+        self.assertEqual((self.tmp / "results" / "try" / "split-1.json").read_text("utf-8"), before)
+        said = self.bench_("report", "try")[1]
+        for text in ("This was practice", "no clear difference between AgentOS and one agent that had one go", "| split | 16 | 81.2% | 100.0% | 100.0% |", "not shut off"):
+            self.assertIn(text, said)
+        self.assertIn("81.2%", (self.tmp / "results" / "try" / "chart.svg").read_text("utf-8"))
+
+    def test_outages_do_not_count(self):
+        (self.fake / "claude.fail").write_text("Claude usage limit reached. Try again in 3 hours")
+        side = self.sides.Side(self.tmp / "side", self.bench.TASKS / "split", self.sides.kit(self.tmp / "kit"), self.sides.who("sonnet"))
+        with self.assertRaisesRegex(self.sides.CutOff, "limited"):
+            side.go("Do it")
+        tries = []
+
+        def match(out, name, n, *more):
+            tries.append(name)
+            if len(tries) < 3:
+                raise self.sides.CutOff("limited: come back later")
+        with mock.patch.object(self.bench, "match", match), mock.patch.object(self.bench, "kit", lambda path: path), mock.patch.object(self.bench.time, "sleep"):
+            self.assertEqual(self.bench_("run", "cut", "--agent", "sonnet", "--tasks", "split", "--times", "1", "--open", "--folder", self.tmp / "place")[0], 0)
+            self.assertEqual((len(tries), len((self.tmp / "results" / "cut" / "cut-off.jsonl").read_text().splitlines())), (3, 2))
+            with mock.patch.object(self.bench, "match", side_effect=self.sides.CutOff("auth: log in")):
+                self.assertEqual(self.bench_("run", "cut", "--agent", "sonnet", "--tasks", "split", "--times", "2", "--open", "--folder", self.tmp / "place")[0], 1)
+
+    def test_what_is_finished_is_kept(self):
+        did, good = [], {"split.py": (self.bench.TASKS / "split" / "reference" / "split.py").read_bytes()}
+
+        def by_team(name, side, args):
+            did.append("team")
+            return {"team": {"cost": 1.0}}, {"team": good}
+
+        def by_one(name, side, team):
+            did.append("one")
+            if did.count("one") == 1:
+                raise self.sides.CutOff("network: gone")
+            self.assertEqual(team, {"cost": 1.0})
+            return {"one": {"cost": 0.1}, "kept": {"cost": 1.0}}, {"one": {}, "kept": good}
+        argv, out = ("run", "half", "--agent", "sonnet", "--tasks", "split", "--times", "1", "--open", "--folder", self.tmp / "place"), self.tmp / "results" / "half"
+        with mock.patch.multiple(self.bench, by_team=by_team, by_one=by_one):
+            code, said = self.bench_(*argv, "--minutes", "0.00001")
+            self.assertEqual((code, did), (0, []))
+            self.assertIn("Time's up, with 1 still to do", said)
+            self.assertEqual(self.bench_(*argv)[0], 0)
+        self.assertEqual(did, ["team", "one", "one"])  # AgentOS didn't have to do it again
+        r = json.loads((out / "split-1.json").read_text("utf-8"))
+        self.assertEqual(({k: v["passed"] for k, v in r["score"].items()}, r["agent"]["model"]), ({"one": 0, "kept": 16, "team": 16}, "claude-sonnet-5-6"))
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["cut-off.jsonl", "split-1.json", "split-1.tar.xz"])
+
+    def records(self, *apart):
+        """Eight tasks, built three times each: how many points AgentOS is ahead on each of them."""
+        return [{"task": f"t{i}", "n": n, "score": {"one": {"passed": 500, "of": 1000}, "kept": {"passed": 500, "of": 1000}, "team": {"passed": 500 + round(10 * x) + n - 2, "of": 1000}}} for i, x in enumerate(apart) for n in (1, 2, 3)]
+
+    def test_the_rule(self):
+        for apart, says in (((5, 6, 4, 9, 3, 7, 5, 6), "better"), ((-5, -6, -4, -9, -3, -7, -5, -6), "worse"), ((0,) * 8, "open"), ((40, 0, 0, 0, 0, 0, 0, 0), "open"), ((5, -6, 4, -9, 3, 7, -5, 6), "open"),
+                            ((9, 9, 9, 9), "open")):  # with so few tasks, it could always be luck
+            self.assertEqual(self.report.compare(self.records(*apart), "one")["says"], says, apart)
+        c = self.report.compare(self.records(5, 6, 4, 9, 3, 7, 5, 6), "one")
+        self.assertEqual((round(c["apart"], 3), c["p"]), (5.625, 2 / 256))
+        self.assertTrue(3 < c["low"] < c["apart"] < c["high"] < 9, c)
+        self.assertIn("**AgentOS did better than one agent that had one go.** It passed 55.6% of the hidden tests, and the other one 50.0%. That's 5.6 points more", self.report.answer(self.records(5, 6, 4, 9, 3, 7, 5, 6), "one"))
+        self.assertIn("**AgentOS did worse than one agent that was kept at it", self.report.answer(self.records(*[-5] * 8), "kept"))
+
+    def test_what_is_published_fits_the_records(self):
+        real = FAKE_CLI.parent.parent / "benchmark" / "results"
+        for folder in [p for p in real.glob("*") if p.is_dir()]:
+            mine = self.tmp / "again" / folder.name
+            shutil.copytree(folder, mine)
+            self.report.save(mine)
+            for name in ("README.md", "chart.svg"):
+                self.assertEqual((mine / name).read_text("utf-8"), (folder / name).read_text("utf-8"), folder.name)
+
+    def test_shut_off(self):
+        if not self.cell.possible():
+            self.skipTest("only on Linux, as root")
+        got = []
+
+        def listen(hello: bytes) -> int:
+            door = socket.create_server(("127.0.0.1", 0))
+
+            def serve():
+                while True:
+                    try:
+                        c, _ = door.accept()
+                    except OSError:
+                        return
+                    got.append(c.recv(4096))
+                    c.sendall(hello)
+                    c.close()
+            threading.Thread(target=serve, daemon=True).start()
+            self.addCleanup(door.close)
+            return door.getsockname()[1]
+        proxy, direct = listen(b"HTTP/1.1 200 OK\r\n\r\nhello"), listen(b"no proxy needed")
+        secret = self.tmp / "answers"
+        secret.mkdir()
+        (secret / "x").write_text("42")
+        env = {"HTTPS_PROXY": f"http://127.0.0.1:{proxy}", **dict.fromkeys(("NO_PROXY", "no_proxy"), "127.0.0.1"), "AGENTOS_BENCHMARK_CACHE": "here", "CCR_THING": "1"}
+        with mock.patch.dict(os.environ, env), mock.patch.dict(self.cell.SERVICES, claude=("anthropic.com", "127.0.0.1")):
+            side = self.sides.Side(self.tmp / "side", self.bench.TASKS / "split", self.sides.kit(self.tmp / "kit"), self.sides.who("sonnet"), [secret, FAKE_CLI.parent.parent])
+            self.addCleanup(side.close)
+            code, said, _ = side.run("-c", f"""
+import json, os, socket, subprocess, sys, agentos
+def reach(host):
+    s = socket.create_connection(("127.0.0.1", {self.cell.PORT}), 10); s.sendall(f"CONNECT {{host}} HTTP/1.1\\r\\n\\r\\n".encode()); s.sendall(b"and more"); return b"".join(iter(lambda: s.recv(999), b"")).decode()
+def write(path):
+    try: open(path, "w").close()
+    except OSError as e: return e.strerror
+subprocess.Popen(["sleep", "60"], start_new_session=True)
+there = lambda path: os.listdir(path) if os.path.exists(path) else []
+print(json.dumps([os.getcwd(), os.listdir("."), there({str(secret)!r}), there({str(FAKE_CLI.parent.parent)!r}), os.listdir("/tmp"), *map(reach, ("api.anthropic.com:443", "github.com:443", "evilanthropic.com:443", "http-intake.logs.datadoghq.com:443", "127.0.0.1:{direct}")),
+                  [k for k in os.environ if k.startswith(("AGENTOS", "CCR"))], len([p for p in os.listdir("/proc") if p.isdigit()]) < 9, write("/etc/agentos-was-here"), write("/usr/agentos-was-here")]))
+sys.exit(7)
+""")
+        self.assertEqual(code, 7, said)
+        place, there, answers, repo, tmp, mine, github, evil, logs, straight, ours, few, *system_ = json.loads(said)
+        self.assertEqual((place, sorted(there), answers, repo, tmp, ours, few), ("/mnt/project", [".claude", ".git", "SPEC.md"], [], [], [], [], True))
+        self.assertTrue(mine.endswith("hello"), mine)
+        self.assertTrue(straight.endswith("no proxy needed"), straight)
+        self.assertEqual([x[:12] for x in (github, evil, logs)], ["HTTP/1.1 403"] * 3)
+        self.assertEqual(system_, ["Read-only file system"] * 2)
+        self.assertEqual((side.cell.refused, [x[:33] for x in got]), ({"github.com", "evilanthropic.com"}, [b"CONNECT api.anthropic.com:443 HTT", b"and more"]))
 
 
 if __name__ == "__main__":
