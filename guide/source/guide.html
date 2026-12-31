@@ -105,7 +105,7 @@ svg text { font-family: Guide; fill: var(--ink) }
         <p><b>In a hurry?</b> The ten habits on <a class="at" href="#ten"></a> save the most time.</p>
         <p><b>New here?</b> Read up to <a class="ch" href="#team"></a> with a simulation open next to it. Pretend agents build a pretend project, so you can press every button, and it costs nothing:</p>
         <pre>agentos simulate</pre>
-        <p><b>At an event?</b> Go to <a class="ch" href="#hackathon"></a>, and keep the commands on <a class="at" href="#commands"></a> at hand.</p>
+        <p><b>At an event?</b> Go to <a class="ch" href="#hackathon"></a>, or to <a class="at" href="#path"></a> if it's your first one. Keep the commands on <a class="at" href="#commands2"></a> at hand.</p>
         <p><b>Looking for something?</b> The list on <a class="at" href="#index"></a> has every feature, where to find it, and the page that explains it.</p></div>
       <div class="close"><h3>Words in this guide</h3>
         <dl><div><dt>Orchestrator</dt><dd>The model that leads. You talk to it. It plans, picks the team, tests, reviews and merges. Big projects can have several.</dd></div>
@@ -120,7 +120,7 @@ svg text { font-family: Guide; fill: var(--ink) }
 </section>
 
 <section class="page" id="ten" data-title="If you only read one page" data-about="Ten habits that save the most time">
-  <header><h1>If you only read one page</h1><p class="lead">Ten habits that save the most time, and where to read more about each.</p></header>
+  <header><h1>If you only read one page</h1><p class="lead">Ten habits that save the most time. First hackathon? Read <a class="at" href="#path"></a> too.</p></header>
   <ol class="ten">
     <li><p><b>Set everything up the day before</b>An expired login is a small thing at home and a big one at an event: <code>agentos doctor --ping</code> asks every agent one tiny real question.</p><a class="at" href="#setup"></a></li>
     <li><p><b>Write the goal like a brief</b>Say who it's for, what you show in the demo and what isn't needed. Whatever you leave open, the orchestrator has to guess.</p><a class="at" href="#goal"></a></li>
@@ -185,7 +185,7 @@ agentos simulate                                          <i># try it for free</
 <section class="page" id="extras">
   <header><h2 class="sub">What else to install, and what it's good for</h2><p class="lead">None of this is required. Each row unlocks something.</p></header>
   <table><tr><th>Install</th><th>You get</th><th>Read more</th></tr>
-    <tr><td>Chrome or Edge</td><td>AgentOS in a window of its own, and pictures of your project at a rehearsal. Windows comes with Edge.</td><td><a class="at" href="#rehearsal"></a></td></tr>
+    <tr><td>Chrome or Edge</td><td>AgentOS in a window of its own, pictures of your project at a rehearsal, a video of your demo, and slides as a PDF. Windows comes with Edge.</td><td><a class="at" href="#rehearsal"></a><br><a class="at" href="#slides"></a></td></tr>
     <tr><td>cloudflared</td><td>Teammates and phones can join from anywhere, and your demo can go online. <code>winget install --id Cloudflare.cloudflared</code> or <code>brew install cloudflared</code></td><td><a class="at" href="#together"></a></td></tr>
     <tr><td>Docker or Podman</td><td>Setup, checks and tests run in a container instead of directly on your computer. The first run builds it, which takes a few minutes, so do one at home.</td><td><a class="at" href="#safety"></a></td></tr>
     <tr><td>gh, signed in</td><td>A pull request on GitHub after every finished run.</td><td><a class="at" href="#between"></a></td></tr>
@@ -470,21 +470,22 @@ agentos team connect kitchen delivery                         <i># they talk dir
     <div class="close"><h3>Keep the checks quick</h3>
       <p>The project's own check runs for every task before it's merged, and again at the end. If it takes ten minutes, every task takes ten minutes longer. Give it one that is fast, under <code>[project]</code>:</p><pre>verify = "npm test"</pre></div>
   </div>
-  <div class="note fast"><svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.5H11L10 22L19.5 10H13Z"/></svg><b>Use the time while they build</b><p>Look for photos and real data, read the rules, let the judges look at what is merged so far, rehearse, or write the pitch. Small commits of your own on the same branch are fine too, best in files the team doesn't touch.</p></div>
+  <div class="note fast"><svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.5H11L10 22L19.5 10H13Z"/></svg><b>Use the time while they build</b><p>Look for photos and real data, read the rules, let the judges look at what is merged so far, rehearse, write the pitch, or practise what they may ask. Small commits of your own on the same branch are fine too, best in files the team doesn't touch.</p></div>
 </section>
 
 <section class="page" id="cheaper">
   <header><h2 class="sub">Where the money goes</h2><p class="lead">Most of it isn't writing code. It's planning, testing and reviewing, and that is what makes the result usable. So save on the number of tasks first, then on the models.</p></header>
   <table><tr><th>What</th><th class="num">Model calls</th><th>To spend less</th></tr>
     <tr><td>The plan</td><td class="num">1, and 1 for each change</td><td>Put everything you want changed in one message.</td></tr>
-    <tr><td>Every task</td><td class="num">3, or 4 if not easy</td><td>Fewer, larger tasks. <code>self_review = "off"</code> saves the fourth.</td></tr>
+    <tr><td>Every task</td><td class="num">3, or 4 if not easy</td><td>Fewer, larger tasks. <code>self_review = "off"</code> saves 1.</td></tr>
     <tr><td>Work that is sent back</td><td class="num">at least 2 each time</td><td>A clearer goal. For a hard task, a strong model once can cost less than a weak one three times.</td></tr>
     <tr><td>A second reviewer</td><td class="num">1 per review of a hard task</td><td><code>second_review = "off"</code></td></tr>
-    <tr><td>The end of a run</td><td class="num">up to 4</td><td>These are the tests of everything together, the documentation, trying it out, and the last review. <code>docs = "off"</code> and <code>qa = "off"</code> save two.</td></tr>
-    <tr><td>Your messages during a run</td><td class="num">1 each</td><td>Look at the dashboard for facts. Ask when you want a judgement.</td></tr>
+    <tr><td>The end of a run</td><td class="num">up to 4</td><td>Testing it all together, documentation, trying it out, a last review. <code>docs = "off"</code> and <code>qa = "off"</code> save two.</td></tr>
+    <tr><td>Your messages during a run</td><td class="num">1 each</td><td>For facts, look at the dashboard instead.</td></tr>
     <tr><td>Ideas, or three judges</td><td class="num">4 each time</td><td>Each further judge adds 1. Ask after changes that matter.</td></tr>
-    <tr><td>Reading the event's page, or a pitch</td><td class="num">1</td><td>Fill in the event yourself. The form is short.</td></tr>
-    <tr><td>A rehearsal, <code>agentos health</code></td><td class="num">none</td><td>Do it as often as you like. Only the first rehearsal asks a model how to start the project.</td></tr></table>
+    <tr><td>The event's page, the prizes, a pitch, slides, a video</td><td class="num">1 each</td><td>Fill in the event yourself: the form is short. Practising takes 1 for each answer.</td></tr>
+    <tr><td>The autopilot</td><td class="num">all of these</td><td>It also starts up to nine runs. With a small limit, take the steps yourself: <a class="at" href="#path"></a>.</td></tr>
+    <tr><td>A rehearsal, <code>agentos health</code></td><td class="num">none</td><td>Only the first rehearsal asks how the project starts.</td></tr></table>
   <div class="two">
     <div class="close"><h3>One switch for all of it</h3><p>In the settings, under <code>[run]</code>:</p>
       <pre>spend = "low"</pre><ul><li><code>low</code>: the cheapest model that can do each task</li><li><code>balanced</code>: cheap for easy tasks, strong for hard ones</li><li><code>best</code>: strong ones for normal tasks too</li></ul></div>
@@ -540,7 +541,7 @@ agentos team connect kitchen delivery                         <i># they talk dir
   <header><h1>The dashboard</h1><p class="lead">It opens next to the chat. The orchestrator tells you what matters anyway, so come here with a question.</p></header>
   <table><tr><th style="width: 22mm">Tab</th><th style="width: 56mm">Your question</th><th>What to do with the answer</th></tr>
     <tr><td>Overview</td><td>Is it going well?</td><td>If much is sent back, the goal is unclear or the model too weak. Read one of the reviews and say what you meant.</td></tr>
-    <tr><td>Hackathon</td><td>How much time is left, and what comes next?</td><td>It always names the next step. See <a class="at" href="#hackathon"></a>.</td></tr>
+    <tr><td>Hackathon</td><td>How much time is left, and what comes next?</td><td><u>Path</u> has every step, with a time, and what is next. See <a class="at" href="#path"></a>.</td></tr>
     <tr><td>Tasks</td><td>What is everyone waiting for?</td><td>Choose a task to see what it needs and what waits for it. Then shorten the longest chain, <a class="at" href="#faster"></a>.</td></tr>
     <tr><td>Timeline</td><td>Where did the time go?</td><td>Long waits for you: approve less. Long checks: a quicker <code>verify</code>. One long bar: ask for it in two parts.</td></tr>
     <tr><td>Cost</td><td>What is expensive?</td><td>Look at it by agent and by task. More on <a class="at" href="#cheaper"></a>.</td></tr>
@@ -584,7 +585,7 @@ agentos team connect kitchen delivery                         <i># they talk dir
       <ul><li><b>Judged on:</b> one per line, with a number for how much it counts, such as “Originality 40”.</li><li><b>Judges:</b> how many there are, and what each of them knows best.</li><li><b>Prizes:</b> also those of sponsors. A small special prize has fewer rivals than the main one.</li><li><b>Your team:</b> what you know, and what only you can get at. Ideas and the pitch build on it.</li><li><b>Rules:</b> read them yourself too. Some events don't allow work from before the start, or ask which AI tools you used.</li></ul></div>
   </div>
   <figure><img src="pictures/clock.jpg" alt="Four boxes at the top of the tab: time left, no new features from here on, what the judges gave, and how the rehearsal went"><figcaption>The top of the tab, with the time left and how the last judges and the last rehearsal went.</figcaption></figure>
-  <p>Teammates can use this tab too. Before the first rehearsal the host agrees to the project's commands once, and only the host can put the demo online.</p>
+  <p>Teammates can use this tab too. Before the first rehearsal the host agrees to the project's commands once. Only the host can show the demo, put it online, record the video or switch on the autopilot.</p>
   <div class="note care"><svg viewBox="0 0 24 24"><path d="M12 3L22 20H2Z"/><path d="M12 10V14.2M12 17.2V17.3"/></svg><b>Start the last run early enough</b><p>If a run is cut off by the clock while something is still open, it ends “with gaps” and doesn't reach your branch by itself. <code>agentos land</code> brings in what is there. So plan the last run to be done well before the freeze, and commit nothing big after it.</p></div>
 </section>
 
@@ -599,10 +600,10 @@ agentos team connect kitchen delivery                         <i># they talk dir
   </div>
   <div class="two">
     <div class="close"><h3>The autopilot</h3><p><u>Take it from here</u> takes the steps one after the other:</p><ul><li>It gets ideas and has the best one built, if there is nothing yet.</li><li>It asks the judges and has the team do what they say, up to three times, and stops when that hardly helps any more.</li><li>It checks the prizes and the rules, rehearses, and has the team repair what goes wrong.</li><li>It writes the pitch, makes the slides and records the video.</li></ul></div>
-    <div class="close"><h3>What stays with you</h3><ul><li><b>Every plan.</b> It waits for <u>Start the team</u> in the chat, where you can change it.</li><li><b>The commands</b> that start your project. You look at them once, under <u>Rehearsal</u>.</li><li><b>The event.</b> Say what it asks for first. The autopilot goes by that.</li><li><b>The presenting, and handing it in.</b></li></ul><p>You get a message when it needs you. Say something in the chat at any time, and <u>Switch it off</u> when you'd rather do it yourself. <u>Go on</u> starts it again from where things are.</p></div>
+    <div class="close"><h3>What stays with you</h3><ul><li><b>Every plan.</b> It waits for <u>Start the team</u> in the chat, where you can change it.</li><li><b>The commands</b> that start your project. You look at them once, under <u>Rehearsal</u>.</li><li><b>The event.</b> Say what it asks for first. The autopilot goes by that.</li><li><b>The presenting, and handing it in.</b></li></ul><p>The bell tells you when it needs you, and so can your phone: <a class="at" href="#phone"></a>. Say something in the chat at any time, or <u>Switch it off</u>. <u>Go on</u> starts it again from where things are.</p></div>
   </div>
   <div class="note know"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="M12 11V16.6M12 7.4V7.5"/></svg><b>The same in a terminal</b><p><code>agentos hackathon</code> says how it stands, and <code>agentos hackathon auto</code> opens the window with the autopilot switched on. Add <code>judges</code>, <code>prizes</code>, <code>rehearse</code>, <code>show</code>, <code>online</code>, <code>pitch</code> or <code>check</code>. With <code>--fix</code>, <code>judges</code>, <code>prizes</code> and <code>rehearse</code> have the team do what came of the last one. <code>over</code> ends it.</p></div>
-  <div class="note care"><svg viewBox="0 0 24 24"><path d="M12 3L22 20H2Z"/><path d="M12 10V14.2M12 17.2V17.3"/></svg><b>It uses your accounts</b><p>The autopilot asks models and starts runs without asking you each time. If you have your own idea, or a small limit on your account, take the steps yourself. If a step fails, it says why and stops, or goes on without the slides or the video.</p></div>
+  <div class="note care"><svg viewBox="0 0 24 24"><path d="M12 3L22 20H2Z"/><path d="M12 10V14.2M12 17.2V17.3"/></svg><b>It uses your accounts</b><p>The autopilot asks models and starts runs without asking you each time, up to nine of them: <a class="at" href="#cheaper"></a>. If you have your own idea, or a small limit on your account, take the steps yourself. If a step fails, it says why and stops, or goes on without the slides or the video.</p></div>
 </section>
 
 <section class="page" id="ideas">
@@ -628,7 +629,7 @@ agentos team connect kitchen delivery                         <i># they talk dir
   <div class="two">
     <div class="close"><h3>Say who judges</h3><ul><li><b>How many:</b> <u>Change the judges</u>, then choose a number up to twelve. Each judge is one more question to a model.</li><li><b>What they know best:</b> pick from the list, such as Engineer, Investor or Security expert, or write your own, such as Food bank manager.</li><li><b>What they look for:</b> filled in for those on the list, and yours to change. If you leave it empty, they go by their own field.</li><li><b>What is judged:</b> <u>Change what is judged</u> takes you to the criteria, and how much each counts.</li></ul>
       <p>If the event's page says who judges, <u>Read it</u> fills this in. If nobody says, an engineer, a designer and a sponsor look at it. In a terminal it's <code>agentos hackathon --jury "2 engineers, a doctor"</code>.</p></div>
-    <div class="close"><h3>What you get</h3><ul><li>Scores on what your event judges, from each of them, and reasons out of their own field.</li><li>What to change first. <u>Have the team do this</u> writes it into the chat. Take out what you don't believe in.</li><li>What each of them would ask you. Prepare an answer to every question.</li></ul>
+    <div class="close"><h3>What you get</h3><ul><li>Scores on what your event judges, from each of them, and reasons out of their own field.</li><li>What to change first. <u>Have the team do this</u> writes it into the chat. Take out what you don't believe in.</li><li>What each of them would ask you. Practise your answers: <a class="at" href="#slides"></a>.</li></ul>
       <p>Ask as soon as there is something to click, then after each run that changed a lot. They look at what is merged so far, so you don't have to wait for the end of a run. Compare a score only with earlier ones from the same judges. The real ones may see it differently.</p></div>
   </div>
   <figure><img src="pictures/judges.jpg" alt="The part Judges: a total score, scores per criterion, and a list of what to do next"></figure>
@@ -678,7 +679,7 @@ agentos team connect kitchen delivery                         <i># they talk dir
   <div class="two" style="grid-template-columns: 1fr 70mm">
     <div class="stack">
       <figure><img src="pictures/practise.jpg" alt="Practising: one sentence in large letters, what to show, and the time left"></figure>
-      <div class="close"><h3>Hand it in</h3><p><u>Hand in</u> shows whether everything is committed, pushed and public, whether the README says how to start it, and whether you rehearsed after the last change. Tick off what the event wants. The pictures of the last rehearsal can be downloaded for the submission.</p></div>
+      <div class="close"><h3>Hand it in</h3><p><u>Hand in</u> shows whether everything is committed, pushed and public, whether the README says how to start it, whether you rehearsed after the last change, whether there is a video, and what breaks the rules. Tick off what the event wants. The pictures of the last rehearsal can be downloaded for the submission.</p></div>
       
     </div>
     <figure><img src="pictures/hand.jpg" alt="The part Hand in: a list of checks, such as committed, on GitHub, public, README"></figure>
@@ -735,7 +736,7 @@ git commit -m "Add the pitch"</pre></div>
     </div>
   </div>
   <div class="close"><h3>A split that works for three</h3>
-    <div class="three"><p><b>One steers.</b> Reads the plan, answers the orchestrator, approves. If everybody steers, the plan changes all the time.</p><p><b>One tries things out.</b> Opens what is merged, collects what is wrong, finds photos and real data.</p><p><b>One presents.</b> Fills in the event, asks the judges, writes the pitch, and practises it from the middle of the event on.</p></div></div>
+    <div class="three"><p><b>One steers.</b> Reads the plan, answers the orchestrator, approves. If everybody steers, the plan changes all the time.</p><p><b>One tries things out.</b> Opens what is merged, collects what is wrong, finds photos and real data.</p><p><b>One presents.</b> Fills in the event, asks the judges, writes the pitch, makes the slides, and practises from the middle of the event on.</p></div></div>
   <div class="two" id="accounts">
     <div class="close"><h3>Everyone on their own accounts</h3><p>By default everything runs on the host's plans. Those run out faster than you think. Teammates with AgentOS and an agent of their own can add theirs:</p>
       <pre>agentos join "the link"</pre><p>On a new computer, <code>agentos connect "the link"</code> also signs them in, step by step. Leave it running.</p></div>
@@ -749,13 +750,13 @@ git commit -m "Add the pitch"</pre></div>
   <div class="two" style="grid-template-columns: 1fr 88mm">
     <div class="stack">
       <div class="close"><h3>Take part from a phone</h3><p>Open the link, or point the camera at the QR code under <u>Share</u>, <u>Take part from a phone</u>. You can do everything there: write, approve, look at the dashboard, send a photo of a sketch.</p>
-        <p>That makes the phone good for the time between: get lunch, and approve the next plan in the queue.</p></div>
+        <p>That makes the phone good for the time between: get lunch, and approve the next plan or practise a judge's question in the queue.</p></div>
       <div class="close"><h3>Bring your own models to it</h3><p>Press <u>Connect my agents</u> on the session's page. Both ways need a link <b>From anywhere</b>.</p>
         <table class="plain"><tr><td style="width: 25mm"><b>You have an API key</b></td><td><u>Use my API keys</u> opens the phone app. Its models change files, the host's computer runs the tests. They work while the app is on your screen.</td></tr>
           <tr><td><b>You have a subscription</b></td><td><u>Open the cloud computer</u> starts one on your own GitHub account, with everything installed. Paste your link there and sign in to Claude, ChatGPT or Grok. GitHub includes some free hours each month. Delete it when you're done, because your logins are on it.</td></tr></table></div>
     </div>
     <div class="stack"><figure><div style="display: grid; grid-template-columns: 1fr 1fr; gap: 3mm"><img src="pictures/phone-run.jpg" alt="A run on a phone"><img src="pictures/phone-keys.jpg" alt="The phone app with a list of services whose API keys it takes"></div><figcaption>The session in a phone's browser, and the phone app, where you add API keys.</figcaption></figure>
-      <div class="close"><h3>The phone app</h3><p>It's a web page, so there's no store: <a class="web" href="https://radinkhalaj.github.io/agentOS/">radinkhalaj.github.io/agentOS</a>. Add it to your home screen, on Android with <u>Install the app</u>, on an iPhone in Safari with <b>Share</b>, then <b>Add to Home Screen</b>.</p><p><u>Notify me</u> then tells you when the plan is ready, or when an orchestrator asks for another agent and how long you have to answer. An iPhone needs iOS 17.4 or later for that, and your keys once more, because the app starts empty there.</p></div></div>
+      <div class="close"><h3>The phone app</h3><p>It's a web page, so there's no store: <a class="web" href="https://radinkhalaj.github.io/agentOS/">radinkhalaj.github.io/agentOS</a>. Add it to your home screen, on Android with <u>Install the app</u>, on an iPhone in Safari with <b>Share</b>, then <b>Add to Home Screen</b>.</p><p><u>Notify me</u> then tells you when the plan is ready, when the autopilot needs you, or when an orchestrator asks for another agent and how long you have to answer. An iPhone needs iOS 17.4 or later for that, and your keys once more, because the app starts empty there.</p></div></div>
   </div>
   <div class="two" id="computers">
     <div class="close"><h3>Your other computers</h3><p>A second computer means more tasks at once, and its own logins. Install AgentOS there and sign in to its agents. If you reach it with <code>ssh</code> without typing a password:</p>
@@ -785,11 +786,11 @@ git commit -m "Add the pitch"</pre></div>
       <tr><td>Someone who always tries it out</td><td><code>qa = "always"</code></td><td>Normally not after a single easy task</td></tr>
       <tr><td>A minimum of tested lines</td><td><code>min_coverage = 60</code></td><td>In percent of the lines a run adds</td></tr>
       <tr><td>Nothing merged without you</td><td><code>approve = "all"</code></td><td>Slow. Better mark only what matters</td></tr>
-      <tr><td>Commands only ever in a container</td><td><code>containers = "always"</code></td><td>Then there are no rehearsals</td></tr>
+      <tr><td>Commands only ever in a container</td><td><code>containers = "always"</code></td><td>Then no rehearsals and no video</td></tr>
       <tr><td>To push without a check</td><td><code>check_pushes = false</code></td><td>Or once: <code>git push --no-verify</code></td></tr></table></div>
   <div class="two">
     <div class="close"><h3>Your computer</h3><p>Agents run commands without asking each time. With <code>autonomy = "guarded"</code>, the default, every tool keeps its own protection. <code>"yolo"</code> switches that off, so use it only in a virtual machine.</p>
-      <p>If Docker or Podman is running, setup, checks and tests run in a container that sees only a copy of the project. The agents' own tools and rehearsals don't.</p></div>
+      <p>If Docker or Podman is running, setup, checks and tests run in a container that sees only a copy of the project. The agents' own tools don't, and neither does your project when you rehearse, show or record it.</p></div>
     <div class="close"><h3>Keys, commits and pushes</h3><ul><li>Put keys in <code>.env</code>. They're never committed, and never sent to teammates' computers. Use keys with a limit.</li><li>Commits are by you, without AI credits. So if the event asks what you used, say it in the README.</li><li>Your computer pushes nothing by itself, unless you switched on pull requests or agreed to it when joining a session. Your own commits are tested and reviewed when you push.</li></ul></div>
   </div>
 </section>
@@ -839,14 +840,15 @@ agentos maintain --every week --day Sunday</pre><p>A team fixes what was found, 
   </div>
 </section>
 <section class="page" id="wrong" data-chapter data-title="When something goes wrong" data-about="What you see, and what to do about it">
-  <header><h1>When something goes wrong</h1><p class="lead">Most of it sorts itself out: another agent takes over, or the task gets a fresh start. This is for the rest.</p></header>
+  <header><h1>When something goes wrong</h1><p class="lead">Most of it sorts itself out. This is for the rest.</p></header>
   <table><tr><th style="width: 62mm">What you see</th><th>What to do</th></tr>
-    <tr><td>An agent stopped because its plan's limit is used up</td><td>Nothing. Another one takes over, and this one is asked again when its limit is back. If there's nobody else, the run waits for that. If it happens all the time, add accounts: <a class="at" href="#accounts"></a>.</td></tr>
+    <tr><td>An agent stopped because its plan's limit is used up</td><td>Nothing. Another one takes over until its limit is back, or the run waits for that. If it happens all the time, add accounts: <a class="at" href="#accounts"></a>.</td></tr>
     <tr><td>An agent isn't logged in</td><td>Sign in with its own tool, or add a key with <code>agentos keys add</code>. Then try <code>agentos doctor --ping</code>.</td></tr>
     <tr><td>A task is sent back again and again</td><td>Read the review. If the task is too big, say what can be left out. If the agent is too weak, click it and choose a stronger model. If the test is wrong, say so.</td></tr>
     <tr><td>“Finished with gaps”</td><td>Read what is missing, then <code>agentos land</code> or <code>agentos resume</code>. See <a class="at" href="#approve"></a>.</td></tr>
     <tr><td>It built the wrong thing</td><td><u>Versions</u>, <u>Go back to this</u>. Then say what you meant, with an example.</td></tr>
     <tr><td>Finished, but not in your branch: “you're on X, but this run started from Y”</td><td>Switch back with <code>git switch Y</code>, then <code>agentos land</code>.</td></tr>
+    <tr><td>The autopilot has stopped</td><td>It says why, under <u>Path</u>. Put that right or take the step yourself, then press <u>Go on</u>.</td></tr>
     <tr><td>Your push is blocked</td><td>The message says what the review found. Have it fixed, or push once without the check: <code>git push --no-verify</code>.</td></tr>
     <tr><td>The window or the computer crashed</td><td>Start AgentOS again in the project. It goes on where it was.</td></tr>
     <tr><td>Teammates can't open the Wi-Fi link</td><td>Allow Python in the Windows firewall for this kind of network. If the venue keeps computers apart, use <u>From anywhere</u>.</td></tr>
@@ -855,7 +857,7 @@ agentos maintain --every week --day Sunday</pre><p>A team fixes what was found, 
     <tr><td>The browser warns about a certificate</td><td>That's expected on Wi-Fi, once for each new link. The fingerprint under <u>Share</u> has to be the same as the one the browser shows.</td></tr>
     <tr><td>A link has stopped working</td><td>Links end with the sharing, also when the connection breaks off or your computer changes to another network. Press <u>Share</u> and send the new one.</td></tr>
     <tr><td>“Permission denied” when you install a new version</td><td>AgentOS is still open. Close its window, run <code>agentos stop</code> in projects that are running, and try again.</td></tr>
-    <tr><td>“Could not resolve host” when you install</td><td>There is no internet, or this network blocks GitHub. Try again on another one.</td></tr>
+    <tr><td>“Could not resolve host”</td><td>This network has no internet or blocks GitHub. Try another one.</td></tr>
     <tr><td>“not inside a git repository”</td><td>Go to your project's folder first, or make a project on the start screen.</td></tr>
     <tr><td>It refuses to start because of your git name</td><td>Set your own: <code>git config --global user.name "Your Name"</code>, and the same with <code>user.email</code>.</td></tr></table>
   <div class="note know"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="M12 11V16.6M12 7.4V7.5"/></svg><b>Find out more</b><p><u>Dashboard</u>, <u>Activity</u> has everything that happened. Choose <u>Problems</u>, or search for the task. If AgentOS itself is wrong, copy those lines and <code>agentos --version</code> into an issue on GitHub. Take out anything private first.</p></div>
@@ -874,7 +876,7 @@ agentos maintain --every week --day Sunday</pre><p>A team fixes what was found, 
 <section class="page" id="commands2">
   <header><h2 class="sub">For the team, events and in between</h2></header>
   <div class="cmds" style="column-fill: auto; height: 249mm">
-    <section><h3>At a hackathon</h3><div><code>agentos hackathon ADDRESS</code><span>Reads the event&#x27;s page</span></div><div><code>agentos hackathon</code><span>Where you are, and what comes next</span></div><div><code>agentos hackathon --ends 18:00 --demo 3</code><span>When it closes, and minutes for the demo</span></div><div><code>agentos hackathon --judged-on &quot;Originality 40&quot;</code><span>What counts, and how much. Separate them with commas</span></div><div><code>agentos hackathon --jury &quot;2 engineers, a doctor&quot;</code><span>Who judges. --jury 5 if you only know how many</span></div><div><code>agentos hackathon ideas</code><span>Suggests some. --build 1 builds the first</span></div><div><code>agentos hackathon judges</code><span>Asks them. --fix does what they said</span></div><div><code>agentos hackathon prizes</code><span>Prizes and rules. --fix puts them right</span></div><div><code>agentos hackathon rehearse</code><span>Goes through the demo. --fix repairs it</span></div><div><code>agentos hackathon show</code><span>Runs the version that went well, on the day</span></div><div><code>agentos hackathon online</code><span>An address for judges, until you stop it</span></div><div><code>agentos hackathon pitch</code><span>Writes it. --again writes a new one</span></div><div><code>agentos hackathon slides</code><span>From the pitch, for a browser and as a PDF</span></div><div><code>agentos hackathon video</code><span>Records the demo, with captions</span></div><div><code>agentos hackathon questions</code><span>Practises what judges may ask</span></div><div><code>agentos hackathon check</code><span>Is it ready to be handed in?</span></div><div><code>agentos hackathon auto</code><span>Takes these steps by itself</span></div><div><code>agentos hackathon over</code><span>From here on a project like any other</span></div></section>
+    <section><h3>At a hackathon</h3><div><code>agentos hackathon ADDRESS</code><span>Reads the event&#x27;s page</span></div><div><code>agentos hackathon</code><span>Where you are, and what comes next</span></div><div><code>agentos hackathon --ends 18:00 --demo 3</code><span>When it closes, and minutes for the demo</span></div><div><code>agentos hackathon --judged-on &quot;Originality 40&quot;</code><span>What counts, and how much. Separate them with commas</span></div><div><code>agentos hackathon --jury &quot;2 engineers, a doctor&quot;</code><span>Who judges. --jury 5 if you only know how many</span></div><div><code>agentos hackathon ideas</code><span>Suggests some. --build 1 builds the first</span></div><div><code>agentos hackathon judges</code><span>Asks them. --fix does what they said</span></div><div><code>agentos hackathon prizes</code><span>Prizes and rules. --fix puts them right</span></div><div><code>agentos hackathon rehearse</code><span>Goes through the demo. --fix repairs it</span></div><div><code>agentos hackathon show</code><span>Runs the version that went well. Or --newest</span></div><div><code>agentos hackathon online</code><span>An address for judges, until you stop it</span></div><div><code>agentos hackathon pitch</code><span>Writes it. --again writes a new one</span></div><div><code>agentos hackathon slides</code><span>From the pitch, for a browser and as a PDF</span></div><div><code>agentos hackathon video</code><span>Records the demo, with captions</span></div><div><code>agentos hackathon questions</code><span>Practises what judges may ask</span></div><div><code>agentos hackathon check</code><span>Is it ready to be handed in?</span></div><div><code>agentos hackathon auto</code><span>Takes these steps by itself</span></div><div><code>agentos hackathon over</code><span>From here on a project like any other</span></div></section>
     <section><h3>The team</h3><div><code>agentos team</code><span>Who is on it, with their IDs</span></div><div><code>agentos team add &quot;Mobile developer&quot; -m grok</code><span>One more. agentos team remove ID: one less</span></div><div><code>agentos team set ID -m opus -e high</code><span>Another model, and more effort. -b for the brief</span></div><div><code>agentos team set orchestrator -m astra</code><span>Someone else leads</span></div><div><code>agentos team add orchestrator --part Backend</code><span>One more of those</span></div><div><code>agentos team lead ID</code><span>It leads the others. Or none</span></div><div><code>agentos team connect ID ID</code><span>These two orchestrators talk directly. Or disconnect</span></div><div><code>agentos team set ID --led-by ID</code><span>Who leads an agent. Two with a comma share it</span></div><div><code>agentos team approve</code><span>Yes to an agent that one asks for. Or decline</span></div><div><code>agentos only astra opus sonnet</code><span>Only these. Also not fable, or all</span></div><div><code>agentos effort opus max</code><span>How hard it thinks. Or an ID, or all usual</span></div></section>
     <section><h3>Results and versions</h3><div><code>agentos ui</code><span>Looks back at the last run</span></div><div><code>agentos graph</code><span>The versions of a run, and which passed</span></div><div><code>agentos rollback</code><span>Back to the last good one, or to one you name</span></div><div><code>agentos land</code><span>Merges a run that finished with gaps</span></div><div><code>agentos checks</code><span>Every check, with the commit it ran on</span></div><div><code>agentos check</code><span>Tests and reviews your own commits</span></div></section>
     <section><h3>With others</h3><div><code>agentos join &quot;the link&quot;</code><span>Your agents take part in their session</span></div><div><code>agentos connect &quot;the link&quot;</code><span>The same, and signs you in first</span></div><div><code>agentos packs</code><span>Saved teams. Then show, add, save or remove</span></div><div><code>agentos community</code><span>What others share. Then add or share</span></div><div><code>agentos export</code><span>Your setup in a file</span></div><div><code>agentos import FILE</code><span>A setup or team from a file or address</span></div></section>
@@ -920,7 +922,7 @@ land = "manual"       <i># then: agentos land</i>
 min_coverage = 60
 
 [sandbox]
-containers = "always" <i># but no rehearsals</i></pre></div>
+containers = "always" <i># no rehearsals, no video</i></pre></div>
   </div>
   <div class="close" id="ownagents"><h3>Your own agents</h3><p>Any model <code>opencode</code> knows, or any program that takes a prompt and edits files, can be on the team. <code>good_at</code> and <code>price</code> are what the orchestrator hands out work by. They're worth changing for the built-in ones too.</p></div>
   <div class="two">

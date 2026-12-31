@@ -11,7 +11,7 @@ each in its own checkout. The orchestrator writes tests for everyone's work, run
 what passes. Then it lands in your branch as commits **by you**.
 
 **[The guide (PDF, 42 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
-the ten habits that save the most time.
+the ten habits that save the most time. If this is your first hackathon, start with [Path](#at-a-hackathon), which has every step with a time.
 
 ![A simulated run: the orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
 
@@ -203,7 +203,8 @@ Building is only half of it. The rest is in **Dashboard**, **Hackathon**, and al
 done and what is next. Or press **Take it from here**: the autopilot takes the steps by itself. It gets ideas and has the best one built, lets the
 judges look and has the team do what they say for as long as that helps, then rehearses, writes the pitch, makes the slides and records the video. You
 still say yes to each plan, and to the commands that run on your computer, and it hands nothing in. It asks models and starts runs without
-asking you each time, so it uses your accounts. You can switch it off at any time.
+asking you each time, so it uses your accounts. You can switch it off at any time. If it needs you, the bell tells you, and so does a
+phone with **Notify me**.
 
 1. **Say what the event asks for.** Paste the address of its page, or its text. AgentOS finds the deadline, what is judged and how much each
    part counts, who judges, the prizes and the rules. You check it, and from then on plans, tests and reviews go by that. Runs end in
@@ -236,8 +237,8 @@ asking you each time, so it uses your accounts. You can switch it off at any tim
    browser. Watch it before you hand it in.
 10. **Practise the questions.** A judge asks what yours may ask. You answer, and hear how it sounded, what would be better, and what they
     would ask next.
-11. **Hand it in.** A list shows whether everything is committed, pushed and public, whether the README says how to start it, and whether
-    you rehearsed since the last change.
+11. **Hand it in.** A list shows whether everything is committed, pushed and public, whether the README says how to start it, whether you
+    rehearsed since the last change, whether there is a video, and what breaks the rules.
 
 The judges are models. They are good at finding what's weak, but a real jury may see it differently. Read the event's rules yourself too: some don't
 allow work from before the start, or want to know which AI tools you used.
@@ -262,7 +263,8 @@ agentos hackathon --jury "2 engineers, a doctor, an investor"
 `--jury 5` is enough if you only know how many there are, and `--jury "Doctor: is it safe for patients"` says what one of them looks for.
 
 After that: `agentos hackathon ideas`, `judges`, `prizes`, `rehearse`, `show`, `online`, `pitch`, `slides`, `video`, `questions` and `check`. `ideas
---build 1` builds the first idea, `judges --fix` does what the judges said, `prizes --fix` puts right what breaks the rules, and `over` makes it a
+--build 1` builds the first idea, `judges --fix` does what the judges said, and `prizes --fix` puts right what breaks the rules. `show` runs the version
+that went well in a rehearsal, or with `--newest` the newest one. `--again` writes a new pitch, or makes the slides or the video anew. `over` makes it a
 project like any other again. `agentos hackathon auto` opens the window with the autopilot switched on.
 
 ### See everything
@@ -473,8 +475,8 @@ It shows the session, and does what you ask for on your keys' accounts:
 - Your phone doesn't push to GitHub, so finished work goes out from the host's computer, unless you're also connected from a computer.
 
 Add it to your home screen to open it like any other app: in Chrome with **Install the app** on its first page, in Safari with **Share >
-Add to Home Screen**. **Notify me** then tells you when the plan is ready, an orchestrator asks for another agent (and how long you have to
-answer) or the project is finished, also while the app is closed. On an iPhone that takes iOS 17.4 or later and the app on the home screen.
+Add to Home Screen**. **Notify me** then tells you when the plan is ready, the autopilot needs you, an orchestrator asks for another agent (and how long
+you have to answer) or the project is finished, also while the app is closed. On an iPhone that takes iOS 17.4 or later and the app on the home screen.
 It starts empty there, so add your keys in that one. In Chrome on Android you can also share a session's link to it.
 
 On the same Wi-Fi the host's computer uses a certificate of its own, and a phone's browser may not let the app connect to it.
@@ -696,6 +698,8 @@ Set `check_pushes = false` to turn it off.
   has written, also for those of earlier work that a follow-up shows to be wrong.
 - **AgentOS or the computer crashes:** start `agentos` again in the project, and it picks the run up where it was. `--fresh` starts
   a new one instead. If something breaks inside AgentOS while it runs, it goes on from the last saved state by itself, twice at most.
+- **The [autopilot](#at-a-hackathon) can't go on:** it says why under **Path** and stops. Put that right or take the step yourself, then press **Go on**. If
+  only the prizes, the slides or the video don't work out, it goes on without them.
 - **A service can't be reached:** it waits and tries again a few times before another model takes over.
 - **The combined check fails at the end:** nothing lands on its own. You decide with `agentos land`, or go back to the last
   version that worked with `agentos rollback`.
@@ -757,9 +761,9 @@ auto mode and sandbox (on Linux the sandbox needs `bubblewrap`; without it Grok 
 commands and the orchestrator's tests itself. If Docker or Podman is running, it does so in a container that sees only the project's
 checkout: no other files, logins or git history. If not, they run directly on your computer, and AgentOS says so at the start. Set
 `containers = "always"` under `[sandbox]` to never allow that. The first run builds the image, which takes a few minutes. The agents'
-own CLIs don't run in the container, and neither does a [rehearsal](#at-a-hackathon), which is meant to be like the demo. You agree to its commands first, and
-with `containers = "always"` there are no rehearsals. You see the setup and check commands before approving, but not the tests or
-any follow-up tasks, which come later.
+own CLIs don't run in the container. Neither does your project when you [rehearse](#at-a-hackathon), show or record it, or put it online, because that is
+meant to be like the demo. You agree to its commands first. With `containers = "always"` none of that is possible, and the autopilot stops there.
+You see the setup and check commands before approving, but not the tests or any follow-up tasks, which come later.
 
 ### Costs
 
@@ -768,7 +772,8 @@ QA adds a call, and a second reviewer adds one each time a task is reviewed. To 
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
 
 [At a hackathon](#at-a-hackathon), getting ideas takes four calls each time, asking the judges one for each of them and one more, and reading the event's page, writing the pitch, looking at the prizes, making the slides, deciding what the video shows and practising a question take one each.
-A rehearsal uses no model, except the first time, to find out how the project is started.
+A rehearsal uses no model, except the first time, to find out how the project is started. The autopilot takes all of these steps, some of them more than
+once, and starts up to nine runs: one to build, up to three for the judges, and up to five for the rules and the rehearsals.
 
 ## Develop
 
