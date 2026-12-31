@@ -4246,47 +4246,51 @@ class ShareTests(Base):
         dash = self.dashboard([])
         with mock.patch("agentos.share.shutil.which", return_value=None):
             self.assertIn("needs cloudflared", dash.share.start("internet")["error"])
-        script = self.tmp / "tunnel.py"
-        script.write_text("import sys, time\nprint('INF Requesting https://api.trycloudflare.com/tunnel', file=sys.stderr)\n"
-                          "print('INF |  https://some-words-here.trycloudflare.com  |', file=sys.stderr)\n"
-                          "print('INF Registered tunnel connection connIndex=0', file=sys.stderr, flush=True)\ntime.sleep(60)\n")
-        broken = self.tmp / "broken.py"
-        broken.write_text("import sys\nprint('failed to request quick Tunnel: no such host', file=sys.stderr)\n")
-        real = subprocess.Popen
-        with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
-             mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(script)], **k)):
-            got = dash.share.start("internet")
-        with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
-             mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(broken)], **k)):
-            other = share.Share(lambda address, tls: dash.serve(address, 0, guests=True, tls=tls))
-            self.assertIn("no such host", other.start("internet")["error"])
-        self.assertTrue(got["team"].startswith("https://some-words-here.trycloudflare.com/#"), got)
-        tunnel = dash.share.tunnel
-        dash.share.stop()
-        self.assertIsNotNone(tunnel.poll())
-        self.assertEqual((dash.share.invites, dash.share.guests), ({}, {}))
+        script, real = self.tmp / "tunnel.py", subprocess.Popen
+        up = "Registered tunnel connection connIndex=0"
+        harmless = "2026/12/31 11:13:53 failed to sufficiently increase receive buffer size (was: 1024 kiB, wanted: 7168 kiB, got: 2048 kiB)."
+        for host, says, wrong in (("some-words-here.trycloudflare.com", up, ""), ("some-words-here.z1.trycloudflare.com", up, ""),  # now and then Cloudflare gives out a longer one
+                                  ("some-words-here.example.com", up, "can't make out its address"),
+                                  ("some-words-here.trycloudflare.com", "failed to request quick Tunnel: no such host", "a phone hotspot. INF failed to request quick Tunnel: no such host")):
+            script.write_text("import sys, time\nprint('INF Requesting https://api.trycloudflare.com/tunnel', file=sys.stderr)\n"
+                              f"print('INF |  https://{host}  |', file=sys.stderr)\nprint('INF {says}\\n{harmless}', file=sys.stderr, flush=True)\n"
+                              + "time.sleep(60)\n" * (says == up))
+            with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
+                 mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(script)], **k)):
+                got = dash.share.start("internet")
+            if wrong:
+                self.assertEqual((got["mode"], got["team"], dash.share.tunnel), ("off", "", None))
+                self.assertIn(wrong, got["error"])
+                self.assertNotIn("receive buffer", got["error"])
+                continue
+            self.assertTrue(got["team"].startswith(f"https://{host}/#"), got)
+            tunnel = dash.share.tunnel
+            dash.share.stop()
+            self.assertIsNotNone(tunnel.poll())
+            self.assertEqual((dash.share.invites, dash.share.guests), ({}, {}))
 
     def test_a_network_that_blocks_udp(self):
         """cloudflared then has to be told to use TCP. By itself it takes minutes to find out."""
         script, ran, real = self.tmp / "tunnel.py", [], subprocess.Popen
         script.write_text("import sys, time\nsay = lambda x: print(x, file=sys.stderr, flush=True)\nsay('INF |  https://some-words.trycloudflare.com  |')\n"
-                          "if 'http2' in sys.argv and 'both' not in sys.argv: say('INF Registered tunnel connection protocol=http2')\n"
-                          "elif 'http2' in sys.argv: say('ERR Unable to establish connection with Cloudflare edge'); sys.exit(1)\n"
+                          "if 'http2' in sys.argv and sys.argv[-1].startswith('http://'): say('INF Registered tunnel connection protocol=http2')\n"
+                          "elif 'http2' in sys.argv: say('2026-12-31T11:13:54Z ERR ' + sys.argv[-1]); sys.exit(1)\n"
                           "else: say('ERR Failed to dial a quic connection error=\"failed to dial to edge with quic: timeout\"')\ntime.sleep(60)\n")
 
         def popen(cmd, **k):
             ran.append(real([sys.executable, str(script), *cmd[1:], *more], **k))
             return ran[-1]
-        for more, mode in (([], "internet"), (["both"], "off")):
+        both, other = "Unable to establish connection with Cloudflare edge", "quick tunnel provisioning failed with status 429"
+        for more, mode in (([], "internet"), ([both], "off"), ([other], "off")):
             dash, start = self.dashboard([]), time.time()
             with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), mock.patch("agentos.share.subprocess.Popen", popen):
                 got = dash.share.start("internet")
             self.assertEqual(got["mode"], mode, got)
             self.assertLess(time.time() - start, 20)
             self.assertIsNotNone(ran[-2].poll())  # the first one doesn't stay behind
+            self.assertEqual(("blocks both ways" in got["error"], got["error"].endswith("".join(more))), (more == [both], True))  # and it blames the network only for what the network does
             dash.share.stop()
             self.assertIsNotNone(ran[-1].poll())
-        self.assertIn("blocks both ways", got["error"])
 
     def test_the_orchestrator_knows_who_is_speaking(self):
         self.replies(plan=[plan(task("a", "SH: sleep 2; echo 1 > a.txt"))], steer=[STEER])
@@ -4379,8 +4383,11 @@ class LinkTests(Base):
             threading.Thread(target=serve, daemon=True).start()
             with mock.patch("agentos.share.socket.create_connection", lambda at, timeout: to.append(at) or real(door.getsockname(), timeout)):
                 for answer, says in (([b"HTTP/1.1 530 \r\n\r\nerror code: 1033"], False), ([b"HTTP/1.1 200 OK\r\n\r\n"], True), ([b"HTTP/1.1 4", b"03 Forbidden\r\n\r\n"], True), ([], None), ([b"what is this"], None)):
-                    self.assertIs(opens("https://some-words.trycloudflare.com"), says, answer)
-        self.assertEqual(({*to}, {*names}), ({("trycloudflare.com", 443)}, {"some-words.trycloudflare.com", "Host: some-words.trycloudflare.com"}))
+                    for host in ("some-words.trycloudflare.com", "some-words.z1.trycloudflare.com"):
+                        del names[:]
+                        self.assertIs(opens(f"https://{host}"), says, answer)
+                        self.assertEqual({*names}, {host, f"Host: {host}"})
+        self.assertEqual({*to}, {("trycloudflare.com", 443)})
         with mock.patch("agentos.share.socket.create_connection", side_effect=TimeoutError):
             self.assertIsNone(opens("https://some-words.trycloudflare.com"))
         self.assertIsNone(opens("nonsense"))

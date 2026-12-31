@@ -73,12 +73,13 @@ def certificate(home: Path) -> tuple[Path, Path, str]:
 def opens(address: str) -> bool | None:
     """Whether an address that Cloudflare has given out leads here by now. None if that can't be found out from here.
 
-    Its name isn't looked up for that, because the answer that there is no such name would be remembered. All these names lead
-    to the same machines, so those are asked, and they know the way here or answer with an error 530."""
+    Its name isn't looked up for that, because the answer that there is no such name would be remembered. All these names, also
+    the longer ones like a.z1.trycloudflare.com, lead to the same machines, so those are asked, and they know the way here or
+    answer with an error 530."""
     host, free = urlsplit(address).hostname or "", ssl.create_default_context()
     free.check_hostname, free.verify_mode = False, ssl.CERT_NONE  # nothing secret is said, and some Macs' Python knows no certificates
     try:
-        with socket.create_connection((host.split(".", 1)[1], 443), 8) as plain, free.wrap_socket(plain, server_hostname=host) as s:
+        with socket.create_connection((".".join(host.split(".")[-2:]), 443), 8) as plain, free.wrap_socket(plain, server_hostname=host) as s:
             s.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: agentos\r\nConnection: close\r\n\r\n".encode())
             said = b""
             while len(said) < 12 and (more := s.recv(99)):
@@ -123,17 +124,17 @@ class Tunnel:
             raise OSError("sharing over the internet needs cloudflared. Install it with: "
                           + ("winget install --id Cloudflare.cloudflared" if system.WINDOWS else "brew install cloudflared")
                           + ", then restart AgentOS from a new terminal")
-        address, why, no_udp = self._try_tunnel(exe, to, *options)
-        if no_udp and not self.over:  # cloudflared would go over to TCP by itself, but only after minutes
+        address, why, blocked = self._try_tunnel(exe, to, *options)
+        if blocked and not self.over:  # cloudflared would go over to TCP by itself, but only after minutes
             self._end_tunnel()
-            address, why, _ = self._try_tunnel(exe, to, *options, "--protocol", "http2")
+            address, why, blocked = self._try_tunnel(exe, to, *options, "--protocol", "http2")
         if not address:
             raise OSError("cloudflared couldn't open a tunnel. " + ("This network blocks both ways it can connect (port 7844, UDP and TCP), so use another one, "
-                          "like a phone hotspot, or share on the same Wi-Fi. " if no_udp else "This network may block it: try a phone hotspot. ") + why[-300:])
+                          "like a phone hotspot, or share on the same Wi-Fi. " if blocked else "This network may block it: try a phone hotspot. ") + why[-300:])
         return address
 
     def _try_tunnel(self, exe: str, to: int | str, *options: str) -> tuple[str, str, bool]:
-        """(address, what went wrong, whether that was the network not letting UDP through)"""
+        """(address, what went wrong, whether that was the network not letting it through)"""
         p = self.tunnel = subprocess.Popen(
             [exe, "tunnel", "--no-autoupdate", *options, "--url", to if isinstance(to, str) else f"http://127.0.0.1:{to}"], stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", **system.Group.SPAWN)
@@ -146,7 +147,7 @@ class Tunnel:
             for line in p.stderr:
                 said.append(line.strip())
                 del said[:-20]
-                if not found and (m := re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)) and "//api." not in m[0]:
+                if not found and (m := re.search(r"https://[a-z0-9.-]+\.trycloudflare\.com", line)) and "//api." not in m[0]:
                     found.append(m[0])
                 if "Registered tunnel connection" in line:  # before that, the address leads nowhere
                     up.append(True)
@@ -154,14 +155,18 @@ class Tunnel:
                 elif "Failed to dial a quic connection" in line and not up:
                     blocked.append(True)
                     ready.set()
+                elif "Unable to establish connection with Cloudflare edge" in line:  # the same over TCP, but it goes on trying
+                    blocked.append(True)
             ready.set()
             p.wait()
             self._lost(p)
         threading.Thread(target=read, daemon=True).start()
         ready.wait(TUNNEL_WAIT)
-        if found and up:
+        if up and not found:
+            raise OSError("cloudflared has opened a tunnel, but AgentOS can't make out its address. Install the newest AgentOS, or share on the same Wi-Fi")
+        if up:
             return found[0], "", False
-        return "", next((x for x in reversed(said) if " ERR " in x or "failed" in x), ""), bool(blocked)
+        return "", next((x for x in reversed(said) if (" ERR " in x or "failed" in x) and "receive buffer" not in x), ""), bool(blocked)  # that one is harmless
 
     def _until_it_opens(self, address: str, tunnel) -> bool:
         """Wait until others can open the address. No if it's gone before that. A new one would have to wait all over again, so this one is kept."""

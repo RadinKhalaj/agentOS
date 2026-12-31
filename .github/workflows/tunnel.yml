@@ -1,0 +1,92 @@
+name: tunnel
+on: workflow_dispatch
+jobs:  # only for a day: Cloudflare's longer addresses, like a-b-c.z1.trycloudflare.com
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - shell: python
+        run: |
+          import secrets, socket, ssl, subprocess
+          no = "nobody-has-this-" + secrets.token_hex(4)
+          for name in ("trycloudflare.com", "z1.trycloudflare.com", "z2.trycloudflare.com", f"{no}.trycloudflare.com", f"{no}.z1.trycloudflare.com", f"{no}.z2.trycloudflare.com"):
+              for kind in ("A", "NS"):
+                  print("$ dig", name, kind, "\n" + subprocess.run(["dig", "+noall", "+comments", "+answer", "+authority", "+time=5", "+tries=1", name, kind, "@1.1.1.1"], capture_output=True, text=True).stdout.strip(), flush=True)
+          free = ssl.create_default_context()
+          for host in (f"{no}.trycloudflare.com", f"{no}.z1.trycloudflare.com", f"{no}.z2.trycloudflare.com"):
+              for where in ("trycloudflare.com", "z1.trycloudflare.com"):
+                  try:
+                      with socket.create_connection((where, 443), 8) as plain, free.wrap_socket(plain, server_hostname=host) as s:
+                          names = [n for _, n in s.getpeercert()["subjectAltName"]]
+                          s.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: agentos\r\nConnection: close\r\n\r\n".encode())
+                          said = b""
+                          while more := s.recv(999):
+                              said += more
+                      print("==", host, "at", where, plain, "certificate for", names, "\n", said[:15], "...", said[-120:], flush=True)
+                  except (OSError, ValueError) as e:
+                      print("==", host, "at", where, type(e).__name__, e, flush=True)
+  longer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - shell: python
+        run: |
+          import http.server, os, subprocess, sys, threading, time, urllib.request
+          sys.path.insert(0, os.getcwd())
+          subprocess.run("curl -sSfL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared && cloudflared --version", shell=True, check=True)
+          from agentos import share
+
+          class Quiet(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, *a):
+                  pass
+          site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+          threading.Thread(target=site.serve_forever, daemon=True).start()
+          real, looks = share.opens, []
+          for n in range(7):
+              t, began = share.Tunnel(), time.time()
+              now = lambda: round(time.time() - began, 1)
+              try:
+                  address = t._open_tunnel(site.server_address[1])
+              except OSError as e:
+                  print(n, "no tunnel:", str(e)[-250:], flush=True)
+                  t._end_tunnel()
+                  break
+              host = address.split("/")[2]
+              print(n, now(), "connected", host, flush=True)
+              if host.count(".") == 2:
+                  t._end_tunnel()
+                  time.sleep(4)
+                  continue
+              print("A LONGER ONE", flush=True)
+
+              def look(address):
+                  found = real(address)
+                  looks.append((now(), found))
+                  return found
+              share.opens = look
+              print("AgentOS says", t._until_it_opens(address, t.tunnel), "at", now(), "after", len(looks), "looks, the last ones:", looks[-16:], flush=True)
+              works, page, known, bad = time.time(), [], {}, 0
+              while time.time() < works + 60:
+                  at = int(time.time() - works)
+                  for name, to in {"usual": [], "1.1.1.1": ["@1.1.1.1"], "8.8.8.8": ["@8.8.8.8"], "9.9.9.9": ["@9.9.9.9"]}.items():
+                      if name not in known and subprocess.run(["dig", "+short", "+time=3", "+tries=1", "A", host, *to], capture_output=True, text=True).stdout.strip():
+                          known[name] = at
+                  bad += real(address) is not True
+                  try:
+                      urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": "agentos"}), timeout=10).read()
+                      page.append((at, "ok"))
+                  except OSError as e:
+                      page.append((at, str(e)[:80]))
+                  time.sleep(2)
+              print("name servers that know it, after how many seconds:", known, "looks that failed after that:", bad)
+              print("pages that failed:", [p for p in page if p[1] != "ok"], "of", len(page), flush=True)
+              t._end_tunnel()
+              break
