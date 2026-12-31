@@ -44,7 +44,7 @@ STEPS = ((120, "features", "No new features from here on", "Finish, fix and poli
          (30, "submit", "Hand it in now", "Most sites let you change it until the end."),
          (10, "last", "Ten minutes left", "What isn't handed in now may not count."))
 FULL = 8 * 3600
-KEEP = {"judged": 30, "rehearsed": 10}
+KEEP = {"judged": 30, "rehearsed": 10, "grilled": 40}
 _lock = threading.RLock()
 _seen: dict[Path, tuple] = {}
 
@@ -200,7 +200,8 @@ def load(root: Path, sure: bool = False) -> dict:
     many = lambda key: [x for x in d.get(key) or [] if isinstance(x, dict)] if isinstance(d.get(key), list) else []
     one = lambda key: d[key] if isinstance(d.get(key), dict) else None
     handed = d.get("handed") if isinstance(d.get("handed"), list) else []
-    return {"event": event, "ideas": one("ideas"), "judged": many("judged"), "start": one("start"), "rehearsed": many("rehearsed"), "kit": one("kit"), "handed": [str(x) for x in handed]}
+    return {"event": event, "ideas": one("ideas"), "judged": many("judged"), "start": one("start"), "rehearsed": many("rehearsed"), "kit": one("kit"), "fit": one("fit"),
+            "deck": one("deck"), "walk": one("walk"), "film": one("film"), "safe": one("safe"), "grilled": many("grilled"), "handed": [str(x) for x in handed]}
 
 
 def update(root: Path, **new) -> dict:
@@ -364,6 +365,21 @@ def tidy_kit(old: dict | None, new: dict) -> dict:
     if not out["title"] or not out["script"]:
         raise ValueError("it needs a title and something to say")
     return out
+
+
+def seconds(kit: dict) -> int:
+    return sum(p["seconds"] for p in kit["script"])
+
+
+def pool(judged: dict | None, kit: dict | None, asked: list[dict]) -> list[dict]:
+    """What to practise with: what the judges asked, then what else they may ask. What was answered already isn't in it."""
+    rows = [{"as": j["as"], "question": q} for j in (judged or {}).get("judges", []) for q in j.get("questions", [])]
+    rows += [{"as": "Judge", "question": q["question"]} for q in (kit or {}).get("asked", [])]
+    left: dict[str, dict] = {}
+    for r in rows:
+        if r["question"] and r["question"] not in {a.get("question") for a in asked}:
+            left.setdefault(r["question"], r)
+    return [*left.values()]
 
 
 def submission(kit: dict) -> str:

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Making the video</title></head><body><script>
+"use strict"
+/* Runs in the browser nobody sees. Draws every picture of the video and sends back what the encoder makes of it. */
+const post = (what, body = "") => fetch(what, { method: "POST", body })
+async function main() {
+  const job = await (await fetch("job")).json(), { width, height, fps } = job, canvas = new OffscreenCanvas(width, height), c = canvas.getContext("2d", { alpha: false }), font = "'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif"
+  let config = null, id = ""
+  for (const [codec, name] of [["vp09.00.31.08", "V_VP9"], ["vp8", "V_VP8"]]) {
+    const x = { codec, width, height, bitrate: 2_500_000, framerate: fps, latencyMode: "quality" }
+    if (window.VideoEncoder && (await VideoEncoder.isConfigSupported(x).catch(() => ({}))).supported) { config = x; id = name; break }
+  }
+  if (!config) throw new Error("it has no encoder for that. A newer Chrome or Edge has one")
+  await post("codec", id)
+  let waiting = [], size = 0, wrong = null
+  const encoder = new VideoEncoder({ error: e => { wrong = e }, output: chunk => {
+    const b = new Uint8Array(9 + chunk.byteLength), v = new DataView(b.buffer); v.setUint32(0, chunk.byteLength); v.setUint32(4, Math.round(chunk.timestamp / 1000)); b[8] = chunk.type === "key" ? 1 : 0; chunk.copyTo(b.subarray(9)); waiting.push(b); size += b.length
+  } })
+  const send = async () => { const b = new Blob(waiting); waiting = []; size = 0; if (b.size) await post("video", b) }
+  /** Words on as many lines as they need, each as wide as they may be. */
+  const wrap = (text, wide) => { const out = [""]; for (const w of text.split(" ")) { const t = (out.at(-1) + " " + w).trim(); if (out.at(-1) && c.measureText(t).width > wide) out.push(w); else out[out.length - 1] = t } return out }
+  const card = () => {
+    c.fillStyle = "#101218"; c.fillRect(0, 0, width, height); c.fillStyle = job.accent; c.beginPath(); c.roundRect(100, 232, 96, 12, 6); c.fill(); c.fillStyle = "#f3f4f7"; c.textBaseline = "alphabetic"; c.textAlign = "left"
+    c.font = `700 76px ${font}`; let y = 340; for (const l of wrap(job.title, width - 200).slice(0, 2)) { c.fillText(l, 100, y); y += 86 }
+    c.fillStyle = "#b9bfcc"; c.font = `400 34px ${font}`; for (const l of wrap(job.tagline, width - 200).slice(0, 3)) { c.fillText(l, 100, y); y += 46 }
+  }
+  const words = text => {
+    c.fillStyle = "#14161c"; c.fillRect(0, height - job.strip, width, job.strip); if (!text) return
+    c.fillStyle = "#ffffff"; c.textAlign = "center"; c.textBaseline = "middle"; let px = 27, lines; do { c.font = `500 ${px}px ${font}`; lines = wrap(text, width - 80) } while (lines.length > 2 && --px > 15)
+    lines.forEach((l, i) => c.fillText(l, width / 2, height - job.strip / 2 + (i - (lines.length - 1) / 2) * px * 1.25))
+  }
+  encoder.configure(config)
+  const all = Math.round(job.seconds * fps), end = job.seconds - job.card; let have = -1, at = -1, image = null
+  for (let n = 0; n < all; n++) {
+    const t = n / fps
+    if (t < job.card || t >= end) card()
+    else {
+      while (at + 1 < job.frames.length && job.frames[at + 1][0] <= t + 1e-3) at++
+      const want = job.frames[Math.max(at, 0)][1]
+      if (want !== have) { const next = await createImageBitmap(await (await fetch(want + ".jpg")).blob()); image?.close(); image = next; have = want }
+      c.fillStyle = "#fff"; c.fillRect(0, 0, width, height); c.drawImage(image, 0, 0, width, height - job.strip); words(job.words.find(w => t >= w[0] && t < w[1])?.[2])
+    }
+    const near = t < job.card ? job.card - t : t < end ? Math.min(t - job.card, end - t) : t - end; if (near < .25) { c.globalAlpha = 1 - near / .25; c.fillStyle = "#101218"; c.fillRect(0, 0, width, height); c.globalAlpha = 1 }
+    const f = new VideoFrame(canvas, { timestamp: Math.round(t * 1e6), duration: Math.round(1e6 / fps) }); encoder.encode(f, { keyFrame: n % (fps * 4) === 0 }); f.close()
+    while (encoder.encodeQueueSize > 6 && !wrong) await new Promise(r => setTimeout(r, 4))
+    if (wrong) throw wrong
+    if (size > 500_000 || n % (fps * 5) === 0) await send()
+  }
+  await encoder.flush(); await send(); await post("done", "1")
+}
+main().catch(e => post("failed", String(e?.message || e)))
+</script></body></html>

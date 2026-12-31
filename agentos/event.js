@@ -1,7 +1,7 @@
 /* The dashboard's Hackathon tab. Loaded after board.js, whose helpers it uses. */
 "use strict"
-const PARTS = { event: "Event", ideas: "Ideas", judges: "Judges", rehearsal: "Rehearsal", pitch: "Pitch", hand: "Hand in" }
-const ev = { part: "", form: {}, shots: {}, edit: "", at: 0 }  // `form` keeps what was typed until it's saved
+const PARTS = { path: "Path", event: "Event", ideas: "Ideas", judges: "Judges", prizes: "Prizes", rehearsal: "Rehearsal", pitch: "Pitch", hand: "Hand in" }
+const ev = { part: "", form: {}, shots: {}, edit: "", at: 0, video: null }  // `form` keeps what was typed until it's saved
 
 /* ---- asking for things ---- */
 async function event_(d) {
@@ -12,7 +12,7 @@ async function event_(d) {
   finally { if (d) board.doing = ""; boardDraw() }
 }
 /** Something is going on that this tab shows. */
-const eventBusy = () => { const d = board.got.hackathon; return !!(d && (d.doing || d.online)) }
+const eventBusy = () => { const d = board.got.hackathon; return !!(d && (d.doing || d.online || d.pilot.on)) }
 const forTeam = text => { boardShut(); $("text").value = text; $("text").focus(); $("text").scrollTop = 0; $("text").dispatchEvent(new Event("input")) }
 /** An input that keeps what was typed when the page is drawn again. */
 function typed(input, key, value, label) {
@@ -33,15 +33,16 @@ const weekday = t => { const d = new Date(t * 1000), today = d.toDateString() ==
 /* ---- the tab ---- */
 function hackathon_() {
   const d = board.got.hackathon; if (!d) return board.wrong ? trouble() : [card("", "", empty("Looking..."))]
-  ev.part ||= d.next.part || "event"
+  ev.part ||= d.told ? "path" : "event"
   const parts = seg("Part", PARTS, ev.part, k => { ev.part = k; $("boardmain").scrollTop = 0; if (k === "hand") event_() }), out = [parts]; parts.classList.add("parts")
   if (d.told) out.push(tiles(standing(d)))
-  if (d.next.part !== ev.part || !d.told) out.push(el("p", "next", el("b", "", "Next: "), d.next.says, " ", d.next.part && d.next.part !== ev.part && button(`Go to ${PARTS[d.next.part]}`, () => { ev.part = d.next.part; board.key = ""; boardDraw(); if (ev.part === "hand") event_() })))
+  if (d.pilot.on && ev.part !== "path") out.push(pilotLine(d))
+  if (ev.part !== "path" && !d.pilot.on && (d.next.part !== ev.part || !d.told)) out.push(el("p", "next", el("b", "", "Next: "), d.next.says, " ", d.next.part && d.next.part !== ev.part && button(`Go to ${PARTS[d.next.part]}`, () => { ev.part = d.next.part; board.key = ""; boardDraw(); if (ev.part === "hand") event_() })))
   if (d.doing) {
     const time = el("i", "", ""); time.dataset.since = d.doing.t; time.textContent = clock_(Math.round(clock() - d.doing.t)); const stop = el("button", "btn", "Stop"); stop.dataset.k = "stopjob"; stop.onclick = () => event_({ op: "stop" })
     out.push(Object.assign(el("div", "doing", el("b", "", d.doing.title[0].toUpperCase() + d.doing.title.slice(1)), time, el("span", "", d.doing.says || "starting"), stop), { role: "status" }))
   } else if (d.trouble) out.push(Object.assign(el("p", "wrong", d.trouble.says), { role: "alert" }))
-  return [...out, ...trouble(), ...{ event: aboutEvent, ideas: someIdeas, judges: theJury, rehearsal: theDemo, pitch: thePitch, hand: handIn }[ev.part](d)]
+  return [...out, ...trouble(), ...{ path: thePath, event: aboutEvent, ideas: someIdeas, judges: theJury, prizes: thePrizes, rehearsal: theDemo, pitch: thePitch, hand: handIn }[ev.part](d)]
 }
 /** A button for what takes a while, and only one of these at a time. */
 const long = (d, text, act, cls) => { const b = button(text, act, cls); b.disabled ||= !!d.doing || !may("chat"); return b }
@@ -49,6 +50,38 @@ function standing(d) {
   const e = d.event, next = d.marks.find(m => m.at > clock()), j = d.judged, r = d.demo, over = d.phase === "over"
   return [e.ends ? [over ? "It closed" : "Time left", over ? weekday(e.ends) : lasts(e.ends - clock()), over ? "" : "until " + weekday(e.ends)] : ["Time left", "?", "say when it ends, under Event"],
     next && [next.title, weekday(next.at), next.text], j && ["The judges", `${Math.round(j.total)} of 100`, j.now ? "for what is there now" : "before the last changes"], r && ["Rehearsal", r.ok ? "Went well" : "Went wrong", r.now ? "with what is there now" : "before the last changes"]].filter(Boolean)
+}
+
+/* ---- the way through it, and the autopilot ---- */
+const goTo = part => { ev.part = part; board.key = ""; $("boardmain").scrollTop = 0; boardDraw(); if (part === "hand") event_() }
+const pilotLine = d => { const off = el("button", "btn", "Switch it off"); off.dataset.k = "pilotoff"; off.disabled = !d.own; off.onclick = () => event_({ op: "auto" }); return Object.assign(el("div", "doing", el("b", "", "Autopilot"), el("span", "", big_(d.pilot.says)), d.pilot.part && button("Show me", () => goTo(d.pilot.part)), off), { role: "status" }) }
+const big_ = text => text && text[0].toUpperCase() + text.slice(1)
+function thePath(d) {
+  const p = d.pilot, over = d.phase === "over", done = d.path.filter(s => s.state === "done").length
+  const row = s => { const go = button(s.state === "done" ? "Look" : "Go there", () => goTo(s.part), s.state === "now" ? "btn go" : "btn"); go.dataset.k = "go" + s.key
+    const when = s.state === "done" ? "" : s.by ? `by ${weekday(s.by)}` : "", li = el("li", { now: "upnext" }[s.state] || s.state, el("div", "", el("b", "", s.title), s.free && el("em", "", "if you like"), el("small", "", s.says)), el("i", "", s.state === "late" ? `should be done, ${when}` : when), go)
+    li.setAttribute("aria-label", `${s.title}: ${{ done: "done", now: "next", late: "late" }[s.state] || "later"}`); return li }
+  const log = p.log.length > 0 && el("details", "", el("summary", "", "What it has done"), el("ul", "plain", ...p.log.map(x => el("li", "", `${at_(x.t)}  ${x.says}`))))
+  const pilot = card("Autopilot", p.on ? "is on" : "", p.on ? el("p", "", el("b", "", big_(p.says))) : p.says && el("p", "hold", p.says),
+    !p.on && el("p", "", "It takes the steps below one after the other: it gets ideas and has the best one built, lets the judges look and has the team do what they say, for as long as that helps, then rehearses, writes the pitch, makes the slides and records the video."),
+    el("p", "facts", "You still say yes to each plan and to the commands that run on your computer. It hands nothing in, and it uses your accounts, like everything here. You can switch it off or say something in the chat at any time."), log,
+    d.own ? el("div", "acts", p.on && p.part && button("Show me", () => goTo(p.part), "btn go"), p.on ? button("Switch it off", () => event_({ op: "auto" })) : Object.assign(button(p.log.length ? "Go on" : "Take it from here", () => event_({ op: "auto", on: true }), "btn go"), { disabled: !!board.doing || over || !p.can })) : el("p", "facts", "Only the host can switch it on or off."))
+  return [pilot, card("Your way through it", `${done} of ${d.path.length} done`, el("ol", "path", ...d.path.map(row)), !d.event.ends && el("p", "facts", "Say under Event when it ends, and every step gets a time."))]
+}
+
+/* ---- what can be won, and what is allowed ---- */
+function thePrizes(d) {
+  const f = d.fit, e = d.event, known = e.prizes.length || e.rules || e.submit.length || e.ai
+  const out = [card("Prizes and rules", f ? [`looked at ${day(f.t)}`, !f.now && "the project has changed since"].filter(Boolean).join(", ") : "", el("p", "", "A model compares the project with every prize and every rule. A small prize from a sponsor often has few teams after it, and a broken rule can cost you all of them."),
+    f?.says && el("p", "", el("b", "", f.says)), !known && el("p", "facts", "Say under Event first which prizes and rules there are."),
+    el("div", "acts", known ? long(d, f ? "Look again" : "Look at them", () => event_({ op: "fit" }), f ? "btn" : "btn go") : button("Go to Event", () => goTo("event"), "btn go")))]
+  if (!f) return out
+  const REACH = { close: "Within reach", possible: "Possible", far: "Too far" }, STATE = { met: ["good", "OK"], broken: ["bad", "Broken"], open: ["unknown", "See to it"] }
+  if (f.chances.length) out.push(el("div", "cols", ...f.chances.map(c => card(c.prize, REACH[c.reach], c.has && el("p", "", "+ " + c.has), c.needs && el("p", "", "− " + c.needs), !c.has && !c.needs && el("p", "facts", "It would have to become another project."), c.minutes > 0 && el("p", "facts", `about ${c.minutes} min`),
+    c.needs && may("chat") && el("div", "acts", button("Have the team do this", () => forTeam(`We want to win this prize too: ${c.prize}. Do this, and keep everything working that works now:\n\n${c.needs}`)))))))
+  if (f.demands.length) out.push(card("The rules, and what they want", "", el("ul", "checks", ...f.demands.map(x => el("li", STATE[x.state][0], el("b", "", x.what), el("i", "", STATE[x.state][1]), el("span", "", x.why)))),
+    f.goal && may("chat") && el("div", "acts", button("Have the team put this right", () => forTeam(f.goal), "btn go")), el("p", "facts", "This is what a model makes of it. Read the rules yourself too, and ask the organizers if you aren't sure.")))
+  return out
 }
 
 /* ---- who judges ---- */
@@ -156,10 +189,10 @@ function theDemo(d) {
     const save = async () => { const ok = await event_({ op: "start", start: Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.value]).concat([["needs", s?.needs || []]])) }); if (ok) { ev.edit = ""; forget("start.") } return ok }
     out.push(card("Rehearse the demo", "", about, el("div", "acts", long(d, "Find out how it starts", async () => { forget("start."); ev.edit = ""; await event_({ op: "how" }) }, "btn go")), el("h3", "", "Or say it yourself"),
       el("div", "lines", row_("Set it up", f.setup, "What has to run once. Can be empty."), row_("Start it", f.start), row_("Opens at", f.address, "Leave it empty if it isn't a web page, but a command that shows something."), row_("Pages to look at", f.pages, "One per line, the first one first")),
-      el("div", "acts", long(d, "Save and rehearse", async () => { if (await save()) await event_({ op: "rehearse" }) }), s && button("Cancel", () => { ev.edit = ""; forget("start."); board.key = ""; boardDraw() }))))
+      el("div", "acts", long(d, "Save and rehearse", async () => { if (await save() && !d.pilot.on) await event_({ op: "rehearse" }) }), s && button("Cancel", () => { ev.edit = ""; forget("start."); board.key = ""; boardDraw() }))))
   } else if (!s) out.push(card("Rehearse the demo", "", about, el("p", "facts", "The host has to say first how the project is started, because that runs on their computer.")))
   else {
-    const go = long(d, s.ok ? r ? "Rehearse again" : "Rehearse" : "Run this", async () => { if (s.ok || await event_({ op: "start", start: s })) await event_({ op: "rehearse" }) }, "btn go"); go.disabled ||= !s.ok && !d.own
+    const go = long(d, s.ok ? r ? "Rehearse again" : "Rehearse" : "Run this", async () => { if (s.ok || await event_({ op: "start", start: s }) && !d.pilot.on) await event_({ op: "rehearse" }) }, "btn go"); go.disabled ||= !s.ok && !d.own
     out.push(card("Rehearse the demo", r ? `last ${day(r.t)}` : "", !r && about, known, s.needs.length > 0 && el("p", "", `It needs: ${s.needs.join("; ")}`), !s.ok && el("p", "hold", d.own ? "A model found these commands in the project. They run on this computer and not in a container, so have a look at them first." : "The host has to look at these commands first."),
       el("div", "acts", go, d.own && button("Change the commands", () => { ev.edit = "start"; board.key = ""; boardDraw() }))))
   }
@@ -169,12 +202,93 @@ function theDemo(d) {
       r.shots.length ? card("What a judge sees", "", el("div", "shots", ...r.shots.map(x => picture(r.id, x)))) : null))
   }
   if (s?.ok || on) {
-    const off = text => d.own && button(text, () => event_({ op: "offline" }))
-    out.push(card("Put it online", "", el("p", "", `The project runs on ${d.own ? "this" : "the host's"} computer, at an address anyone can open. For judges who want to try it themselves. It's gone when ${d.own ? "you stop it or close" : "the host stops it or closes"} AgentOS.`),
-      !on ? d.own ? el("div", "acts", button("Put it online", () => event_({ op: "online" }))) : el("p", "facts", "Only the host can do this.")
-        : !on.url ? el("div", "acts", el("span", "facts", on.says ? on.says[0].toUpperCase() + on.says.slice(1) : "Starting"), off("Stop"))
-          : el("div", "online", on.qr && code(on.qr), el("div", "", Object.assign(el("a", "", on.url), { href: on.url, target: "_blank", rel: "noopener noreferrer" }), el("p", "facts", "Judges can point their phone's camera at the code."), el("div", "acts", button("Copy the link", b => copy(on.url, b)), off("Take it off"))))))
+    const off = text => d.own && button(text, () => event_({ op: "offline" })), mine = on?.what === "show", public_ = on && !mine, wait = () => el("div", "acts", el("span", "facts", big_(on.says) || "Starting"), off("Stop"))
+    const link = () => Object.assign(el("a", "", on.url), { href: on.url, target: "_blank", rel: "noopener noreferrer" })
+    const which = d.safe && !d.safe.now
+    out.push(el("div", "cols", card("Show it on the day", "", el("p", "", `Starts the project on ${d.own ? "this" : "the host's"} computer in a folder of its own, and keeps it running. Whatever the team changes meanwhile, what you show stays as it is.`),
+      d.safe && el("p", "facts", which ? `The project has changed since the last rehearsal that went well, ${day(d.safe.t)}. That version is kept, and it's the safe one to show.` : `What is there now went well in the rehearsal, ${day(d.safe.t)}.`), !d.safe && el("p", "facts", "Rehearse first. A version that went well there is kept, whatever happens to the project after it."),
+      !mine ? d.own ? el("div", "acts", ...[Object.assign(button(which ? "Start the safe version" : "Start it", () => event_({ op: "show", safe: !!d.safe }), d.safe ? "btn go" : "btn"), { disabled: !!on || !!board.doing }), which && Object.assign(button("Start the newest one", () => event_({ op: "show" })), { disabled: !!on || !!board.doing })].filter(Boolean)) : el("p", "facts", "Only the host can do this.")
+        : !on.url ? wait() : el("div", "", el("p", "", "It's ready at ", d.own ? link() : on.url), el("div", "acts", off("Stop it")))),
+    card("Put it online", "", el("p", "", `The project runs on ${d.own ? "this" : "the host's"} computer, at an address anyone can open. For judges who want to try it themselves. It's gone when ${d.own ? "you stop it or close" : "the host stops it or closes"} AgentOS.`),
+      !public_ ? d.own ? el("div", "acts", Object.assign(button("Put it online", () => event_({ op: "online" })), { disabled: !!on || !!board.doing })) : el("p", "facts", "Only the host can do this.")
+        : !on.url ? wait()
+          : el("div", "online", on.qr && code(on.qr), el("div", "", link(), el("p", "facts", "Judges can point their phone's camera at the code."), el("div", "acts", button("Copy the link", b => copy(on.url, b)), off("Take it off")))))))
+    out.push(theVideo(d))
   }
+  return out
+}
+
+/* ---- the video ---- */
+/** Something AgentOS has made, as an address in this page. */
+async function made(what) { const r = await fetch("/api/made?what=" + what, { headers: { "X-Token": token } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "it couldn't be loaded"); return URL.createObjectURL(await r.blob()) }
+async function fetched(what, use) { board.wrong = ""; try { await use(await made(what)) } catch (e) { board.wrong = `That didn't work: ${e.message}`; board.key = ""; boardDraw() } }
+const load_ = (url, name) => { const a = el("a"); a.href = url; a.download = name; a.click() }
+const named = (d, end) => (line(d.kit?.title || "demo", 40).toLowerCase().replace(/[^\p{L}\d]+/gu, "-").replace(/^-|-$/g, "") || "demo") + end
+function theVideo(d) {
+  const f = d.film, web = !!d.start?.address, room = el("div", "video"), hear = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder)
+  if (f && ev.video?.file !== f.file) {
+    const v = el("video"), one = { file: f.file, node: v }; v.controls = true; v.playsInline = true; v.preload = "metadata"; v.setAttribute("aria-label", "The video of the demo")
+    if (ev.video) URL.revokeObjectURL(ev.video.node.src); ev.video = one; made("video").then(url => { v.src = url }, () => { if (ev.video === one) ev.video = null; v.replaceWith(empty("The video couldn't be loaded.")) })
+  }
+  if (f) room.append(ev.video.node)
+  return card("The video", f ? `${clock_(f.seconds)}, recorded ${day(f.t)}` : "", el("p", "", "AgentOS goes through the project in a browser and does what the pitch says, with the words as captions. For events that ask for a video, and for the stage, if the demo fails there."),
+    f && !f.now && el("p", "facts", "The project or the pitch has changed since."), f && room, f?.missed.length > 0 && el("details", "", el("summary", "", `${f.missed.length} thing${f.missed.length > 1 ? "s" : ""} didn't work while recording`), el("ul", "plain", ...f.missed.map(m => el("li", "", m))), el("p", "facts", "Record it again, and it's done another way.")),
+    !d.kit ? el("p", "facts", "Write the pitch first, because the video follows it.") : !web ? el("p", "facts", "This project doesn't open in a browser, so record your screen yourself.") : null,
+    f && hear && el("p", "facts", "It has no sound. Speak over it if you like: you see the words and the video, and say them."),
+    el("div", "acts", f && hear && button("Speak over it", () => fetched("video", url => speak(d, url)), "btn go"), f && button("Download it", () => fetched("video", url => load_(url, named(d, ".webm")))), d.kit && web && (d.own ? long(d, f ? "Record it again" : "Record it", () => event_({ op: "film", again: !!f }), f ? "btn" : "btn go") : el("span", "facts", "Only the host can record it."))))
+}
+/** The video runs, the user talks, and both together become a new file. Nothing of it leaves this browser. */
+function speak(d, url) {
+  const box = el("dialog", "stage voice"), v = el("video"), say = el("p", "say"), info = el("p", "facts", "Press Start and read along. Your browser asks for the microphone first."), go = el("button", "btn go", "Start"), end = el("button", "btn last", "Close"), get = el("a", "btn go", "Download it")
+  const card_ = 2.5, whole = d.kit.script.reduce((s, p) => s + p.seconds, 0); let mic = null, rec = null, out = "", loop = 0, over = false
+  v.src = url; v.muted = true; v.playsInline = true; get.hidden = true; say.textContent = d.kit.script[0].say
+  const quit = () => { over = true; cancelAnimationFrame(loop); if (rec?.state === "recording") rec.stop(); mic?.getTracks().forEach(t => t.stop()); mic = null }
+  const part = () => { const share = Math.max(whole - 2 * card_, whole * .6) / whole; let at = card_; for (const p of d.kit.script) { at += p.seconds * share; if (v.currentTime < at) return p.say } return d.kit.script.at(-1).say }
+  go.onclick = async () => {
+    if (rec?.state === "recording") { v.pause(); rec.stop(); return }
+    go.disabled = true; get.hidden = true
+    try { mic ||= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }) } catch { info.textContent = "There is no microphone, or this page may not use it. Your browser's settings for this page say which."; go.disabled = false; return }
+    if (over) return mic.getTracks().forEach(t => t.stop())
+    v.currentTime = 0; await v.play()
+    const paint = el("canvas"), c = paint.getContext("2d"), draw_ = () => { c.drawImage(v, 0, 0, paint.width, paint.height); const p = part(); if (say.textContent !== p) say.textContent = p; loop = requestAnimationFrame(draw_) }; paint.width = v.videoWidth; paint.height = v.videoHeight; draw_()
+    const type = ["video/mp4;codecs=avc1,mp4a.40.2", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(t => MediaRecorder.isTypeSupported(t)), bits = []
+    rec = new MediaRecorder(new MediaStream([...paint.captureStream(30).getVideoTracks(), ...mic.getAudioTracks()]), { mimeType: type, videoBitsPerSecond: 4e6 })
+    rec.ondataavailable = e => { if (e.data.size) bits.push(e.data) }
+    rec.onstop = () => { cancelAnimationFrame(loop); if (over) return; if (out) URL.revokeObjectURL(out); out = URL.createObjectURL(new Blob(bits, { type: type.split(";")[0] })); v.srcObject = null; v.src = out; v.muted = false; v.controls = true; get.href = out; get.download = named(d, type.includes("mp4") ? "-with-voice.mp4" : "-with-voice.webm"); get.hidden = false; go.textContent = "Try again"; info.textContent = "Done. Listen to it, download it, or try again. It's only in this window until you download it." }
+    v.onended = () => rec.state === "recording" && rec.stop(); rec.start(1000); go.textContent = "Stop"; go.disabled = false; info.textContent = "Recording. It stops by itself at the end."
+  }
+  const again = go.onclick; go.onclick = () => { if (v.src !== url && rec?.state !== "recording") { v.controls = false; v.muted = true; v.src = url; v.onloadeddata = () => { v.onloadeddata = null; again() } } else again() }
+  end.onclick = () => box.close(); box.onclose = () => { quit(); box.remove() }; box.setAttribute("aria-label", "Speak over the video"); box.append(v, say, el("div", "acts", go, get, end), info); document.body.append(box); box.showModal(); go.focus()
+}
+
+/* ---- the slides ---- */
+function theSlides(d) {
+  const k = d.deck, editing = ev.edit === "deck" && k, KIND = { title: "Title", words: "Words", picture: "Picture", demo: "To the demo", end: "End" }, LOOK = { light: "Light", dark: "Dark", colour: "In colour" }, shut_ = () => { ev.edit = ""; forget("deck."); board.key = ""; boardDraw() }
+  const open_ = () => { const w = window.open("", "_blank"); fetched("slides", url => { if (w) w.location = url; else load_(url, "slides.html") }).then(() => board.wrong && w?.close()) }
+  if (editing) {
+    const rows = ev.form["deck.rows"] ||= k.slides.map(s => ({ ...s, points: s.points.join("\n") })), again = () => { board.key = ""; boardDraw() }, move = (n, to) => { rows.splice(to, 0, ...rows.splice(n, 1)); again() }
+    const put = (x, r, key, n, label) => { x.value = r[key]; x.dataset.k = `deck.${n}.${key}`; x.setAttribute("aria-label", `Slide ${n + 1}: ${label}`); x.oninput = () => { r[key] = x.value }; return x }, small = (text, title, act, off) => { const b = el("button", "btn", text); b.title = title; b.setAttribute("aria-label", title); b.disabled = !!off; b.onclick = act; return b }
+    const shots = d.demo && d.demo.id === k.run ? d.demo.shots : []
+    const slide = (r, n) => { const kind = el("select"), pic = el("select"), points = el("textarea"), say = el("textarea"), title = el("input"); points.rows = 3; say.rows = 2; kind.append(...Object.entries(KIND).map(([v, t]) => new Option(t, v))); pic.append(new Option("No picture", ""), ...shots.map(s => new Option(line(s.shows, 40), s.file))); if (r.picture && !shots.some(s => s.file === r.picture)) pic.append(new Option("The picture it has", r.picture))
+      return el("div", "lines", el("h3", "", `Slide ${n + 1}`, small("↑", `Move slide ${n + 1} up`, () => move(n, n - 1), !n), small("↓", `Move slide ${n + 1} down`, () => move(n, n + 1), n === rows.length - 1), small("×", `Take slide ${n + 1} out`, () => { rows.splice(n, 1); again() }, rows.length < 2)),
+        row_("Title", put(title, r, "title", n, "title")), row_("Points", put(points, r, "points", n, "points"), "One per line, or none"), row_("Kind", put(kind, r, "kind", n, "kind")), (shots.length > 0 || r.picture) && row_("Picture", put(pic, r, "picture", n, "picture")), row_("Say", put(say, r, "say", n, "what is said"), "Only you see this")) }
+    const accent = text_("deck.accent", k.accent, "Colour", "", "color")
+    return card("Change the slides", "", el("div", "lines", row_("Colour", accent)), ...rows.map(slide), el("div", "acts", button("Save", async () => { if (await event_({ op: "keepdeck", deck: { accent: accent.value, slides: rows } })) shut_() }, "btn go"), button("Add a slide", () => { rows.push({ kind: "words", title: "", points: "", picture: "", say: "" }); again() }), button("Cancel", shut_)))
+  }
+  const look = k && el("select"); if (k) { look.append(...d.looks.map(x => new Option(LOOK[x], x))); look.value = k.look; look.dataset.k = "look"; look.disabled = !may("chat") || !!board.doing; look.onchange = () => event_({ op: "keepdeck", deck: { look: look.value, slides: k.slides } }) }
+  return card("The slides", k ? `${k.slides.length}, made ${day(k.t)}` : "", el("p", "", k ? "One file that needs no network and no other program. The arrow keys turn the pages, F fills the screen, and S opens a second window with what to say and a clock." : "A few slides around the demo, made from the pitch, with pictures from your rehearsal."), k && !k.now && el("p", "facts", "The pitch has changed since."),
+    k && el("ol", "deck", ...k.slides.map(s => el("li", s.kind, el("b", "", s.title || "A picture"), s.points.length > 0 && el("small", "", s.points.join(" / "))))), k && el("div", "acts", field("Look", look)),
+    el("div", "acts", k && button("Open them", open_, "btn go"), k && button("As a PDF", () => fetched("pdf", url => load_(url, named(d, "-slides.pdf")))), k && button("As one file", () => fetched("slides", url => load_(url, named(d, "-slides.html")))), k && may("chat") && button("Change them", () => { ev.edit = "deck"; board.key = ""; boardDraw() }), long(d, k ? "Make them again" : "Make the slides", () => (!k || confirm("Make them again? What you changed in them is lost.")) && event_({ op: "deck" }), k ? "btn" : "btn go")))
+}
+
+/* ---- practising the questions ---- */
+function theQuestions(d) {
+  const last = d.grilled.at(-1), next = ev.form["ask.now"] || (last?.follow && !d.grilled.some(g => g.question === last.follow) ? { as: last.as, question: last.follow } : d.asks[0]), said = area("ask.said", "", "Your answer", 4, "What you would say. On a phone, dictate it."), busy = d.doing?.what === "grill"
+  const out = card("Practise what they may ask", d.grilled.length ? `${(d.grilled.reduce((s, g) => s + g.points, 0) / d.grilled.length).toFixed(1)} of 10 on average, over ${d.grilled.length}` : "", el("p", "", "A judge asks, you answer as you would on stage, in half a minute. Then you hear how it sounded, and what would be better."))
+  if (busy) out.append(el("p", "facts", "The judge thinks about your answer."))
+  else if (!next) out.append(el("p", "facts", "There are no questions left. More come when you ask the judges again."))
+  else out.append(el("blockquote", "ask", el("small", "", next.as), next.question), said, el("div", "acts", long(d, "Answer", async () => { if (!said.value.trim()) return said.focus(); if (await event_({ op: "grill", as: next.as, question: next.question, text: said.value })) { forget("ask."); board.key = ""; boardDraw() } }, "btn go"), d.asks.length > 1 && button("Another question", () => { const n = d.asks.findIndex(q => q.question === next.question); ev.form["ask.now"] = d.asks[(n + 1) % d.asks.length]; board.key = ""; boardDraw() })))
+  if (d.grilled.length) out.append(...[...d.grilled].reverse().map((g, n) => { const x = el("details", "asked", el("summary", "", `${g.points} of 10: `, g.question), el("p", "", "You: " + g.answer), g.good && el("p", "", "+ " + g.good), g.improve && el("p", "", "− " + g.improve), g.example && el("p", "", "For example: " + g.example)); x.open = !n; return x }))
   return out
 }
 
@@ -184,6 +298,7 @@ function thePitch(d) {
     k && el("p", "facts", `${k.now ? "" : "The project has changed since. "}Both are kept on ${d.own ? "this" : "the host's"} computer, as pitch.md and submission.md in the project's folder .agentos. Git ignores that folder, so they aren't in your repository.`), el("div", "acts", k && button("Practise", () => practise(k), "btn go"), long(d, k ? "Write it again" : "Write it", () => (!k || confirm("Write it again? What you changed in it is lost.")) && event_({ op: "kit" }), k ? "btn" : "btn go")))]
   if (!k) return out
   if (k.missing.length) out.push(card("Only you can fill this in", "", el("ul", "plain", ...k.missing.map(m => el("li", "", m)))))
+  if (ev.edit === "deck" && d.deck) return [theSlides(d)]
   let at = 0; const editing = ev.edit === "kit", total = k.script.reduce((s, p) => s + p.seconds, 0)
   if (editing) {
     const title = text_("kit.title", k.title, "Title"), tag = text_("kit.tagline", k.tagline, "In one line"), story = area("kit.story", k.story, "The text", 12), backup = area("kit.backup", k.backup, "If something fails", 2)
@@ -198,6 +313,7 @@ function thePitch(d) {
       el("div", "acts", may("chat") && button("Change it", () => { ev.edit = "kit"; board.key = ""; boardDraw() }), button("Copy the script", b => copy(k.pitch, b)))),
     card("What to hand in", k.title, k.tagline && el("p", "", el("b", "", k.tagline)), el("div", "story", ...paragraphs(k.story)), k.built_with.length > 0 && el("p", "facts", "Built with " + k.built_with.join(", ")),
       el("div", "acts", button("Copy the text", b => copy(k.submission, b)), button("Download it", () => save_("submission.md", k.submission))))))
+  out.push(el("div", "cols", theSlides(d), theQuestions(d)))
   if (k.asked.length) out.push(card("What they may ask", "think of your answer first, then open theirs", ...k.asked.map(q => el("details", "asked", el("summary", "", q.question), el("p", "", q.answer)))))
   return out
 }

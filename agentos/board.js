@@ -60,7 +60,7 @@ function bell() {
   $("news").dataset.for = key
   $("news").replaceChildren(...news.length ? news.slice(-100).reverse().map(e => {
     const b = el("button", (LEVEL[e.tell[0]] || "") + (e.n > board.old ? " new" : ""), el("b", "", e.tell[1]), el("time", "", at_(e.t)), body(e) && el("span", "", line(body(e), 260)))
-    b.onclick = () => { ring(false); if (e.ask && question(e.ask)) return; const t = task(e.task); if (t && !(S.asks || []).some(a => a.task === e.task)) { boardShut(); open(t.owner || "lead", t.id) } }; return b
+    b.onclick = () => { ring(false); if (e.ask && question(e.ask)) return; const t = task(e.task); if (t && !(S.asks || []).some(a => a.task === e.task)) { boardShut(); openOne(t.owner || "lead", t.id) } }; return b
   }) : [el("p", "", "Nothing yet. You'll find it here when something needs you, fails or is finished.")])
 }
 const canRing = () => "Notification" in window && Notification.permission === "granted"
@@ -104,6 +104,7 @@ function boardDraw() {
   const main = $("boardmain"), facts = JSON.stringify([board.tab, S.id, S.status, S.tasks, S.team, S.usage, S.critical, S.asks, S.hold, S.landed, live, connected, main.clientWidth, S.integration?.tests, ...ASKED.includes(board.tab) ? [board.got[board.tab], board.doing, board.wrong, board.others, board.note, board.every, lobby?.team] : []])
   const tick = board.tab === "hackathon" ? Math.floor(Date.now() / 60000) : S.ended || ["models", "cost", "tasks", ...HOSTS].includes(board.tab) ? 0 : Math.floor(Date.now() / 3000)
   if (facts === board.key && (tick === board.tick || !$("tip").hidden || main.contains(document.activeElement))) return  // don't pull anything away from under someone
+  if (board.key && [...main.querySelectorAll("video")].some(v => !v.paused)) return  // it would stop
   if (board.key && board.tab === "hackathon" && main.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea")) return  // least of all while they are typing
   board.key = facts; board.tick = tick
   const focus = main.contains(document.activeElement) && document.activeElement.closest("[data-k]")?.dataset.k, top = main.scrollTop, sides = [...main.querySelectorAll("#graph, .lanes, .wide-table")].map(x => [x.scrollLeft, x.scrollWidth - x.clientWidth - x.scrollLeft < 4])
@@ -127,7 +128,7 @@ function overview() {
       el("i", "", talk ? "talking" : t ? `${doing(t)}, ${span(now() - (t.phases?.at(-1)?.[1] || t.spans.at(-1)?.start || now()))}` : next ? "waiting" : mine.length ? mine.every(t => t.status === "done") ? "merged" : "stopped" : "free"),
       el("span", "", talk ? "about " + line(talk.topic, 90) : t ? t.title + (t.status === "running" && last ? ": " + line(last.text, 90) : "") : next ? "next: " + next.title : mine.map(t => t.title).join(", ") || "no work yet"))
     if (talk) b.style.setProperty("--tone", "var(--chat)")
-    b.dataset.k = "who" + m.id; b.onclick = () => { boardShut(); open(m.id) }; return b
+    b.dataset.k = "who" + m.id; b.onclick = () => { boardShut(); openOne(m.id) }; return b
   }
   const latest = events.filter(e => e.tell && e.tell[0] !== "reply").slice(-7).reverse()
   return [tiles([["Merged", `${done.length} of ${T.length}`, busy.length ? `${busy.length} in progress` : S.ended ? SAYS[S.status] : "none in progress"],
@@ -135,7 +136,7 @@ function overview() {
     ["Test cases passing", cases.length ? `${good} of ${cases.length}` : "–", "written by the orchestrator"],
     S.deadline && !S.ended ? ["Time left", span(S.deadline - now()), `${span(now() - S.created)} so far`] : [S.ended ? "Took" : "Running for", span(now() - S.created), `since ${at_(S.created)}`],
     ["Tokens", amount(S.tokens), S.cost ? money(S.cost) + " reported" : "no cost reported"]]),
-  el("div", "cols", card("The team", "", ...crew().map(row)), el("div", "", card("Activity", "", pulse()), el("div", "", "\u00a0"), card("Latest", "", ...latest.length ? latest.map(e => { const t = task(e.task), b = el(t ? "button" : "div", "who " + LEVEL[e.tell[0]], el("b", "", e.tell[1]), el("i", "", at_(e.t))); if (t) b.onclick = () => { boardShut(); open(t.owner || "lead", t.id) }; return b }) : [empty("Nothing notable yet.")])))]
+  el("div", "cols", card("The team", "", ...crew().map(row)), el("div", "", card("Activity", "", pulse()), el("div", "", "\u00a0"), card("Latest", "", ...latest.length ? latest.map(e => { const t = task(e.task), b = el(t ? "button" : "div", "who " + LEVEL[e.tell[0]], el("b", "", e.tell[1]), el("i", "", at_(e.t))); if (t) b.onclick = () => { boardShut(); openOne(t.owner || "lead", t.id) }; return b }) : [empty("Nothing notable yet.")])))]
 }
 const STEPS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 43200, 86400]
 /** Steps the agents take, over the whole run. */
@@ -178,7 +179,7 @@ function graph() {
   return [card("What needs what", "from left to right", g, el("p", "", ""), key), one ? detail(one) : card("", "", empty("Choose a task to see what it needs and what is waiting for it."), live && !S.ended && may("approve") && S.status !== "idle" && holdAll())]
 }
 function detail(t) {
-  const go = el("button", "btn", "Open"), used = (S.usage || []).filter(u => u.task === t.id), names = ids => ids.map(i => task(i)?.title || i).join(", "), waits = S.tasks.filter(o => o.depends_on.includes(t.id)).map(o => o.id); go.onclick = () => { boardShut(); open(t.owner, t.id) }
+  const go = el("button", "btn", "Open"), used = (S.usage || []).filter(u => u.task === t.id), names = ids => ids.map(i => task(i)?.title || i).join(", "), waits = S.tasks.filter(o => o.depends_on.includes(t.id)).map(o => o.id); go.onclick = () => { boardShut(); openOne(t.owner, t.id) }
   return card(t.title, state(t), t.error && t.status !== "done" ? el("p", "facts", t.error) : null, el("p", "facts", [`${name(t.owner)} on ${t.agent}`, t.sent && `sent back ${t.sent}×`, t.handovers && `handed over ${t.handovers}×`, used.length && amount(used.reduce((s, u) => s + u.tokens, 0)) + " tokens"].filter(Boolean).join(", ")),
     t.depends_on.length ? el("p", "facts", "Needs: " + names(t.depends_on)) : null, waits.length ? el("p", "facts", "Waiting for it: " + names(waits)) : null, holdBox(t), el("div", "prompt", t.prompt), go)
 }
@@ -192,7 +193,7 @@ function timeline() {
   const size = STEPS.find(z => (to - from) / z * 70 < W) || 86400
   for (let t = Math.ceil(from / size) * size; t < to; t += size) { s.append(svg("line", { class: "grid", x1: x(t), x2: x(t), y1: top - 6, y2: h })); if (x(t) > 18 && x(t) < W - 24) { const l = svg("text", { x: x(t), y: 12, "text-anchor": "middle" }); l.textContent = new Date(t * 1000).toTimeString().slice(0, size < 60 ? 8 : 5); s.append(l) } }
   order.forEach((t, i) => {
-    const y = top + i * ROW_ + 8, past = t.phases?.length ? t.phases : t.spans.flatMap(z => [["running", z.start], ["pending", z.end || to]]), go = () => { boardShut(); open(t.owner, t.id) }
+    const y = top + i * ROW_ + 8, past = t.phases?.length ? t.phases : t.spans.flatMap(z => [["running", z.start], ["pending", z.end || to]]), go = () => { boardShut(); openOne(t.owner, t.id) }
     past.forEach(([what, a], j) => { const kind = PHASE[what], b = Math.min(past[j + 1]?.[1] ?? to, to); if (!kind) return
       const same = PHASE[past[j - 1]?.[0]] === kind; if (same) return; let end = b, k = j + 1; while (PHASE[past[k]?.[0]] === kind) { end = Math.min(past[k + 1]?.[1] ?? to, to); k++ }
       const w = Math.max(2, x(end) - x(a) - 2), r = tip(svg("rect", { x: x(a), y, width: w, height: 20, rx: Math.min(4, w / 2), fill: `var(--b-${kind})` }), `${t.title}\n${PHASES[kind]}: ${span(end - a)}\n${when_(a)} to ${end === to && !S.ended ? "now" : when_(end)}`); r.dataset.k = `${t.id}.${j}`; r.onclick = go; s.append(r) })
@@ -201,7 +202,7 @@ function timeline() {
   const marks = events.filter(e => ["plan", "ask", "rollback", "result"].includes(e.kind) || e.kind === "team" && /approved the plan/.test(e.text))
   for (const e of marks) { const c = Math.max(6, Math.min(W - 8, x(e.t))); s.append(tip(svg("path", { class: "mark", d: `M${c} ${top - 13}l6 6l-6 6l-6 -6Z` }), `${e.tell?.[1] || line(e.text, 80)}\n${when_(e.t)}`)) }
   if (!S.ended) s.append(svg("line", { class: "now", x1: x(to), x2: x(to), y1: top - 6, y2: h }))
-  const names = el("div", "names", el("div", "", ""), ...order.map(t => { const b = el("button", "", el("b", "", t.title), el("i", "", name(t.owner))); b.title = t.title; b.onclick = () => { boardShut(); open(t.owner, t.id) }; return b }))
+  const names = el("div", "names", el("div", "", ""), ...order.map(t => { const b = el("button", "", el("b", "", t.title), el("i", "", name(t.owner))); b.title = t.title; b.onclick = () => { boardShut(); openOne(t.owner, t.id) }; return b }))
   const zoom = (text, label, z) => { const b = el("button", "", text); b.setAttribute("aria-label", label); b.dataset.k = "zoom" + label; b.disabled = z < 1 || z > 32; b.onclick = () => { board.zoom = z; board.key = ""; boardDraw() }; return b }
   return [card("Timeline", "", el("div", "pick", el("div", "key", ...Object.entries(PHASES).map(([k, text]) => { const c = el("s"); c.style.setProperty("--c", `var(--b-${k})`); return el("span", "", c, text) })), el("div", "seg", zoom("–", "Zoom out", board.zoom / 2), zoom("Fit", "Show everything", 1), zoom("+", "Zoom in", board.zoom * 2))), el("p", "", ""),
     el("div", "gantt", names, el("div", "lanes", s)), el("p", "facts", "A dot is where work was merged or stopped, a diamond something about the whole run. Choose a bar to open the task.")),
@@ -315,7 +316,7 @@ function found() {
     const you = h.kind === "chat" && h.text.startsWith("you: "), who = h.kind === "msg" ? `${h.from} to ${h.to.join(", ")}` : h.kind === "chat" ? you ? person(h.by || "") : "Orchestrator" : KIND[h.kind] || h.kind
     const text = h.kind === "chat" ? h.text.replace(/^(you|orchestrator): /, "") : h.text, own = h.run === S.id, t = own && task(h.task), d = new Date(h.t * 1000).toDateString()
     const b = el(t || !own || board.find ? "button" : "div", "hit" + (board.at === h.run + h.n ? " here" : ""), el("time", "", d !== new Date().toDateString() && d !== when ? day(h.t) : at_(h.t)), el("div", "", el("b", "", who), h.title ? el("small", "", " " + h.title) : null, el("p", "", ...lit(text)))); when = d
-    b.onclick = t && !board.find ? () => { boardShut(); open(t.owner || "lead", t.id) } : b.tagName === "BUTTON" ? () => { if (!board.find && board.run) return; board.at = h.run + h.n; board.run = h.run; board.find = $("find").value = ""; board.group = $("group").value = ["text", "tool"].includes(h.kind) ? "" : board.group; choose(); look_().then(() => box.querySelector(".here")?.scrollIntoView({ block: "center" })) } : null
+    b.onclick = t && !board.find ? () => { boardShut(); openOne(t.owner || "lead", t.id) } : b.tagName === "BUTTON" ? () => { if (!board.find && board.run) return; board.at = h.run + h.n; board.run = h.run; board.find = $("find").value = ""; board.group = $("group").value = ["text", "tool"].includes(h.kind) ? "" : board.group; choose(); look_().then(() => box.querySelector(".here")?.scrollIntoView({ block: "center" })) } : null
     out.push(b)
   }
   if (board.more) out.push(el("p", "facts", "Only the newest 200 are shown. Search for something more specific to see older ones."))

@@ -10,7 +10,7 @@ how many agents the job needs and what each one is: its role, model, effort and 
 each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
 what passes. Then it lands in your branch as commits **by you**.
 
-**[The guide (PDF, 39 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
+**[The guide (PDF, 42 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
 the ten habits that save the most time.
 
 ![A simulated run: the orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
@@ -197,7 +197,13 @@ If you ask for more than a model takes, it gets the closest it has.
 
 Building is only half of it. The rest is in **Dashboard**, **Hackathon**, and all of it is optional.
 
-![The Hackathon tab in a simulation: how much time is left, who judges and on what, what they say, and what to change first](assets/hackathon.png)
+![The Hackathon tab in a simulation: how much time is left, the autopilot at work, and every step with what is done and what is next](assets/hackathon.png)
+
+**Never been to one?** Start under **Path**. It lists every step from the event's page to handing it in, with a time for each, and shows what is
+done and what is next. Or press **Take it from here**: the autopilot takes the steps by itself. It gets ideas and has the best one built, lets the
+judges look and has the team do what they say for as long as that helps, then rehearses, writes the pitch, makes the slides and records the video. You
+still say yes to each plan, and to the commands that run on your computer, and it hands nothing in. It asks models and starts runs without
+asking you each time, so it uses your accounts. You can switch it off at any time.
 
 1. **Say what the event asks for.** Paste the address of its page, or its text. AgentOS finds the deadline, what is judged and how much each
    part counts, who judges, the prizes and the rules. You check it, and from then on plans, tests and reviews go by that. Runs end in
@@ -210,23 +216,34 @@ Building is only half of it. The rest is in **Dashboard**, **Hackathon**, and al
    the project from their own field on what your event judges, asks what they would ask, and says what to change first. **Have the team
    do this** does that. Ask them again to see whether it helped. They can't watch your demo, so they go by the code, your pitch, and the
    pictures from your last rehearsal if nothing was merged since.
-4. **Rehearse the demo.** A fresh copy of the project is set up, started and opened in a browser, also at the size of a phone and without
+4. **Look at the prizes and the rules.** You see which prizes are within reach and what is missing for each, and what the rules want: what is
+   met, what is broken, and what only you can see to. **Have the team put this right** takes care of what is broken.
+5. **Rehearse the demo.** A fresh copy of the project is set up, started and opened in a browser, also at the size of a phone and without
    internet. You see what a judge will see, and what goes wrong: a package that nobody added to `package.json`, a key that isn't in the
    repository, an empty page. It needs Chrome or Edge for the pictures.
-5. **Put it online** for judges who want to try it: an address and a QR code that work as long as your computer runs it. It needs
-   `cloudflared`, like sharing [from anywhere](#your-whole-hackathon-team-in-one-session). At busy times it takes up to 20 minutes
-   until the address works, so do it well before the judges come.
-6. **Write the pitch.** You get the text to hand in, what to say and show in the minutes you have, answers to what they may ask, and what
-   to do if the demo fails. Change what you like, then practise with a clock. It's a script, not slides. It's kept as `.agentos/pitch.md` and
+6. **Show it.** The last version that went well in a rehearsal is kept. **Start the safe version** runs that one in a folder of its own, so
+   what you show on stage works, whatever the team changed since. **Put it online** is for judges who want to try it: an address and a
+   QR code that work as long as your computer runs it. That needs `cloudflared`, like sharing [from
+   anywhere](#your-whole-hackathon-team-in-one-session). At busy times it takes up to 20 minutes until the address works, so do it well before the
+   judges come.
+7. **Write the pitch.** You get the text to hand in, what to say and show in the minutes you have, answers to what they may ask, and what
+   to do if the demo fails. Change what you like, then practise with a clock. It's kept as `.agentos/pitch.md` and
    `.agentos/submission.md` on the host's computer. Git ignores that folder, so neither is in your repository.
-7. **Hand it in.** A list shows whether everything is committed, pushed and public, whether the README says how to start it, and whether
-   you rehearsed since the last change.
+8. **Make the slides** from the pitch, with pictures from your rehearsal. They are one file, `.agentos/slides.html`, that opens in any browser and
+   needs no network, or a PDF. The arrow keys turn the pages, `F` fills the screen, and `S` opens a second window with what to say and a clock.
+9. **Record the video.** AgentOS opens the project in a browser and does what the pitch says: it types, clicks and scrolls, with the words as
+   captions. **Speak over it** adds your voice with your browser's microphone. It needs Chrome or Edge, and a project that opens in a
+   browser. Watch it before you hand it in.
+10. **Practise the questions.** A judge asks what yours may ask. You answer, and hear how it sounded, what would be better, and what they
+    would ask next.
+11. **Hand it in.** A list shows whether everything is committed, pushed and public, whether the README says how to start it, and whether
+    you rehearsed since the last change.
 
 The judges are models. They are good at finding what's weak, but a real jury may see it differently. Read the event's rules yourself too: some don't
 allow work from before the start, or want to know which AI tools you used.
 
 Your teammates can use the tab too. Because the project's own commands run on the host's computer, the host has to agree to them once before
-anyone can rehearse, and only the host can put it online. People who only watch see how much time is left, and nothing else of this.
+anyone can rehearse. Only the host can show it, put it online, record the video, or switch on the autopilot. People who only watch see how much time is left, and nothing else of this.
 
 In the terminal, `agentos hackathon` shows where you are and what to do next:
 
@@ -244,8 +261,9 @@ agentos hackathon --jury "2 engineers, a doctor, an investor"
 
 `--jury 5` is enough if you only know how many there are, and `--jury "Doctor: is it safe for patients"` says what one of them looks for.
 
-After that: `agentos hackathon ideas`, `judges`, `rehearse`, `online`, `pitch` and `check`. `ideas --build 1` builds the first idea, `judges --fix`
-does what the judges said, and `over` makes it a project like any other again.
+After that: `agentos hackathon ideas`, `judges`, `prizes`, `rehearse`, `show`, `online`, `pitch`, `slides`, `video`, `questions` and `check`. `ideas
+--build 1` builds the first idea, `judges --fix` does what the judges said, `prizes --fix` puts right what breaks the rules, and `over` makes it a
+project like any other again. `agentos hackathon auto` opens the window with the autopilot switched on.
 
 ### See everything
 
@@ -254,7 +272,7 @@ does what the judges said, and `over` makes it a project like any other again.
 | | |
 |---|---|
 | **Overview** | who is doing what, how much is merged, and how busy it has been |
-| **Hackathon** | the deadline, ideas, judges, rehearsals, the pitch and handing it in. See [At a hackathon](#at-a-hackathon) |
+| **Hackathon** | the way through the event, ideas, judges, prizes, rehearsals, the video, the pitch, the slides and handing it in. See [At a hackathon](#at-a-hackathon) |
 | **Tasks** | which task needs which, and the longest chain |
 | **Timeline** | when each task was built, checked, waiting for you and merged |
 | **Cost** | tokens and dollars per agent and per task, including the orchestrator's own |
@@ -591,7 +609,7 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 | `agentos say "..."` | message the orchestrator from another terminal. Attach a file with `-f mockup.png`. `--to` says who it's for |
 | `agentos status` | where things stand |
 | `agentos stop`, `agentos resume` | pause and continue; also recovers from a crash or closed laptop |
-| `agentos hackathon` | what the event asks for, and what to do next. Then `ideas`, `judges`, `rehearse`, `online`, `pitch`, `check` |
+| `agentos hackathon` | what the event asks for, and what to do next. Then `ideas`, `judges`, `prizes`, `rehearse`, `show`, `online`, `pitch`, `slides`, `video`, `questions`, `check`, `auto` |
 | `agentos only` | which agents may be used: `astra opus sonnet`, `not fable`, `all`. For one run: `agentos run --only "astra, opus"` |
 | `agentos effort` | how hard they think: `opus max`, `b-dev low`, `opus usual`. For one run: `agentos run --effort "opus max"` |
 | `agentos check` | have the orchestrator test and review commits you haven't pushed yet |
@@ -749,7 +767,7 @@ Every task costs at least three model calls (build, write tests, review), and on
 QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), [rule out](#your-team-your-call) expensive ones, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
 
-[At a hackathon](#at-a-hackathon), getting ideas takes four calls each time, asking the judges one for each of them and one more, and reading the event's page or writing the pitch takes one.
+[At a hackathon](#at-a-hackathon), getting ideas takes four calls each time, asking the judges one for each of them and one more, and reading the event's page, writing the pitch, looking at the prizes, making the slides, deciding what the video shows and practising a question take one each.
 A rehearsal uses no model, except the first time, to find out how the project is started.
 
 ## Develop
@@ -785,7 +803,10 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `hiring.py` | another agent during a run: who may add one, who has to ask, and what happens if you don't answer |
 | `stage.js` | the picture in the window: who leads whom, and moving everyone |
 | `hackathon.py` | what an event asks for, and its clock |
-| `coach.py` | ideas, judges and the pitch |
+| `coach.py` | ideas, judges, prizes, the pitch and what goes with it |
+| `pilot.py` | the way through an event, and the autopilot |
+| `slides.py` | the slides |
+| `film.py`, `film.html` | the video of the demo |
 | `rehearse.py`, `viewer.py` | going through the demo, in a real browser |
 | `booth.py`, `event.js` | the Hackathon tab |
 | `qr.py` | QR codes |

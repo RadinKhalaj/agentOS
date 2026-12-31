@@ -80,6 +80,7 @@ class Dashboard:
         self.runs = again.parent / "runs" if again else store.path.parent if hasattr(store, "path") else None  # this project's
         self.files = again.parent / "files" if again else None  # where what people attach is kept
         self.lobby: dict | None = None  # set while waiting for a goal: who can lead, and who is going to
+        self.asked: dict | None = None  # the lobby the autopilot has started a run from
         self.host = host or "The host"
         self.sharable = sharable
         self.project = {"repo": "", "branch": ""}  # where the work goes in the end
@@ -110,7 +111,20 @@ class Dashboard:
 
     def at(self, root: Path) -> None:
         """This project is the one on the screen."""
-        self.root, self.booth = root, Booth(root, lambda: self.config(), self.helpers)
+        self.root, self.booth = root, Booth(root, lambda: self.config(), self.helpers, self)
+
+    # ---- for the autopilot ----
+
+    def free(self) -> bool:
+        """Is nobody at work, so that something new can be asked for?"""
+        return self.send is not None and self.lobby is not None and self.lobby is not self.asked
+
+    def tell(self, text: str) -> None:
+        self.asked = self.lobby  # there's a new one once that is done
+        self.send("message", text, "")
+
+    def status(self) -> str:
+        return json.loads(self.store.snapshot).get("status", "")
 
     def reach(self, targets, say=print) -> None:
         """Have the host's other computers take work, over SSH."""
@@ -245,7 +259,7 @@ class Dashboard:
                 if url.path in BOARD:
                     path, kind = BOARD[url.path]
                     return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
-                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project", "/api/hackathon", "/api/shot"):
+                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project", "/api/hackathon", "/api/shot", "/api/made"):
                     return self.reply(404, b"{}")
                 if not self.who():
                     return
@@ -257,12 +271,18 @@ class Dashboard:
                     return self.answer(dash.library if url.path == "/api/library" else dash.about)
                 if url.path in ("/api/past", "/api/search"):
                     return self.past(url)
-                if url.path in ("/api/hackathon", "/api/shot"):
+                if url.path in ("/api/hackathon", "/api/shot", "/api/made"):
                     if self.role not in (HOST, TEAM) or not dash.booth:
                         return self.json({"error": "only the team can see that"}, 403)
                     q = {k: v[0] for k, v in parse_qs(url.query).items()}
                     if url.path == "/api/hackathon":
                         return self.answer(lambda: dash.booth.view(self.role == HOST, "list" in q))
+                    if url.path == "/api/made":
+                        try:
+                            made = dash.booth.file(q.get("what", ""))
+                        except (ValueError, OSError) as e:
+                            return self.json({"error": str(e)}, 400)
+                        return self.reply(200, *made) if made else self.reply(404, b"{}")
                     shot = dash.booth.shot(q.get("id", ""), q.get("file", ""))
                     return self.reply(200, shot, "image/png") if shot else self.reply(404, b"{}")
                 if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`

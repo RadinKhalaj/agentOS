@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from . import gitops as g
 from . import hackathon as H
 from . import prompts as P
+from . import slides
 from .adapters import Turn
 from .config import LEADERS, Config
 from .orchestrator import Orchestrator, RunFailed, Store, latest_run, listed, new_run_id, new_state
@@ -272,9 +273,9 @@ async def ideas(root: Path, cfg: Config, wish: str, say, helpers=None) -> dict:
 
 # ---- the jury ------------------------------------------------------------------------------------
 
-def pictures(root: Path, wt: Path, sha: str) -> str:
+def pictures(root: Path, wt: Path, sha: str, last: dict | None = None) -> str:
     """Put what the last rehearsal saw where a model can look at it, if the project is still the same."""
-    last = next(iter(H.load(root)["rehearsed"][::-1]), None)
+    last = last or next(iter(H.load(root)["rehearsed"][::-1]), None)
     if not last or last.get("sha") != sha:
         return ""
     lines = []
@@ -334,6 +335,28 @@ async def judge(root: Path, cfg: Config, say, helpers=None) -> dict:
     return out
 
 
+# ---- what can be won, and what is allowed --------------------------------------------------------
+
+async def fit(root: Path, cfg: Config, say, helpers=None) -> dict:
+    """Which prizes are within reach, and what the rules say against it."""
+    sha, _ = newest(root)
+    e = H.event(root)
+    if not (e["prizes"] or e["rules"] or e["submit"] or e["ai"]):
+        raise Trouble("nobody has said yet what there is to win, or what the rules are. Say that under Event first")
+    names = [p["name"] for p in e["prizes"]]
+    async with desk(root, cfg, say, sha, helpers=helpers) as (orch, wt):
+        if not g.out(wt, "ls-files"):
+            raise Trouble("there is nothing to look at yet. Build something first")
+        say("comparing the project with the prizes and the rules")
+        d = await orch.think(P.fit(e, _left(e), claims(root)), P.prizes(P.FIT, names), wt)
+        with usable("What can be won"):
+            found = {c["prize"]: {"prize": c["prize"], "reach": c["reach"], "has": _text(c["has"]), "needs": _text(c["needs"]) if c["reach"] != "far" else "", "minutes": max(0, int(c["minutes"]))} for c in reversed(d["chances"])}
+            out = {**_spent(orch), "sha": sha, "says": _text(d["says"]), "chances": sorted((found[n] for n in dict.fromkeys(names) if n in found), key=lambda c: ("close", "possible", "far").index(c["reach"])),
+                   "demands": sorted(({k: _text(x[k]) for k in ("what", "state", "why", "fix")} for x in d["demands"][:30] if _text(x["what"])), key=lambda x: ("broken", "open", "met").index(x["state"]))}
+    H.update(root, fit=out)
+    return out
+
+
 # ---- starting it, and presenting it --------------------------------------------------------------
 
 async def starting(root: Path, cfg: Config, say, helpers=None) -> dict:
@@ -368,4 +391,56 @@ async def kit(root: Path, cfg: Config, say, helpers=None) -> dict:
             if not out["title"] or not out["script"]:
                 raise ValueError("it has no title or no pitch")
     H.keep_kit(root, out)
+    return out
+
+
+def _kit(root: Path) -> dict:
+    if not (k := H.load(root)["kit"]):
+        raise Trouble("write the pitch first, because this is made from it")
+    return k
+
+
+async def deck(root: Path, cfg: Config, say, helpers=None) -> dict:
+    """The slides for the pitch."""
+    k, (sha, _) = _kit(root), newest(root)
+    last = next((r for r in reversed(H.load(root)["rehearsed"]) if r.get("shots")), None)
+    async with desk(root, cfg, say, sha, helpers=helpers) as (orch, wt):
+        shots = pictures(root, wt, last["sha"], last) if last else ""
+        say("making the slides")
+        d = await orch.think(P.deck(H.event(root), H.script(k), H.submission(k), shots), P.SLIDES, wt)
+        with usable("The slides"):
+            there = {s["file"] for s in last["shots"]} if last else set()
+            rows = [{**s, "picture": Path(str(s["picture"])).name if Path(str(s["picture"])).name in there else ""} for s in d["slides"]]
+            out = {**_spent(orch), **slides.tidy({"accent": d["accent"], "slides": rows}), "run": last["id"] if last else "", "said": H.script(k)}
+    slides.keep(root, out)
+    return out
+
+
+async def walk(root: Path, cfg: Config, how: dict, say, helpers=None) -> dict:
+    """What is done on the screen in the video, part by part."""
+    d, k, (sha, _) = H.load(root), _kit(root), newest(root)
+    old = d["film"] or {}
+    async with desk(root, cfg, say, sha, helpers=helpers) as (orch, wt):
+        say("deciding what to show in the video")
+        got = await orch.think(P.walk(H.script(k), how, "\n".join(f"- {t}" for t in old.get("missed", []))), P.WALK, wt)
+        with usable("What to show"):
+            scenes = [[{x: _text(a[x]) for x in ("do", "on", "text")} for a in s["acts"][:8]] for s in got["scenes"]][:len(k["script"])]
+            out = {**_spent(orch), "sha": sha, "said": H.script(k), "scenes": scenes + [[]] * (len(k["script"]) - len(scenes))}
+    H.update(root, walk=out)
+    return out
+
+
+# ---- practising what they ask --------------------------------------------------------------------
+
+async def grill(root: Path, cfg: Config, question: str, who: str, answer: str, say, helpers=None) -> dict:
+    """What a judge makes of an answer, and what they would ask next."""
+    sha, _ = newest(root)
+    d, e = H.load(root), H.event(root)
+    judge = next((j for j in [*e["judges"], *H.JURY] if j["name"].lower() == who.lower()), {"name": who or "Judge", "about": ""})
+    async with desk(root, cfg, say, sha, helpers=helpers) as (orch, wt):
+        say(f"{judge['name']} thinks about your answer")
+        got = await orch.think(P.grill(e, judge, claims(root), [t for t in d["grilled"][-4:] if t.get("as") == judge["name"]], question, answer), P.GRILL, wt)
+        with usable("What the judge said"):
+            out = {**_spent(orch), "as": judge["name"], "question": question, "answer": answer, "points": min(max(int(got["points"]), 0), 10), **{k: _text(got[k]) for k in ("good", "improve", "example", "follow")}}
+    H.update(root, grilled=out)
     return out

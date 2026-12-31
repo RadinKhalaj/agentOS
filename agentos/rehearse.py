@@ -34,6 +34,7 @@ SLOW = 5
 UNNAMED = re.compile(r"(?i)^(vite( app)?( ?\+ ?\w+)*|react app|create next app|webpack app|parcel sandbox|new tab|document|untitled.*|svelte app|nuxt|astro|my app|)$")
 WHY = {"net::ERR_ABORTED": "the browser gets nothing it could show, or a download", "net::ERR_CONNECTION_REFUSED": "nothing answers there any more", "net::ERR_EMPTY_RESPONSE": "the answer is empty",
        "net::ERR_TOO_MANY_REDIRECTS": "it sends the browser round in circles", "net::ERR_INTERNET_DISCONNECTED": "it goes to a page on the internet", "net::ERR_SSL_PROTOCOL_ERROR": "it goes to https, which nothing there speaks"}
+SAFE = "refs/agentos/safe"  # keeps the last version that went well, so that git doesn't tidy it away
 EXAMPLE = re.compile(r"(?i)(^|/)(\.?env[._-]?(example|sample|template|dist)|(example|sample)\.env)$")
 
 
@@ -69,10 +70,10 @@ def get(url: str, wait: float = 60) -> tuple[int, str]:
 class Stage:
     """The project, set up and running in a folder that is thrown away."""
 
-    def __init__(self, root: Path, cfg: Config, how: dict, steps: list, say):
+    def __init__(self, root: Path, cfg: Config, how: dict, steps: list, say, sha: str = ""):
         self.root, self.cfg, self.how, self.steps, self.say = root, cfg, how, steps, say
         self.url, self.out, self.job, self.hide = "", [], None, []
-        self.sha, _ = newest(root)
+        self.sha = sha or newest(root)[0]
         self.wt = g.worktree_home(root, f"rehearsal-{self.sha[:8]}-{time.time_ns()}") / "main"
 
     def step(self, kind: str, title: str, state: str, says: str, detail: str = "", fix: str = "", since: float | None = None) -> None:
@@ -156,10 +157,10 @@ class Stage:
 
 
 @contextlib.asynccontextmanager
-async def stage(root: Path, cfg: Config, how: dict, steps: list, say):
+async def stage(root: Path, cfg: Config, how: dict, steps: list, say, sha: str = ""):
     if cfg.sandbox["containers"] == "always":
         raise Trouble("this project's commands may only run in containers (sandbox.containers = \"always\"), and this would run them directly on this computer, like in the demo")
-    st = Stage(root, cfg, how, steps, say)
+    st = Stage(root, cfg, how, steps, say, sha)
     try:
         await st.build()
         yield st
@@ -263,7 +264,11 @@ async def rehearse(root: Path, cfg: Config, how: dict, say) -> dict:
     done = {"id": rid, "t": time.time(), "sha": sha, "ok": not any(s["state"] == BAD for s in steps), "ready": ready, "steps": steps, "shots": shots}
     if moved:
         H.update(root, start={**how, "address": moved})
-    kept = {r.get("id") for r in H.update(root, rehearsed=done)["rehearsed"]}
+    if done["ok"] and sha:  # the version to show, whatever happens to the project after this
+        g.git(root, "update-ref", SAFE, sha, check=False)
+        H.update(root, safe={"sha": sha, "t": done["t"], "id": rid, "how": {**how, **({"address": moved} if moved else {})}})
+    d = H.update(root, rehearsed=done)
+    kept = {r.get("id") for r in d["rehearsed"]} | {(d["deck"] or {}).get("run")}
     for old in (root / ".agentos" / "rehearsals").glob("*"):  # pictures of those that are no longer listed
         if old.is_dir() and old.name not in kept:
             shutil.rmtree(old, ignore_errors=True)
@@ -279,11 +284,25 @@ def todo(entry: dict) -> str:
 
 # ---- open to everyone ----------------------------------------------------------------------------
 
-async def online(root: Path, cfg: Config, how: dict, say, up) -> None:
+async def show(root: Path, cfg: Config, how: dict, say, up, sha: str = "") -> None:
+    """Keep it running on this computer, for the demo, until this is cancelled. It's in a folder of its own, so nobody's work on the project gets in the way."""
+    steps: list[dict] = []
+    try:
+        async with stage(root, cfg, how, steps, say, sha) as st:
+            if not st.url:
+                raise Trouble("there is nothing to open: this project doesn't serve any pages")
+            up(st.url)
+            await asyncio.wait([st.job])
+            raise Trouble("it stopped by itself:\n" + _screen("\n".join(st.out))[-1500:])
+    except Halt:
+        raise Trouble(f"{steps[-1]['title']}: {steps[-1]['says']}\n{steps[-1]['detail'][-1500:]}".strip()) from None
+
+
+async def online(root: Path, cfg: Config, how: dict, say, up, sha: str = "") -> None:
     """Keep it running on this computer, at an address anyone can open, until this is cancelled. `up` gets the address."""
     steps: list[dict] = []
     try:
-        async with stage(root, cfg, how, steps, say) as st:
+        async with stage(root, cfg, how, steps, say, sha) as st:
             if not st.url:
                 raise Trouble("there is nothing to open: this project doesn't serve any pages")
             at, tunnel = urlsplit(st.url), Tunnel()
@@ -356,4 +375,8 @@ def checklist(root: Path, look=public) -> list[dict]:
     out.append(item("rehearsal", "The demo was rehearsed", GOOD if fresh and last["ok"] else BAD if fresh else WARN, "yes, with what is committed now" if fresh and last["ok"] else "it went wrong" if fresh else "not since the last change" if last else "not yet"))
     kit = d["kit"]
     out.append(item("kit", "The text and the pitch are written", GOOD if kit else WARN, "yes" if kit else "not yet"))
+    film, video = d["film"], any("video" in x.lower() for x in d["event"]["submit"])
+    out.append(item("film", "There is a video of the demo", GOOD if film and film.get("sha") == head else WARN if video or film else UNKNOWN, ("yes" if film.get("sha") == head else "the project has changed since it was recorded") if film else "not yet, and they ask for one" if video else "no. It helps if the demo fails"))
+    if d["fit"] and (wrong := [x["what"] for x in d["fit"]["demands"] if x["state"] == "broken"]):
+        out.append(item("rules", "It keeps to the rules", BAD if d["fit"].get("sha") == head else WARN, "not when it was last looked at: " + ", ".join(wrong)))
     return out

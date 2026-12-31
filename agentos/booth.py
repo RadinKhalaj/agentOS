@@ -9,13 +9,17 @@ import threading
 import time
 from pathlib import Path
 
-from . import coach, qr, rehearse
+from . import coach, film, pilot, qr, rehearse, slides
 from . import gitops as g
 from . import hackathon as H
+from .viewer import NoPicture
 
 PLAIN = re.compile(r"(?i)^(readme|licen[cs]e|copying)(\.\w+)?$|^\.git\w+$|^\.agentos/")  # not a project yet
+LASTS = ("online", "show")  # until someone stops it
+OWN = {"how", "start", "online", "show", "offline", "film", "auto"}  # these run on the host's computer, or go on by themselves
 ASK_AGAIN = 120  # seconds until we ask GitHub again whether everyone can see the repository
-WHAT = {"read": "reading about the event", "ideas": "looking for ideas", "judge": "the judges are at it", "how": "finding out how the project starts", "rehearse": "rehearsing", "kit": "writing the submission", "online": "putting it online"}
+WHAT = {"read": "reading about the event", "ideas": "looking for ideas", "judge": "the judges are at it", "how": "finding out how the project starts", "rehearse": "rehearsing", "kit": "writing the submission", "online": "putting it online", "show": "getting it ready to show",
+        "fit": "comparing it with the prizes and the rules", "deck": "making the slides", "film": "recording the video", "grill": "thinking about your answer"}
 
 
 def built(root: Path, sha: str) -> bool:
@@ -60,8 +64,9 @@ def sat(judged: dict) -> list[str]:
 class Booth:
     """`config` gives the settings as they are now, and `helpers` are the teammates' computers that lend their agents."""
 
-    def __init__(self, root: Path, config, helpers=None):
+    def __init__(self, root: Path, config, helpers=None, team=None):
         self.root, self.config, self.helpers = root, config, helpers
+        self.pilot = pilot.Pilot(self, team)
         self.jobs: dict[str, dict] = {}  # "work" and "online"
         self.trouble: dict | None = None  # what went wrong last
         self.draft: dict | None = None  # what was read about the event, until someone has looked at it
@@ -74,7 +79,7 @@ class Booth:
 
     def start(self, what: str, make, by: str = "") -> None:
         """`make(say)` is what to await."""
-        slot = "online" if what == "online" else "work"
+        slot = "online" if what in LASTS else "work"
         with self.lock:
             if slot in self.jobs:
                 raise ValueError(f"one thing at a time: {WHAT[self.jobs[slot]['what']]}")
@@ -111,6 +116,7 @@ class Booth:
                     pass
 
     def close(self) -> None:
+        self.pilot.stop()
         jobs = [*self.jobs.values()]
         for slot in ("work", "online"):
             self.stop(slot)
@@ -122,7 +128,7 @@ class Booth:
     def do(self, d: dict, own: bool, by: str = "") -> dict:
         root, op, cfg = self.root, str(d.get("op", "")), self.config
         text = str(d.get("text") or "").strip()
-        if op in ("how", "start", "online", "offline", "forget") and not own:
+        if op in (*OWN, "forget") and not own:
             raise ValueError("only the host can do that, because it runs on their computer" if op != "forget" else "only the host can do that")
         if op == "save":
             H.save(root, d.get("event"))
@@ -148,22 +154,42 @@ class Booth:
             self.start("how", lambda say: coach.starting(root, cfg(), say, helpers=self.helpers), by)
         elif op == "start":  # the host looked at the commands, and perhaps changed them
             H.update(root, start={**H.tidy_start(d.get("start")), "ok": True})
-        elif op in ("rehearse", "online"):
-            how = H.load(root)["start"]
+        elif op in ("rehearse", "online", "show", "film"):
+            known = H.load(root)
+            how, safe = known["start"], known["safe"] if d.get("safe") else None
             if not how or not how.get("ok"):
                 raise ValueError("the host has to look at the commands first, because they run on their computer")
-            if op == "online":
-                self.start("online", lambda say: rehearse.online(root, cfg(), how, say, lambda url: setattr(self, "url", url)), by)
+            if op in LASTS:
+                run, how, sha = getattr(rehearse, op), safe["how"] if safe else how, safe["sha"] if safe else ""
+                self.start(op, lambda say: run(root, cfg(), how, say, lambda url: setattr(self, "url", url), sha), by)
+            elif op == "film":
+                self.start("film", lambda say: film.film(root, cfg(), how, say, helpers=self.helpers, again=bool(d.get("again"))), by)
             else:
                 self.start("rehearse", lambda say: rehearse.rehearse(root, cfg(), how, say), by)
         elif op == "kit":
             self.start("kit", lambda say: coach.kit(root, cfg(), say, helpers=self.helpers), by)
+        elif op == "fit":
+            self.start("fit", lambda say: coach.fit(root, cfg(), say, helpers=self.helpers), by)
+        elif op == "deck":
+            self.start("deck", lambda say: coach.deck(root, cfg(), say, helpers=self.helpers), by)
+        elif op == "keepdeck":
+            if not (old := H.load(root)["deck"]):
+                raise ValueError("there is nothing to change yet")
+            slides.keep(root, {**old, **slides.tidy(d.get("deck") or {}, old)})
+        elif op == "grill":
+            question, who = str(d.get("question") or "").strip()[:1000], str(d.get("as") or "").strip()[:80]
+            if not text or not question:
+                raise ValueError("say what you would answer")
+            self.start("grill", lambda say: coach.grill(root, cfg(), question, who, text[:4000], say, helpers=self.helpers), by)
+        elif op == "auto":
+            self.pilot.start() if d.get("on") else self.pilot.stop("You switched it off.")
         elif op == "keep":
             H.keep_kit(root, H.tidy_kit(H.load(root)["kit"], d.get("kit")))
         elif op == "tick":
             handed = [x for x in H.load(root)["handed"] if x != text]
             H.update(root, handed=[*handed, text[:200]][-40:] if d.get("on") and text else handed)
         elif op == "stop":
+            self.pilot.stop("You stopped what it was doing.")
             self.stop("work")
         elif op == "offline":
             self.stop("online")
@@ -183,13 +209,18 @@ class Booth:
             threading.Thread(target=lambda: known.update(public=rehearse.public(repo)), daemon=True).start()
         return self.known["public"]
 
+    def standing(self) -> tuple[dict, str, bool]:
+        """(everything that is known, the newest commit, whether there is a project in it)"""
+        d, sha = H.load(self.root), coach.newest(self.root)[0]
+        if self.checked[0] != sha:
+            self.checked = sha, built(self.root, sha)
+        return d, sha, self.checked[1]
+
     def view(self, own: bool, check: bool = False) -> dict:
         """`check` goes through the list for handing it in, which takes a little longer."""
         work, on, now = self.jobs.get("work"), self.jobs.get("online"), time.time()  # first: what isn't going on any more has left its result
-        d = H.load(self.root)
-        e, sha = d["event"], coach.newest(self.root)[0]
-        if self.checked[0] != sha:
-            self.checked = sha, built(self.root, sha)
+        d, sha, there = self.standing()
+        e, p = d["event"], self.pilot
         judged, demo, kit, how = d["judged"][-1] if d["judged"] else None, d["rehearsed"][-1] if d["rehearsed"] else None, d["kit"], d["start"]
         jury, scores = e["judges"] or H.THREE, [j for j in d["judged"] if "total" in j]
         return {
@@ -200,9 +231,29 @@ class Booth:
             "start": how, "demos": len(d["rehearsed"]), "demo": demo and {**demo, "now": demo.get("sha") == sha, "goal": rehearse.todo(demo)},
             "kit": kit and {**kit, "now": kit.get("sha") == sha, "submission": H.submission(kit), "pitch": H.pitch(kit)},
             "list": rehearse.checklist(self.root, self.public) if check else None, "handed": d["handed"],
-            "next": advise(d, sha, self.checked[1], now),
+            "next": advise(d, sha, there, now), "path": pilot.path(d, sha, there, now), "pilot": {"on": p.on, "says": p.says, "t": p.t, "part": p.part, "log": p.log, "can": bool(p.team and p.team.send)},
+            "fit": d["fit"] and {**d["fit"], "now": d["fit"].get("sha") == sha, "goal": pilot.broken(d["fit"])},
+            "deck": d["deck"] and {**{k: v for k, v in d["deck"].items() if k != "said"}, "now": not kit or d["deck"].get("said") == H.script(kit)}, "looks": slides.LOOKS,
+            "film": d["film"] and {**{k: v for k, v in d["film"].items() if k != "said"}, "now": d["film"].get("sha") == sha and (not kit or d["film"].get("said") == H.script(kit))},
+            "safe": d["safe"] and {"t": d["safe"]["t"], "now": d["safe"]["sha"] == sha}, "grilled": d["grilled"][-12:], "asks": H.pool(judged, kit, d["grilled"])[:12],
             "doing": work and {"what": work["what"], "title": WHAT[work["what"]], "says": work["says"], "t": work["t"], "by": work["by"]}, "trouble": self.trouble,
-            "online": on and {"url": self.url, "says": on["says"], "qr": qr.path(self.url) if self.url else None}}
+            "online": on and {"url": self.url, "says": on["says"], "what": on["what"], "qr": qr.path(self.url) if self.url and on["what"] == "online" else None}}
+
+    def file(self, what: str) -> tuple[bytes, str] | None:
+        """(what is in it, its type): the slides as a page or a PDF, or the video."""
+        from .app import browser
+        if what == "slides" and slides.path(self.root).is_file():
+            return slides.path(self.root).read_bytes(), "text/html; charset=utf-8"
+        if what == "pdf" and slides.path(self.root).is_file():
+            if not (exe := browser()):
+                raise ValueError("a PDF needs Chrome or Edge on the host's computer. You can also open the slides and print them")
+            try:
+                return slides.pdf(self.root, exe), "application/pdf"
+            except NoPicture as e:
+                raise ValueError(str(e)) from None
+        if what == "video" and (made := H.load(self.root)["film"]) and (path := film.place(self.root) / Path(str(made["file"])).name).is_file():
+            return path.read_bytes(), "video/webm"
+        return None
 
     def shot(self, run: str, file: str) -> bytes | None:
         """A picture from a rehearsal."""

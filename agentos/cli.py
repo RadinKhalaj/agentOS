@@ -24,7 +24,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, app, booth, coach, config, files, hackathon, health, keys, maintain, notices, packs, pulls, qr, rehearse, simulate
+from . import __version__, app, booth, coach, config, files, film, hackathon, health, keys, maintain, notices, packs, pilot, pulls, qr, rehearse, simulate, slides, viewer
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
@@ -287,6 +287,9 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 start_with(args.team, cfg, lobby)
                 args.team = ""
             dash.send = lambda kind, text, by="": loop.call_soon_threadsafe(inbox.put_nowait, (kind, text, by))
+            if getattr(args, "auto", False):
+                args.auto = False
+                dash.booth.pilot.start()
             if typed:
                 typed.to = lambda line: line.strip().lower() not in ("", "y", "yes", "n", "no") and inbox.put_nowait(("message", line.strip(), ""))
             if code is None:  # only now is it ready to take a click
@@ -304,6 +307,8 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                 if (config.remembered(cfg, root).only_at, cfg.efforts_at) != knew:
                     limited(cfg, lobby)
                 remind(root, dash.store, said)
+                while dash.booth.pilot.news:
+                    announce(dash.store, "Autopilot", f"Autopilot: {dash.booth.pilot.news.pop(0)}")
             said = hackathon.passed(hackathon.event(root)) if said is None else said
             while True:
                 kind, text, by = await coming(inbox, heard) if not goal else ("message", goal, "")
@@ -431,12 +436,16 @@ def only_asked(root: Path, last: Store, now: Store) -> Store:
     return store
 
 
+def announce(store, title: str, text: str) -> None:
+    """Between two runs it's the window that says something."""
+    store.events.append({"n": len(store.events), "t": round(time.time(), 1), "kind": "step", "task": "", "agent": "", "text": text, "lead": False, "tell": (notices.NEEDS, title)})
+    print(paint(text, "yellow"))
+
+
 def remind(root: Path, store, said: list) -> None:
-    """Between two runs it's the window that says when to freeze the code and when to hand it in."""
+    """When to freeze the code, and when to hand it in."""
     if m := hackathon.news(hackathon.event(root), said):
-        text = f"{m['title']}. {m['text']}"
-        store.events.append({"n": len(store.events), "t": round(time.time(), 1), "kind": "step", "task": "", "agent": "", "text": text, "lead": False, "tell": (notices.NEEDS, m["title"])})
-        print(paint(text, "yellow"))
+        announce(store, m["title"], f"{m['title']}. {m['text']}")
 
 
 async def coming(inbox: asyncio.Queue, meanwhile, every: float = 1.5):
@@ -1217,6 +1226,14 @@ def about_event(e: dict) -> None:
             print(paint(f"  {day(m['at'])}  {m['title']}", "dim"))
 
 
+def about_path(rows: list[dict]) -> None:
+    """The way through the event, with what is done and what is next."""
+    print()
+    for r in rows:
+        word, color = {"done": ("done", "green"), "now": ("next", "bold"), "late": ("late", "red")}.get(r["state"], ("", "dim"))
+        print(f"  {paint(word.ljust(5), color)} {r['title'].ljust(46)} {paint('by ' + hackathon.at(r['by']) if r['by'] and r['state'] != 'done' else '', 'dim')}{paint('  if you like', 'dim') if r['free'] and r['state'] != 'done' else ''}")
+
+
 def about_steps(items: list[dict]) -> None:
     for i in items:
         word, color = {"good": ("ok", "green"), "warn": ("look", "yellow"), "bad": ("BAD", "red")}.get(i["state"], ("?", "dim"))
@@ -1238,7 +1255,7 @@ def cmd_hackathon(args) -> int:
     root = repo()
     g.ensure_commit(root)
     g.add_excludes(root)
-    words, (first, *more) = ("ideas", "judges", "rehearse", "online", "pitch", "check", "over"), args.words or [""]
+    words, (first, *more) = ("ideas", "judges", "prizes", "rehearse", "online", "show", "pitch", "slides", "video", "questions", "check", "auto", "over"), args.words or [""]
     do, rest = (first, " ".join(more)) if first in words else ("", " ".join(args.words))
     if rest and not do and not args.file and "://" not in rest and len(rest) < 40:
         raise Fail(f"{rest!r} is neither one of {', '.join(words)}, nor enough to say what the event asks for. For that, paste its address or its text")
@@ -1258,7 +1275,9 @@ def cmd_hackathon(args) -> int:
         if do == "check":
             about_steps(rehearse.checklist(root))
             return 0
-        if do == "pitch" and known["kit"] and not args.again:
+        if do == "auto":
+            return autopilot(root, args, known)
+        if do in ("pitch", "slides", "video") and known[{"pitch": "kit", "slides": "deck", "video": "film"}[do]] and not args.again or do == "prizes" and args.fix and known["fit"]:
             pass
         elif do or rest or args.file:
             args.only = args.only or ""
@@ -1269,24 +1288,73 @@ def cmd_hackathon(args) -> int:
                 known["ideas"] = asyncio.run(coach.ideas(root, cfg, rest, dim))
             elif do == "judges" and not (args.fix and known["judged"]):
                 known["judged"].append(asyncio.run(coach.judge(root, cfg, dim)))
-            elif do in ("rehearse", "online") and not (args.fix and known["rehearsed"]):
-                how = agreed(root, cfg, args, known["start"])
+            elif do in ("rehearse", "online", "show", "video") and not (args.fix and known["rehearsed"]):
+                again, args.again = args.again, args.again and do != "video"
+                how, sha, safe = agreed(root, cfg, args, known["start"]), "", known["safe"]
                 if not how:
                     return 1
-                if do == "online":
-                    return asyncio.run(rehearse.online(root, cfg, how, dim, now_online)) or 0
+                if do == "video":
+                    known["film"] = asyncio.run(film.film(root, cfg, how, dim, again=again))
+                    return show_video(root, args, known)
+                if do == "show" and safe and not args.newest and not args.start and safe["sha"] != coach.newest(root)[0]:
+                    how, sha = safe["how"], safe["sha"]
+                    print(f"This is the version that went well in the rehearsal, {hackathon.at(safe['t'])}. For the newest one, add --newest.")
+                if do in ("online", "show"):
+                    return asyncio.run(getattr(rehearse, do)(root, cfg, how, dim, now_online if do == "online" else now_shown, sha)) or 0
                 known["rehearsed"].append(asyncio.run(rehearse.rehearse(root, cfg, how, dim)))
             elif do == "pitch":
                 known["kit"] = asyncio.run(coach.kit(root, cfg, dim))
+            elif do == "prizes":
+                known["fit"] = asyncio.run(coach.fit(root, cfg, dim))
+            elif do == "slides":
+                known["deck"] = asyncio.run(coach.deck(root, cfg, dim))
+            elif do == "questions":
+                return practise(root, cfg)
     except (coach.Trouble, ValueError) as e:
         raise Fail(str(e)) from None
     if not do:
         if hackathon.told(known["event"]):
             about_event(known["event"])
         sha = coach.newest(root)[0]
-        print(f"\n{booth.advise(known, sha, booth.built(root, sha))['says']}\nThe commands: agentos hackathon URL, ideas, judges, rehearse, online, pitch, check")
+        there = booth.built(root, sha)
+        if hackathon.told(known["event"]):
+            about_path(pilot.path(known, sha, there))
+        print(f"\n{booth.advise(known, sha, there)['says']}\nThe commands: agentos hackathon URL, {', '.join(words)}")
         return 0
-    return {"ideas": show_ideas, "judges": show_judges, "rehearse": show_rehearsal, "pitch": show_pitch}[do](root, args, known)
+    return {"ideas": show_ideas, "judges": show_judges, "rehearse": show_rehearsal, "pitch": show_pitch, "prizes": show_prizes, "slides": show_slides, "video": show_video}[do](root, args, known)
+
+
+def autopilot(root: Path, args, known: dict) -> int:
+    """Switch it on in the window that is open, or open one."""
+    if not hackathon.told(known["event"]):
+        raise Fail("say first what the event asks for: agentos hackathon https://the-events-page")
+    if info := live_info(root):
+        ask(info, "/api/hackathon", {"op": "auto", "on": True})
+        print("It's on. See the window, under Hackathon.")
+        return 0
+    args.goal, args.file, args.auto = [], [], True
+    return cmd_run(args)
+
+
+def practise(root: Path, cfg: config.Config) -> int:
+    """One question after the other, until the user has had enough."""
+    follow = None
+    while True:
+        d = hackathon.load(root)
+        q = follow or next(iter(hackathon.pool(d["judged"][-1] if d["judged"] else None, d["kit"], d["grilled"])), None)
+        if not q:
+            print("There are no more questions. More come from: agentos hackathon judges" if d["grilled"] else "Nobody has asked anything yet. The questions come from: agentos hackathon judges, or agentos hackathon pitch")
+            return 0
+        print(f"\n{paint(plain(q['as']), 'bold')}: {plain(q['question'])}")
+        try:
+            said = input("You (Enter alone ends it): ").strip()
+        except EOFError:
+            said = ""
+        if not said:
+            return 0
+        r = asyncio.run(coach.grill(root, cfg, q["question"], q["as"], said, dim))
+        print(f"\n{paint(str(r['points']) + ' of 10', 'bold')}" + "".join(f"\n  {sign} {plain(r[k])}" for sign, k in (("+", "good"), ("-", "improve")) if r[k]) + (f"\n  For example: {plain(r['example'])}" if r["example"] else ""))
+        follow = {"as": r["as"], "question": r["follow"]} if r["follow"] else None
 
 
 def read_event(root: Path, cfg: config.Config, args, text: str) -> int:
@@ -1328,6 +1396,12 @@ def agreed(root: Path, cfg: config.Config, args, how: dict | None) -> dict | Non
     how["ok"] = True
     hackathon.update(root, start=how)
     return how
+
+
+def now_shown(url: str) -> None:
+    print(f"\nIt's ready, at {paint(url, 'bold')}. It stays there for as long as this keeps running, whatever happens to the project. Ctrl-C ends it.", flush=True)
+    if sys.stdout.isatty():
+        webbrowser.open(url)
 
 
 def now_online(url: str) -> None:
@@ -1396,6 +1470,49 @@ def show_rehearsal(root: Path, args, known: dict) -> int:
 
 def show_pitch(root: Path, args, known: dict) -> int:
     print(f"\n{plain(hackathon.pitch(known['kit']))}\nThe text to hand in: {root / '.agentos' / 'submission.md'}\nThe pitch: {root / '.agentos' / 'pitch.md'}\nPractise it with a clock in the dashboard, under Hackathon. Have it written again: agentos hackathon pitch --again")
+    return 0
+
+
+def show_prizes(root: Path, args, known: dict) -> int:
+    f = known["fit"]
+    if args.fix:
+        if not (goal := pilot.broken(f)):
+            raise Fail("nothing was broken that a team of agents could put right")
+        return have_done(root, args, goal)
+    for c in f["chances"]:
+        word, color = {"close": ("close", "green"), "possible": ("possible", "yellow"), "far": ("far", "dim")}[c["reach"]]
+        print(f"\n{paint(plain(c['prize']), 'bold')}  {paint(word, color)}" + (f"\n  + {plain(c['has'])}" if c["has"] else "") + (f"\n  - {plain(c['needs'])} {paint(str(c['minutes']) + ' min', 'dim')}" if c["needs"] else ""))
+    if f["demands"]:
+        print()
+        about_steps([{"state": {"met": "good", "broken": "bad"}.get(x["state"], "warn"), "title": x["what"], "says": x["why"], "detail": ""} for x in f["demands"]])
+    if f["says"]:
+        print(f"\n{plain(f['says'])}")
+    print("\nThis is what a model makes of it, so read the rules yourself too." + (" Have the team put right what is broken: agentos hackathon prizes --fix" if pilot.broken(f) else ""))
+    return 0
+
+
+def show_slides(root: Path, args, known: dict) -> int:
+    print()
+    for n, s in enumerate(known["deck"]["slides"], 1):
+        print(f"{n}. {paint(plain(s['title'] or '(a picture)'), 'bold')}" + "".join(f"\n   - {plain(p)}" for p in s["points"]))
+    print(f"\nThe slides: {slides.path(root)}")
+    if exe := app.browser():
+        try:
+            out = root / ".agentos" / "slides.pdf"
+            out.write_bytes(slides.pdf(root, exe))
+            print(f"As a PDF:   {out}")
+        except (viewer.NoPicture, OSError) as e:
+            print(paint(f"There is no PDF: {e}", "yellow"))
+    print("Open them in a browser. The arrow keys turn the pages, F fills the screen, S opens what to say, with a clock. Have them made again: agentos hackathon slides --again")
+    return 0
+
+
+def show_video(root: Path, args, known: dict) -> int:
+    f = known["film"]
+    print(f"\nThe video, {f['seconds'] // 60}:{f['seconds'] % 60:02}: {film.place(root) / f['file']}")
+    for m in f["missed"]:
+        print(paint(f"  {plain(m)}", "yellow"))
+    print("It has captions and no sound. In the window, under Hackathon, you can speak over it. Have it made again: agentos hackathon video --again")
     return 0
 
 
@@ -2119,7 +2236,8 @@ def main() -> None:
     running(sp)
     sp = sub.add_parser("hackathon", help="win it: read what the event asks for, get ideas, let judges look, rehearse the demo, write the pitch",
                         description="Say what the event is about, and everything is planned around that: agentos hackathon https://its-page. Then one of these words: ideas (or: ideas about TOPIC), judges, "
-                                    "rehearse, online (the project at an address anyone can open), pitch, check (before you hand it in), over (it's a project like any other again).")
+                                    "prizes (which are within reach, and what the rules say), rehearse, show (on the day, the version that went well), online (the project at an address anyone can open), pitch, slides, "
+                                    "video, questions (practise what the judges may ask), check (before you hand it in), auto (take these steps by itself, as far as possible), over (it's a project like any other again).")
     sp.add_argument("words", nargs="*", metavar="WORD", help="the event's address or what it says, or one of the words above. Without any: how it stands")
     sp.add_argument("-f", "--file", action="append", help="read what the event asks for from a file. Can be repeated")
     sp.add_argument("--ends", metavar="WHEN", help="when it has to be handed in, e.g. 18:00, \"2026-11-08 12:00\" or 24h")
@@ -2129,8 +2247,9 @@ def main() -> None:
                     "e.g. \"doctor: is it safe for patients\". Can be repeated. 0 is the usual three again")
     sp.add_argument("--demo", type=float, metavar="MINUTES", help="how long you have to show your project")
     sp.add_argument("--build", type=int, default=0, metavar="N", help="for ideas: have this one built")
-    sp.add_argument("--fix", action="store_true", help="for judges and rehearse: have the team do what came of the last one")
-    sp.add_argument("--again", action="store_true", help="for rehearse: find out again how it starts. For pitch: write it again")
+    sp.add_argument("--fix", action="store_true", help="for judges, prizes and rehearse: have the team do what came of the last one")
+    sp.add_argument("--again", action="store_true", help="for rehearse: find out again how it starts. For pitch, slides and video: make it again")
+    sp.add_argument("--newest", action="store_true", help="for show: the newest version, not the last one that went well in a rehearsal")
     sp.add_argument("--start", default="", metavar="COMMAND", help="for rehearse: how the project is started, if you know better")
     sp.add_argument("--setup", default="", metavar="COMMAND", help="with --start: what has to run once before")
     sp.add_argument("--address", default="", metavar="URL", help="with --start: where it can be opened, e.g. http://localhost:3000")

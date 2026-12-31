@@ -126,7 +126,7 @@ const seatOf = id => document.querySelector(`.player[data-id="${CSS.escape(id)}"
 function player(id, cls, ...kids) {
   let b = seatOf(id); if (b?.classList.contains(cls)) return b
   b?.remove(); b = el("button", "player " + cls, ...kids); b.dataset.id = id; b.type = "button"; if (id === "lead") b.id = "lead"
-  b.onclick = () => { if (!b.dataset.moved) id[0] === "+" ? hire(id.slice(1)) : open(id) }
+  b.onclick = () => { if (!b.dataset.moved) id[0] === "+" ? hire(id.slice(1)) : openOne(id) }
   $("players").append(b); return b
 }
 /** Everyone else leaves, and the rest are there in this order, which is the one the Tab key takes. */
@@ -333,4 +333,4 @@ function ranked(P, W, own) {
   box.style.top = P.bus + "px"; set($("ranksays"), open_ ? "Who leads the others: the first one decides" : "Equals: they decide together"); set($("rankset"), open_ ? "Choose" : "Choose a lead"); $("rankset").hidden = !editable()
 }
 let newFor = ""  // whose agent the next one is going to be
-function hire(id = "") { newFor = id; look = null; $("edit").dataset.for = ""; open("+"); $("erole").focus() }
+function hire(id = "") { newFor = id; look = null; $("edit").dataset.for = ""; openOne("+"); $("erole").focus() }

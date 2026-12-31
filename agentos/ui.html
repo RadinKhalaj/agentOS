@@ -311,14 +311,14 @@ function rail() {
     const tests = t.tests?.paths.length ? `, ${t.tests.cases.length} test${t.tests.cases.length === 1 ? "" : "s"}` : ""
     const b = el("button", "stop " + shade(t), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
     if (!S.ended && S.critical?.length > 1 && S.critical.includes(t.id)) { b.classList.add("crit"); b.title = "On the longest chain of work that depends on each other, so it decides when everything is done" }
-    const i = b.lastChild; i.title = i.textContent; b.onclick = () => open(t.owner, t.id); return b
+    const i = b.lastChild; i.title = i.textContent; b.onclick = () => openOne(t.owner, t.id); return b
   }
   const legs = several() ? lineup().map(id => [id, S.tasks.filter(t => bossOf(t) === id)]).filter(([, own]) => own.length) : []
   $("rail").replaceChildren(...legs.length ? legs.map(([id, own]) => { const d = el("div", "leg", el("span", "", titled(id)), ...own.map(stop)); d.style.cssText = `flex: ${own.length} 0 ${own.length * 118}px; max-width: ${own.length * 220}px`; return d }) : S.tasks.map(stop), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")))
 }
 
 /* ---- a closer look ---- */
-function open(id, tid = "") { if (!tid && question(S.asks?.find(a => a.member === id)?.id)) return; if (look !== id) $("edit").dataset.for = ""; look = look === id && !tid ? null : id; openTask = tid; logged = 0; $("log").replaceChildren(); drawn = ""; draw(); if (look) $("close").focus({ preventScroll: true }) }
+function openOne(id, tid = "") { if (!tid && question(S.asks?.find(a => a.member === id)?.id)) return; if (look !== id) $("edit").dataset.for = ""; look = look === id && !tid ? null : id; openTask = tid; logged = 0; $("log").replaceChildren(); drawn = ""; draw(); if (look) $("close").focus({ preventScroll: true }) }
 function shut() { const id = look || "lead"; look = null; drawn = ""; draw(); document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)?.focus() }
 function closer() {
   const boss = !!look && isLead(who_(look)) && heads().includes(who_(look)), id = who_(look), many = several(), m = boss ? null : S.team.find(m => m.id === look), adding = look === "+"; if (look && !boss && !adding && !m) look = null
@@ -464,7 +464,7 @@ function feed() {
     else if (e.kind === "result") add.push(said(chair(), e.text))
     else if (["step", "team", "talk", "decision", "test", "opinion", "qa", "audit", "ask", "rollback", "review", "revise", "warn", "error", "done"].includes(e.kind)) {
       const t = task(e.task), tone = { review: "good", done: "good", revise: "bad", error: "bad", test: "check", opinion: "check", qa: "check", decision: "check", team: "check", audit: "check", ask: "work", rollback: "work", warn: "work" }[e.kind] || "", b = el(t ? "button" : "div", "tick " + tone, says(t, e.by !== undefined ? e.text.replace(e.by || "you", () => person(e.by)) : e.text))
-      if (t) b.onclick = () => open(t.owner || "lead", t.id)
+      if (t) b.onclick = () => openOne(t.owner || "lead", t.id)
       if (e.kind === "talk") { const go = el("button", "tick talk", says(t, e.text)); go.onclick = () => showAll(true); add.push(go); continue }
       if (e.kind === "revise" && t && clock() - e.t < 5) sentBack[t.owner] = Date.now() + 4000
       add.push(b)

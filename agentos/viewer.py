@@ -114,6 +114,7 @@ class Viewer:
         self.home = tempfile.mkdtemp(prefix="agentos-viewer-")
         self.line = self.proc = self.group = None
         self.n, self.closed = 0, False
+        self.frame = None  # gets each picture while the page is being recorded
         self.seen = self._nothing()
 
     @staticmethod
@@ -209,6 +210,10 @@ class Viewer:
         elif kind == "Page.javascriptDialogOpening":  # nobody is there to close it
             self._say("Page.handleJavaScriptDialog", accept=True)
             seen["errors"].append(f"it opens a message box: {str(p.get('message'))[:120]}")
+        elif kind == "Page.screencastFrame":
+            self._say("Page.screencastFrameAck", sessionId=p["sessionId"])
+            if self.frame:
+                self.frame(p["data"])
         elif kind == "Fetch.requestPaused":
             if urlsplit(p["request"]["url"]).hostname in (*HOME, None):
                 self._say("Fetch.continueRequest", requestId=p["requestId"])

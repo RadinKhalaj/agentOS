@@ -258,6 +258,31 @@ def hackathon(kind: str, prompt: str, schema: dict) -> dict:
         return {"todo": [{"what": "Fill the list with the examples from data.json on the first visit.", "criterion": names[0], "why": "nobody remembers an empty page", "minutes": 10},
                          {"what": "Say in one line above the form what the page is for.", "criterion": names[-1], "why": "a judge has thirty seconds", "minutes": 5}],
                 "says": "It works, and it is too modest about it. Make the first screen show what it can do. (This is a simulation: the scores are made up.)"}
+    if kind == "fit":
+        names = schema["properties"]["chances"]["items"]["properties"]["prize"].get("enum", [])
+        reach = ["close", "possible", "far"]
+        page = Path("index.html")
+        done = page.is_file() and "breaks rules of the event" in page.read_text(encoding="utf-8")  # what was asked for ends up on the page
+        asked = [x.strip() for x in between(prompt, "\nTo hand in: ", "\n").split(";") if x.strip()]
+        return {"chances": [{"prize": n, "reach": reach[i % 3], "has": "The first screen already does the heart of it." if i % 3 < 2 else "", "needs": ["", "Show on the first screen what the prize is about, with one real example.", ""][i % 3], "minutes": [0, 20, 0][i % 3]} for i, n in enumerate(names)],
+                "demands": [{"what": "The README says how to start it", "state": "met" if done else "broken", "why": "It does now." if done else "There is no README a judge could follow.", "fix": "Write a README.md: in one sentence what this is, how to open it, and what is special about how it's built."},
+                            {"what": "Everyone on the team signed up", "state": "open", "why": "Only you can know that.", "fix": ""},
+                            *({"what": a, "state": "open" if "video" in a.lower() else "met", "why": "It's yours to hand in." if "video" in a.lower() else "It's there.", "fix": ""} for a in asked)],
+                "says": "Go for the first one, because it's nearly there. (This is a simulation: a real model reads your project and the event's rules for that.)"}
+    if kind == "deck":
+        first = next(iter(re.findall(r"^- _screenshots/(\S+):", prompt, re.M)), "")
+        said = re.findall(r"^\*\*\d+:\d\d\*\* (.*)$", prompt, re.M) + [""] * 4
+        return {"accent": "#2f5bd7", "slides": [{"kind": "title", "title": "A list you can't lose", "points": ["Simulated project"], "picture": "", "say": said[0]}, {"kind": "words", "title": "Paper gets lost", "points": ["Everyone in the room keeps a list", "Half of them are on paper", "Paper doesn't have a search"], "picture": "", "say": said[1]},
+                                                {"kind": "demo", "title": "Let me show you", "points": [], "picture": "", "say": said[1]}, {"kind": "picture", "title": "One page, nothing to install", "points": ["It works without a network", "It opens on any phone"], "picture": first, "say": said[2]},
+                                                {"kind": "end", "title": "Ada hasn't lost a list since", "points": ["github.com/you/simulated-project"], "picture": "", "say": said[3]}]}
+    if kind == "walk":
+        act = lambda do, on="", text="": {"do": do, "on": on, "text": text}
+        return {"scenes": [{"acts": [act("open", "/")]}, {"acts": [act("type", "#name", "Call the printer"), act("click", "Add"), act("type", "#name", "Buy flour"), act("click", "Add")]}, {"acts": [act("type", "#name", "Works offline"), act("press", "Enter")]}, {"acts": []}]}
+    if kind == "grill":
+        said = between(prompt, "# They answered\n")
+        good = len(said.split()) >= 12
+        return {"points": random.randint(7, 9) if good else random.randint(3, 5), "good": "You came to the point at once." if good else "", "improve": "Say one number or one name, so that it sticks." if good else "That is over before I know what you mean. Say who it helps, and how you know.",
+                "example": "Ada, who runs a bakery, lost two orders last week because the list was on paper. She has used this since Friday and lost none. (Made up, like everything here.)", "follow": "" if good else "Who have you shown this to?"}
     if kind == "start":
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -348,7 +373,7 @@ FROM, THEN, TESTER = "The user wants this: ", "Then you asked for: ", "Accessibi
 
 
 def answer(kind: str, prompt: str, schema: dict) -> dict:
-    if kind in ("facts", "ideas", "choice", "jury", "todo", "start", "kit"):
+    if kind in ("facts", "ideas", "choice", "jury", "todo", "start", "kit", "fit", "deck", "walk", "grill"):
         return hackathon(kind, prompt, schema)
     if kind == "plan":
         said = between(prompt, "# What has to change\n") or between(prompt, "# Goal\n")
@@ -406,8 +431,8 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
 
 KINDS = (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
          ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("part", "ready"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
-         ("start", "start"), ("kit", "tagline"), ("permit", "requests"), ("check", "instead"))
-THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "permit": 4, "ideas": 3, "jury": 3, "kit": 3}
+         ("start", "start"), ("kit", "tagline"), ("permit", "requests"), ("check", "instead"), ("fit", "chances"), ("deck", "slides"), ("walk", "scenes"), ("grill", "improve"))
+THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "permit": 4, "ideas": 3, "jury": 3, "kit": 3, "fit": 3, "deck": 3, "walk": 2, "grill": 2}
 
 
 def main() -> None:
