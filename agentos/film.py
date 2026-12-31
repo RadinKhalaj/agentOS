@@ -37,7 +37,7 @@ KEYS = {"Enter": 13, "Tab": 9, "Escape": 27, "ArrowUp": 38, "ArrowDown": 40, "Ar
 # In every page that is opened: a pointer people can follow, and a way to find what is meant. Links stay in the same tab, because only that is recorded.
 HELPER = r"""(() => {
   if (window !== top || window.__film) return
-  const box = document.createElement("div"), dot = document.createElement("div"); let [x, y] = JSON.parse(name || "null") || [innerWidth * .6, innerHeight * .6]
+  const box = document.createElement("div"), dot = document.createElement("div"); let x = innerWidth * .6, y = innerHeight * .6; const was = /^film:(\d+),(\d+)$/.exec(window.name); if (was) [x, y] = [+was[1], +was[2]]
   box.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647"; dot.style.cssText = "position:absolute;left:0;top:0;width:26px;height:26px;margin:-13px;border-radius:50%;background:rgba(255,176,32,.45);border:3px solid #ff9d00;box-shadow:0 1px 6px rgba(0,0,0,.35);transition:transform .5s cubic-bezier(.3,0,.2,1)"
   box.attachShadow({ mode: "closed" }).append(dot)
   const put = (s = 1) => { if (!box.isConnected) document.documentElement.append(box); dot.style.transform = `translate(${x}px,${y}px) scale(${s})` }
@@ -53,7 +53,7 @@ HELPER = r"""(() => {
   }
   window.__film = {
     at(on) { const e = find(on); if (!e) return null; e.scrollIntoView({ block: "nearest", behavior: "instant" }); const r = e.getBoundingClientRect(); return { x: Math.min(Math.max(r.left + r.width / 2, 2), innerWidth - 2), y: Math.min(Math.max(r.top + r.height / 2, 2), innerHeight - 2), tag: e.tagName, type: e.type || "" } },
-    move(a, b) { x = a; y = b; name = JSON.stringify([a, b]); put() }, press() { put(.6); setTimeout(put, 180) },
+    move(a, b) { x = a; y = b; if (!window.name || window.name.startsWith("film:")) window.name = `film:${Math.round(a)},${Math.round(b)}`; put() }, press() { put(.6); setTimeout(put, 180) },
     fill(on, text) {
       const e = find(on), was = e.value
       if (e.tagName === "SELECT") { const o = [...e.options].find(o => o.text.trim().toLowerCase() === text.trim().toLowerCase() || o.value === text) || [...e.options].find(o => o.text.toLowerCase().includes(text.trim().toLowerCase())); if (!o) return false; e.value = o.value }
@@ -344,6 +344,8 @@ async def film(root: Path, cfg: Config, how: dict, say, helpers=None, again: boo
         raise Trouble("this needs Chrome or Edge on this computer, and there is neither")
     d = H.load(root)
     kit, walk, deck = coach._kit(root), d["walk"], d["deck"] or {}
+    if not how["address"]:
+        raise Trouble("there is nothing to record: this project doesn't serve any pages. Record your screen yourself, and say what the pitch says")
     if again or not walk or walk.get("sha") != coach.newest(root)[0] or walk.get("said") != H.script(kit) or (d["film"] or {}).get("missed"):
         walk = await coach.walk(root, cfg, how, say, helpers=helpers)
     steps: list[dict] = []
@@ -351,8 +353,6 @@ async def film(root: Path, cfg: Config, how: dict, say, helpers=None, again: boo
     viewer = Viewer(exe, *(["--ignore-certificate-errors"] if how["address"].startswith("https:") else []))
     try:
         async with rehearse.stage(root, cfg, how, steps, say) as st:
-            if not st.url:
-                raise Trouble("there is nothing to record: this project doesn't serve any pages. Record your screen yourself, and say what the pitch says")
             actor = Actor(viewer, st.url, folder)
             await asyncio.to_thread(viewer.start)
             ends = await asyncio.to_thread(actor.play, walk["scenes"], lengths(kit["script"]), say)

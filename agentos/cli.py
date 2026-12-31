@@ -1288,7 +1288,7 @@ def cmd_hackathon(args) -> int:
                 known["ideas"] = asyncio.run(coach.ideas(root, cfg, rest, dim))
             elif do == "judges" and not (args.fix and known["judged"]):
                 known["judged"].append(asyncio.run(coach.judge(root, cfg, dim)))
-            elif do in ("rehearse", "online", "show", "video") and not (args.fix and known["rehearsed"]):
+            elif do in ("online", "show", "video") or do == "rehearse" and not (args.fix and known["rehearsed"]):
                 again, args.again = args.again, args.again and do != "video"
                 how, sha, safe = agreed(root, cfg, args, known["start"]), "", known["safe"]
                 if not how:
@@ -1493,6 +1493,8 @@ def show_prizes(root: Path, args, known: dict) -> int:
 
 def show_slides(root: Path, args, known: dict) -> int:
     print()
+    if known["kit"] and known["deck"].get("said") != hackathon.script(known["kit"]):
+        print(paint("The pitch has changed since they were made.", "yellow"))
     for n, s in enumerate(known["deck"]["slides"], 1):
         print(f"{n}. {paint(plain(s['title'] or '(a picture)'), 'bold')}" + "".join(f"\n   - {plain(p)}" for p in s["points"]))
     print(f"\nThe slides: {slides.path(root)}")
@@ -1509,6 +1511,8 @@ def show_slides(root: Path, args, known: dict) -> int:
 
 def show_video(root: Path, args, known: dict) -> int:
     f = known["film"]
+    if f.get("sha") != coach.newest(root)[0] or known["kit"] and f.get("said") != hackathon.script(known["kit"]):
+        print(paint("The project or the pitch has changed since it was recorded.", "yellow"))
     print(f"\nThe video, {f['seconds'] // 60}:{f['seconds'] % 60:02}: {film.place(root) / f['file']}")
     for m in f["missed"]:
         print(paint(f"  {plain(m)}", "yellow"))

@@ -6806,7 +6806,7 @@ class DayTests(Base):
 
     @unittest.skipUnless(BROWSER, "needs Chrome or Edge")
     def test_the_video(self):
-        self.commit(index_DOT_html="<!doctype html><title>x</title><style>body{height:3000px}</style><input id=name aria-label=Name><button onclick=\"document.querySelector('ul').innerHTML+='<li>'+document.querySelector('#name').value\">Add</button><ul></ul>"
+        self.commit(index_DOT_html="<!doctype html><title>x</title><script>window.name = '{mine'</script><style>body{height:3000px}</style><input id=name aria-label=Name><button onclick=\"document.querySelector('ul').innerHTML+='<li>'+document.querySelector('#name').value\">Add</button><ul></ul>"
                     "<script>new MutationObserver(()=>fetch('/said-'+document.querySelector('li').textContent)).observe(document.querySelector('ul'),{childList:true})</script>")
         hackathon.update(self.root, kit=self.KIT)
         act = lambda do, on="", text="": {"do": do, "on": on, "text": text}
@@ -6905,7 +6905,15 @@ class DayTests(Base):
         self.assertEqual((code, (self.root / "README.md").exists()), (0, True), out)
         code, out = cli("questions")
         self.assertEqual((code, "New?" in out), (0, True), out)  # nobody is there to answer, so it ends
-        self.assertEqual(cli("video", "--start", "true")[0], 1)
+        hackathon.update(self.root, rehearsed={"id": "r", "ok": True, "sha": "x", "steps": [], "shots": []})
+        for do, why in (("video", "Chrome or Edge|doesn't serve any pages"), ("show", "nothing to open"), ("online", "doesn't serve any pages|cloudflared")):
+            code, out = cli(do, "--start", "true", "--fix")
+            self.assertEqual(code, 1)
+            self.assertRegex(out, why)
+        hackathon.update(self.root, film={"file": "a.webm", "seconds": 65, "missed": ["Part 1: couldn't click 'x'"], "sha": "old", "said": ""}, kit={**self.KIT, "script": [{"seconds": 9, "say": "New", "show": ""}]})
+        code, out = cli("video")
+        self.assertEqual((code, "1:05" in out, "has changed since" in out, "couldn't click" in out), (0, True, True, True), out)
+        self.assertIn("The pitch has changed since", cli("slides")[1])
 
     start = CommandLineTests.start
 
