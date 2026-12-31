@@ -21,12 +21,39 @@ PATIENCE = 25 * 60  # Cloudflare takes seconds to make a new address known, and 
 dash = Dashboard(SimpleNamespace(events=[], snapshot='{"id": ""}'), 0)
 real, ran, looks, ready, start = dash.share._try_tunnel, [], [], threading.Event(), time.time()
 look, dash.share.ready = share.opens, lambda state: ready.set()
+said, popen = [], subprocess.Popen
+
+
+class Heard:
+    """What cloudflared says, kept for when something goes wrong."""
+
+    def __init__(self, pipe):
+        self.pipe = pipe
+
+    def __iter__(self):
+        for line in self.pipe:
+            said.append(line)
+            yield line
+
+
+def run(*args, **options):
+    p = popen(*args, **options)
+    p.stderr = Heard(p.stderr)
+    return p
+
+
+def shared():
+    with mock.patch.object(dash.share, "_try_tunnel", no_udp), mock.patch.object(share.subprocess, "Popen", run):
+        got = dash.share.start("internet")
+    if got["mode"] != "internet":
+        print(got["error"], "\n\ncloudflared said:\n" + "".join(said))
+    return got
 
 
 def no_udp(exe, port, *options):
     """As if the first attempt had met a network that blocks UDP."""
     ran.append(options)
-    return real(exe, port, *options) if options else ("", "blocked", True)
+    return real(exe, port, *options) if options else ("", ["blocked"], True)
 
 
 def watched(address):
@@ -49,9 +76,9 @@ def facts(host):
         try:
             time.sleep(60)
             log.seek(0)
-            said = log.read()
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", said)
-            print("cloudflared without AgentOS:", m and look(m[0]), "\n" + said)
+            says = log.read()
+            m = re.search(r"https://[a-z0-9.-]+\.trycloudflare\.com", says)
+            print("cloudflared without AgentOS:", m and look(m[0]), "\n" + says)
         finally:
             for x in (p, site):
                 x.kill()
@@ -59,8 +86,8 @@ def facts(host):
 
 
 try:
-    with mock.patch.object(dash.share, "_try_tunnel", no_udp), mock.patch.object(share, "opens", watched):
-        got = dash.share.start("internet")
+    with mock.patch.object(share, "opens", watched):
+        got = shared()
         assert got["mode"] == "internet" and got["soon"] and ran == [(), ("--protocol", "http2")], (got, ran)
         address = got["team"].split("/#")[0]
         if not ready.wait(PATIENCE):
@@ -81,8 +108,7 @@ try:
     assert b"AgentOS" in page
     print(f"{time.time() - start:4.0f} s  a teammate can open the page. A tunnel over TCP works", "" if not tries else f"after {tries} errors")
     dash.share.stop()
-    with mock.patch.object(dash.share, "_try_tunnel", no_udp):
-        got = dash.share.start("internet")
+    got = shared()
     if "429" in got["error"]:
         print("Cloudflare doesn't give this address another tunnel right now, so there is nothing to compare")
         raise SystemExit

@@ -400,7 +400,8 @@ people write at once, the orchestrator handles the messages one after the other,
 - **On the same Wi-Fi** works right away. The first time, Windows asks whether Python may use the network: allow it for the
   kind of network you're on. Many campus and venue networks keep computers apart; then use the other one.
 - **From anywhere** goes through a free [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/),
-  which needs no account. On a network that blocks UDP it goes over TCP instead. Install it once: `winget install --id Cloudflare.cloudflared` or `brew install cloudflared`.
+  which needs no account. Install it once: `winget install --id Cloudflare.cloudflared` or `brew install cloudflared`. On a network that blocks UDP it goes over TCP instead.
+  If the network blocks that too, or too many people on it have asked for a tunnel, AgentOS says so. A phone's hotspot helps with both.
   Cloudflare makes each new address known within seconds, or at busy times within 2 to 20 minutes, and nobody can open a link before
   that. So AgentOS looks by itself, and gives you the links once they work. Share a while before you need them, and don't stop and
   share again while you wait: a new address waits from the beginning. On the same Wi-Fi there is no such wait.

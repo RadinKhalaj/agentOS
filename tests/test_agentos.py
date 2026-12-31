@@ -4246,24 +4246,29 @@ class ShareTests(Base):
         dash = self.dashboard([])
         with mock.patch("agentos.share.shutil.which", return_value=None):
             self.assertIn("needs cloudflared", dash.share.start("internet")["error"])
-        script, real = self.tmp / "tunnel.py", subprocess.Popen
-        up = "Registered tunnel connection connIndex=0"
-        harmless = "2026/12/31 11:13:53 failed to sufficiently increase receive buffer size (was: 1024 kiB, wanted: 7168 kiB, got: 2048 kiB)."
-        for host, says, wrong in (("some-words-here.trycloudflare.com", up, ""), ("some-words-here.z1.trycloudflare.com", up, ""),  # now and then Cloudflare gives out a longer one
-                                  ("some-words-here.example.com", up, "can't make out its address"),
-                                  ("some-words-here.trycloudflare.com", "failed to request quick Tunnel: no such host", "a phone hotspot. INF failed to request quick Tunnel: no such host")):
-            script.write_text("import sys, time\nprint('INF Requesting https://api.trycloudflare.com/tunnel', file=sys.stderr)\n"
-                              f"print('INF |  https://{host}  |', file=sys.stderr)\nprint('INF {says}\\n{harmless}', file=sys.stderr, flush=True)\n"
-                              + "time.sleep(60)\n" * (says == up))
+        script, real, at = self.tmp / "tunnel.py", subprocess.Popen, "2026-12-31T11:13:54Z"
+        up = f"{at} INF Registered tunnel connection connIndex=0"
+        harmless = [f"{at} WRN ICMP proxy feature is disabled error=\"cannot create ICMPv4 proxy\"", "2026/12/31 11:13:53 failed to sufficiently increase receive buffer size (was: 1024 kiB, wanted: 7168 kiB).",
+                    *[f'{at} INF precheck component="Cloudflare API" details="API Connection failed" status=fail'] * 30]
+        old = f"{at} ERR Error unmarshaling QuickTunnel response: error code: 1015 status_code=\"429 Too Many Requests\""
+        for host, says, wrong in (
+                ("some-words-here", [*harmless, up], ""), ("some-words-here.z1", [*harmless, up], ""),  # now and then Cloudflare gives out a longer one
+                ("elsewhere.example.com/?", [*harmless, up], "can't make out its address. Install the newest AgentOS, or share on the same Wi-Fi"),
+                ("", ["quick tunnel provisioning failed with status 429"], "a tunnel. Too many have been asked for from this network. Wait a few minutes, or use another one, like a phone hotspot. quick tunnel provisioning failed with status 429"),
+                ("", [old, "failed to unmarshal quick Tunnel: invalid character 'e'"], "Too many have been asked for from this network. Wait a few minutes, or use another one, like a phone hotspot. failed to unmarshal quick Tunnel: invalid character 'e'"),
+                ("", ["quick tunnel provisioning failed with status 500: [1101] Internal"], "Cloudflare can't give one out right now. Try again in a few minutes. quick tunnel provisioning failed with status 500: [1101] Internal"),
+                ("", ["failed to request quick Tunnel: no such host", ""], "This network may block it: try a phone hotspot. failed to request quick Tunnel: no such host"),
+                ("some-words-here", [f"{at} ERR Initiating shutdown error=\"no such name\"", *harmless], f"This network may block it: try a phone hotspot. {at} ERR Initiating shutdown error=\"no such name\"")):
+            says = [f"{at} INF Requesting new quick Tunnel on https://api.trycloudflare.com/tunnel", *[f"{at} INF |  https://{host}.trycloudflare.com  |"] * bool(host), *says]
+            script.write_text(f"import sys, time\nprint(*{says!r}, sep='\\n', file=sys.stderr, flush=True)\n" + "time.sleep(60)\n" * (up in says))
             with mock.patch("agentos.share.shutil.which", return_value="cloudflared"), \
                  mock.patch("agentos.share.subprocess.Popen", lambda cmd, **k: real([sys.executable, str(script)], **k)):
                 got = dash.share.start("internet")
             if wrong:
                 self.assertEqual((got["mode"], got["team"], dash.share.tunnel), ("off", "", None))
-                self.assertIn(wrong, got["error"])
-                self.assertNotIn("receive buffer", got["error"])
+                self.assertTrue(got["error"].endswith(wrong), got["error"])
                 continue
-            self.assertTrue(got["team"].startswith(f"https://{host}/#"), got)
+            self.assertTrue(got["team"].startswith(f"https://{host}.trycloudflare.com/#"), got)
             tunnel = dash.share.tunnel
             dash.share.stop()
             self.assertIsNotNone(tunnel.poll())
