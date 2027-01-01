@@ -33,9 +33,7 @@ async def check_commit(root: Path, cfg: Config, sha: str, label: str, on_event) 
                     "There is no written spec. Judge these commits by what their messages and the surrounding code say "
                     f"they should do, and make sure they break nothing that worked before.\n{subjects}")
     try:
-        g.git(root, "worktree", "prune")
-        wt.parent.mkdir(parents=True, exist_ok=True)
-        g.git(root, "worktree", "add", "--detach", str(wt), sha)
+        g.add_copy(root, wt, sha)
         g.copy_files(root, wt, cfg.project["copy"])
         if plan["setup"]:
             await orch.sh(plan["setup"], wt, "setup")

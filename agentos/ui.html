@@ -56,7 +56,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 
 /* The stage: the orchestrator conducts, the team sits around it. */
 #pretend { border: 1px dashed var(--work); color: var(--work); border-radius: 99px; padding: 0 10px; font-weight: 600; }
-#stage { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+#stage { position: relative; min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; }
 /* The picture stands still: only what it says and its colours change. The gutter keeps it from shifting when a scrollbar appears. */
 #hall { position: relative; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; background: radial-gradient(60% 60% at 50% 88%, var(--floor), transparent); }
 #wires { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -88,7 +88,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 #links { position: absolute; left: 0; top: 0; pointer-events: none; }
 #links path { fill: none; stroke: var(--chat); stroke-width: 1.5; opacity: .6; } #links .flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 16; opacity: 1; }
 .chat > .dial .face { stroke: currentColor; } .chat > .now { color: var(--ink); font: 13px/1.4 system-ui, sans-serif; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-#welcome { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); width: min(520px, 86%); text-align: center; text-wrap: balance; }
+#welcome { position: absolute; left: 50%; top: var(--at, 34%); transform: translate(-50%, -50%); width: min(520px, 86%); text-align: center; text-wrap: balance; }
 #welcome h2 { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; } #welcome p { margin: 0; color: var(--soft); font-size: 15px; }
 
 /* The branch: every task is a stop on its way into the project. */
@@ -110,7 +110,8 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 #look header { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 16px 18px 12px; }
 #look h2 { margin: 0; font-size: 18px; line-height: 1.25; } #look .sub { color: var(--soft); }
 #look .sub { grid-column: 1; } #look header .btn:not(#close) { margin-top: 8px; color: var(--ink); }
-#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .many #tools { flex-flow: wrap; max-width: var(--beside, none); } .many #tools .btn { padding: 4px 10px; font-size: 13px; }
+#tools { position: absolute; left: 16px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } #tools.flat { flex-flow: wrap; align-items: center; max-width: var(--beside, none); } #tools.flat .btn { padding: 4px 10px; font-size: 13px; }
+@media (max-width: 1200px) { #tools .btn { padding: 4px 10px; font-size: 13px; } }
 #edit { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 18px 0; border-bottom: 1px solid var(--line); overflow: auto; }
 #edit label { display: grid; gap: 3px; font-size: 12.5px; color: var(--soft); } .wide { grid-column: 1 / -1; }
 #edit :is(input, select, textarea) { width: 100%; color: var(--ink); font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 7px 10px; }

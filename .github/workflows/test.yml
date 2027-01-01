@@ -14,7 +14,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,7 +23,7 @@ jobs:
       - run: '"TEMP=$env:RUNNER_TEMP", "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV'  # the tests make thousands of small files, and this disk is the faster one
         if: runner.os == 'Windows'
       - run: python tests/parallel.py
-        timeout-minutes: 35  # some of GitHub's machines take almost twice as long as others
+        timeout-minutes: 50  # some of GitHub's machines take almost twice as long as others
         env:
           PYTHONUNBUFFERED: "1"
       - run: pip install . && agentos --version

@@ -76,7 +76,7 @@ class Eyes:
 
     def rest(self, after: float = 40) -> None:
         """Nobody has looked at anything for a while, so the browser can go."""
-        if self.viewer and time.time() - self.used > after and self.lock.acquire(blocking=False):
+        if self.viewer and time.time() - self.used >= after and self.lock.acquire(blocking=False):
             try:
                 self._end()
             finally:
@@ -124,15 +124,15 @@ class Album:
 
     def __init__(self, root: Path):
         self.place = root / ".agentos" / "product"
-        self._read: tuple[float, dict] = 0.0, {}
+        self._read: tuple[tuple, dict] = (), {}
 
     @property
     def have(self) -> dict[str, dict]:
         """What is known about each version there are pictures of, oldest first."""
         path = self.place / "pictures.json"
         try:
-            at = path.stat().st_mtime
-            if at != self._read[0]:
+            at = path.stat()
+            if (at := (at.st_ino, at.st_mtime_ns, at.st_size)) != self._read[0]:  # it's a new file each time, and two of them can be from the same moment
                 self._read = at, {k: v for k, v in json.loads(system.read(path)).items() if isinstance(v, dict) and ABOUT <= v.keys()}
         except (OSError, ValueError, AttributeError):
             return {}
@@ -171,7 +171,7 @@ class Album:
             tmp = self.place / "pictures.tmp"
             system.write(tmp, json.dumps(pics))
             system.swap_in(tmp, self.place / "pictures.json")  # only now, because from here on someone may ask for them
-            self._read = 0.0, {}
+            self._read = (), {}
         return what
 
     def picture(self, sha: str, size: str) -> bytes | None:

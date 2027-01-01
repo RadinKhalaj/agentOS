@@ -38,7 +38,9 @@ const returned = m => (sentBack[m.id] || 0) > Date.now() && S.tasks.some(t => t.
 
 /* ---- moving them ---- */
 let spots = null, grip = null, shown = { rects: {}, boxes: [], follow: {} }  // spots[view][id] = [how far right of the middle its own middle is, how far down its top, who led it then, in which run]
-const viewed = () => ($("hall").clientWidth < 640 ? "narrow" : "wide") + (several() ? "-chart" : "")
+/** With one orchestrator: do its agents stand in rows, because there's no room for an arc? */
+const inRows = (n, W) => W < 640 || innerWidth <= 900 || n > 5 && W < 880
+const viewed = () => { const W = $("hall").clientWidth; return several() ? W < 640 ? "narrow-chart" : "wide-chart" : inRows(crew().length, W) ? "narrow" : "wide" }
 const spotsName = () => "agentos-spots:" + repo
 function spotsNow() {
   if (!spots || spots.of !== repo) { try { spots = JSON.parse(kept("local", spotsName())) || {} } catch { spots = {} } spots.of = repo }
@@ -123,6 +125,15 @@ function stage() {
   } finally { S = real }
 }
 const seatOf = id => document.querySelector(`.player[data-id="${CSS.escape(id)}"]`)
+const tools_ = { key: "", low: 0 }
+/** How far down the buttons at the top left reach if everyone has to start below them, or 0 if they fit beside the lead orchestrator, or lie elsewhere. It counts every button there can be, so nobody moves when one more shows up. */
+function underTools(W, rows) {
+  const t = $("tools"), many = several(), over = innerWidth > 900 && (many || rows), beside = over && many && W >= 640 && headOf(), key = [W, innerWidth, many, rows, !!beside].join(); if (tools_.key === key) return tools_.low
+  const all = [...t.children], was = all.map(e => e.hidden), low = most => { t.style.setProperty("--beside", most); return t.offsetTop + t.offsetHeight }
+  t.classList.toggle("flat", many || rows); all.forEach(e => e.hidden = false)
+  tools_.low = !over || beside && low(W / 2 - 152 + "px") <= 96 ? 0 : low("none"); if (!over) low("none")
+  all.forEach((e, i) => e.hidden = was[i]); tools_.key = key; return tools_.low
+}
 function player(id, cls, ...kids) {
   let b = seatOf(id); if (b?.classList.contains(cls)) return b
   b?.remove(); b = el("button", "player " + cls, ...kids); b.dataset.id = id; b.type = "button"; if (id === "lead") b.id = "lead"
@@ -150,12 +161,13 @@ function beats(b, id) {
     if (c) on += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}L${(x * r).toFixed(1)} ${(y * r).toFixed(1)}`; else off += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}l0 .01` })
   b.querySelector(".beat").setAttribute("d", on); b.querySelector(".rest").setAttribute("d", off)
 }
-function places(n, W, H) {
-  if (W < 640) {  // narrow: small, in rows of up to three, orchestrator underneath
-    const per = n === 4 ? 2 : 3, rows = Math.ceil(n / per), row = 134, top = n ? rows * row + 12 : 196  // with nobody yet, the welcome is above it
-    return { h: Math.max(H, top + 156), w: Math.min(122, Math.floor(W / Math.max(1, Math.min(per, n)))), d: 56, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, r * row + 12] } }
+function places(n, W, H, under) {
+  const hi = n ? 0 : $("welcome").offsetHeight, wide = innerWidth > 900  // with nobody yet, the welcome is above the orchestrator
+  if (inRows(n, W)) {  // small, and the orchestrator underneath
+    const most = W < 640 ? 3 : Math.min(6, Math.floor(W / 122)), rows = Math.ceil(n / most), per = Math.ceil(n / rows) || 1, row = 134, low = n ? rows * row + 12 : 196, first = under + (n && wide ? inside((H - under - low - 156) / 3, 0, 70) : 0), top = hi && wide ? Math.max(under + hi + 36, H - 190) : first + low
+    return { h: Math.max(H, top + 156), w: Math.min(122, Math.floor(W / per)), d: 56, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, first + r * row + 12] } }
   }
-  const two = n > 5, h = Math.max(H, two ? 640 : 500), lead = [W / 2, h - 236], out = two ? Math.ceil(n * .56) : n
+  const two = n > 5, h = Math.max(H, two ? 640 : 500, hi && wide ? .34 * H + hi / 2 + 248 : 0), lead = [W / 2, h - 236], out = two ? Math.ceil(n * .56) : n
   const arc = (i, k, rx, ry, wide) => { const a = Math.PI / 2 + (k === 1 ? 0 : (.5 - i / (k - 1)) * wide); return [W / 2 + rx * Math.cos(a), lead[1] - ry * Math.sin(a)] }
   const rx = Math.min(W / 2 - 100, 560), ry = lead[1] - 18
   return { h, w: 176, d: two ? 78 : 104, big: 138, lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * .8)) : arc(i - out, n - out, rx * .66, ry * .42, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
@@ -166,7 +178,8 @@ function face(b, big, small, name, on, doing) {
   set(b.querySelector(".name"), name); set(b.querySelector(".on"), on); set(b.querySelector(".now"), doing || "")
 }
 function dials() {
-  const team = crew(), hall = $("hall"), W = hall.clientWidth, phone = W < 640, P = places(team.length, W, hall.clientHeight), auto = {}
+  const team = crew(), hall = $("hall"), W = hall.clientWidth, phone = inRows(team.length, W), under = underTools(W, phone), P = places(team.length, W, hall.clientHeight, under), auto = {}
+  $("welcome").style.setProperty("--at", phone ? (under + P.lead[1]) / 2 + "px" : "34%")
   const seatAt = ([x, y], w, h) => ({ x: x - w / 2, y, w, h }); auto.lead = seatAt(P.lead, phone ? 220 : 280, P.big + 74)
   team.forEach((m, i) => auto[m.id] = seatAt(P.at(i), P.w, P.d + (phone ? 74 : 62)))
   const h = Math.max(P.h, lowest(auto) + 6), at = {}, mid = r => r.x + r.w / 2, put = (b, r, d) => b.style.cssText = `left:${mid(r).toFixed(1)}px;top:${r.y.toFixed(1)}px;--d:${d}px`
@@ -212,8 +225,8 @@ function inOrder(ids, shared) {
 let pen = null
 const long_ = (text, font) => { pen ||= document.createElement("canvas").getContext("2d"); pen.font = font; return pen.measureText(text).width }
 /** Everyone's place in the chart: the lead orchestrator on top, below it the others, each in a box with its own agents, and between two boxes the agents they share. */
-function plot(W, H) {
-  const phone = W < 640, under = innerWidth > 900 ? 40 : 0 /* the buttons lie on top of it there */, top = headOf(), team = [...crew(), ...hoped()], own = id => team.filter(m => certain(m) && ledBy(m).length === 1 && ledBy(m)[0] === id), shared = team.filter(m => certain(m) && ledBy(m).length > 1), loose = team.filter(m => !certain(m))
+function plot(W, H, under) {
+  const phone = W < 640, top = headOf(), team = [...crew(), ...hoped()], own = id => team.filter(m => certain(m) && ledBy(m).length === 1 && ledBy(m)[0] === id), shared = team.filter(m => certain(m) && ledBy(m).length > 1), loose = team.filter(m => !certain(m))
   const direct = top && (own(top).length || shared.some(m => ledBy(m).includes(top)))  // the lead orchestrator has agents of its own only if the user wants that
   const cols = inOrder([...heads().filter(i => i !== top), ...direct ? [top] : []], shared), add = editable() && S.status !== "running" && !S.before, rects = {}, boxes = [], adds = [], follow = {}
   let lanes = cols.map((id, i) => shared.filter(m => ledBy(m).length === 2 && ledBy(m).includes(id) && ledBy(m).includes(cols[i + 1]))), foot = shared.filter(m => !lanes.some(l => l.includes(m))), y
@@ -221,18 +234,18 @@ function plot(W, H) {
   for (const id of cols) for (const m of own(id)) follow[m.id] = id
   if (phone) {
     const X = 30, w = W - X - 10, PAD = 8, AH = 50, OH = 56, small = (m, y) => rects[m.id] = { x: X + PAD + 16, y, w: w - 2 * PAD - 16, h: AH }
-    if (top) rects[top] = { x: 10, y: 10 + under, w: W - 20, h: 68 }
-    y = under + (top ? 92 : 50)
+    const start = under ? under + 8 : 10; if (top) rects[top] = { x: 10, y: start, w: W - 20, h: 68 }
+    y = start + (top ? 82 : 40)
     cols.forEach((id, i) => {
       const mine = own(id), h = 2 * PAD + OH + (mine.length ? 4 + mine.length * (AH + 6) : 0) + (add ? 44 : 0); boxes.push({ id, x: X, y, w, h }); rects[anchor(id)] = { x: X + PAD, y: y + PAD, w: w - 2 * PAD, h: OH }
       mine.forEach((m, j) => small(m, y + PAD + OH + 10 + j * (AH + 6))); if (add) adds.push({ id, empty: !mine.length, x: X + PAD + 16, y: y + h - PAD - 36, w: w - 2 * PAD - 16, h: 36 })
       y += h + 10; lanes[i].forEach(m => { small(m, y); y += AH + 10 })
     })
     foot.concat(loose).forEach(m => { small(m, y + 4); y += AH + 8 })
-    return { h: Math.max(H, y + 8), rects, boxes, adds, follow, cols, lanes, foot, loose, top, anchor, phone, tall: false, bus: 20 + under }
+    return { h: Math.max(H, y + 8), rects, boxes, adds, follow, cols, lanes, foot, loose, top, anchor, phone, tall: false, bus: start + 10 }
   }
   const PAD = 10, GAP = 14, STEM = 18, MID = 26, sum = a => a.reduce((x, y) => x + y, 0), below = () => foot.length + loose.length ? 34 : 14
-  let OH = 70; y = top ? 126 : 88
+  const lower = under && Math.max(0, under - (top ? 4 : 43)); let OH = 70; y = lower + (top ? 126 : 88)
   const fits = most => { const c = cols.map(id => inside(Math.ceil(own(id).length / most), 1, 2)), n = lanes.filter(l => l.length).length; return { c, n, w: Math.min(236, Math.floor((W - 28 - (cols.length + n - 1) * GAP - sum(c.map(k => 2 * PAD + (k > 1 ? MID : STEM)))) / (sum(c) + n))) } }
   const more = S.status === "running" || add ? 44 : 0, rows = () => Math.max(2, Math.floor((H - y - 2 * PAD - OH - 12 - more - below() - (below() > 14 ? 70 : 0)) / 71))
   let f = fits(rows()); if (f.w < 136) f = fits(99)
@@ -244,7 +257,7 @@ function plot(W, H) {
   const tall = team.length > 0 && full(AH + 17) <= H; if (tall) AH += 17; else if (full(AH) > H) { AH -= 3; RG = 5 }
   const tight = RG < 8
   const down = Math.round(inside((H - full(AH)) / 4, 0, 34)), boxH = 2 * PAD + OH + (most ? 12 - RG + most * (AH + RG) : 0) + (add ? 44 : 0), width = f.c.map(k => k * f.w + 2 * PAD + (k > 1 ? MID : STEM)); y += down
-  if (top) rects[top] = { x: W / 2 - 130, y: 14 + down, w: 260, h: 70 }
+  if (top) rects[top] = { x: W / 2 - 130, y: lower + 14 + down, w: 260, h: 70 }
   let x = (W - sum(width) - f.n * f.w - (cols.length + f.n - 1) * GAP) / 2
   cols.forEach((id, i) => {
     const mine = own(id), first = y + PAD + OH + 12, two = f.c[i] > 1; boxes.push({ id, x, y, w: width[i], h: boxH }); rects[anchor(id)] = { x: x + PAD, y: y + PAD, w: width[i] - 2 * PAD, h: OH }
@@ -255,7 +268,7 @@ function plot(W, H) {
   })
   const end = Math.max(y + boxH, y + PAD + OH + 12 + deep * (AH + RG) - RG), rest = [...foot, ...loose]
   rest.forEach((m, j) => { const r = Math.floor(j / per), n = Math.min(per, rest.length - r * per); rects[m.id] = { x: W / 2 + (j % per - n / 2) * (fw + GAP) + GAP / 2, y: end + 34 + r * (AH + 10), w: fw, h: AH } })
-  return { h: Math.max(H, end + (rest.length ? 34 + last * (AH + 10) : 0) + 12), rects, boxes, adds, follow, cols, lanes, foot, loose, top, anchor, phone, tall, tight, bus: top ? 105 + down : 62 + down }
+  return { h: Math.max(H, end + (rest.length ? 34 + last * (AH + 10) : 0) + 12), rects, boxes, adds, follow, cols, lanes, foot, loose, top, anchor, phone, tall, tight, bus: lower + (top ? 105 : 62) + down }
 }
 /** A line along these points, with round corners. */
 function bent(points, r = 9) {
@@ -271,7 +284,7 @@ function between(a, b) {
   const right = bx > ax, p = n(right ? a.x + a.w : a.x), q = n(right ? b.x : b.x + b.w), m = n((p + q) / 2); return `M${p} ${ay}C${m} ${ay} ${m} ${by_} ${q} ${by_}`
 }
 function chart() {
-  const hall = $("hall"), W = hall.clientWidth, P = plot(W, hall.clientHeight), { top, cols, anchor, phone } = P; hall.classList.toggle("slim", phone); $("tools").style.setProperty("--beside", top && !phone && innerWidth > 900 ? W / 2 - 152 + "px" : "none")  // beside the lead orchestrator
+  const hall = $("hall"), W = hall.clientWidth, P = plot(W, hall.clientHeight, underTools(W)), { top, cols, anchor, phone } = P; hall.classList.toggle("slim", phone)
   const team = [...crew(), ...hoped()], lines = [], links = [], auto = Object.fromEntries(Object.entries(P.rects).map(([id, r]) => [isLead(id) ? seat(id) : id, r]))
   const how = !!lobby && S.status === "idle", h = Math.max(P.h, lowest(auto) + (how ? phone ? 74 : 50 : 10)), at = {}, mid = r => r.x + r.w / 2, half = r => r.y + r.h / 2
   // Whoever leads agents takes its box and them along.

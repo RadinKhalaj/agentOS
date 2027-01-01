@@ -22,6 +22,15 @@ const good = async (page, what, f, ...given) => {
     await page.waitForTimeout(150)
   }
 }
+/** The same in windows of every size: whole screens, half of one, a tablet, a phone. */
+const everywhere = async (what, f, ...given) => {
+  for (const [width, height] of [[1500, 900], [1280, 720], [1200, 768], [1100, 768], [1050, 700], [960, 1000], [920, 600], [820, 1180], [390, 800]]) {
+    await pc.setViewportSize({ width, height })
+    await pc.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    await good(pc, `${what}, ${width} wide`, f, ...given)
+  }
+  await pc.setViewportSize({ width: 1366, height: 768 })
+}
 
 /** What the time shows everywhere, all read at the same moment. */
 const times = () => {
@@ -30,23 +39,44 @@ const times = () => {
   return { strip: secs(strip.innerText), says: strip.innerText.replace(/\s+/g, " ").trim(), first: strip.parentElement.firstElementChild === strip, card: secs(seatOf(a.member).querySelector(".timer").textContent), top: secs($("yours").textContent), title: secs(document.title) }
 }
 /** Is anything cut off or covered, or does it stick out? */
-const tidy = room => {
-  const seen = e => e.getClientRects().length > 0, at = e => e.getBoundingClientRect(), over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
-  const cards = [...document.querySelectorAll(".player")].filter(seen), head = document.querySelector("header"), bad = [], says = c => c.querySelector(".name").textContent
-  if (document.documentElement.scrollWidth > innerWidth) bad.push("the page is too wide")
-  for (const c of cards) for (const e of [...c.querySelectorAll(".name, .on, .state")].filter(seen)) if (at(e).top < at(c).top - 1 || at(e).bottom > at(c).bottom + 1 || e.scrollHeight > e.clientHeight + 2) bad.push(`"${e.textContent}" is cut off`)
-  cards.forEach((c, i) => cards.slice(i + 1).forEach(d => over(at(c), at(d)) && bad.push(`${says(c)} covers ${says(d)}`)))
+const tidy = asked => {
+  const seen = e => e.getClientRects().length > 0, at = e => e.getBoundingClientRect(), over = (p, q) => p.some(a => q.some(b => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1))
+  const words = e => { const r = document.createRange(); r.selectNodeContents(e); return at(r) }, head = document.querySelector("header"), bad = []
+  // What there is to see of someone: a card, or a dial and the words under it.
+  const parts = c => c.matches(".round") ? [at(c.querySelector(".dial")), ...[...c.querySelectorAll(".name, .on, .now")].filter(e => seen(e) && e.textContent.trim()).map(words)] : c.id === "welcome" ? [...c.children].filter(seen).map(e => e.textContent.trim() ? words(e) : at(e)) : [at(c)]
+  const there = [...document.querySelectorAll(".player, #welcome, #rank, #how")].filter(seen).map(c => [(c.querySelector(".name") || c).textContent.trim().slice(0, 40), parts(c)])
+  if (document.documentElement.scrollWidth > innerWidth || $("hall").scrollWidth > $("hall").clientWidth || $("hall").offsetWidth > $("stage").clientWidth) bad.push("the page is too wide")
+  for (const c of [...document.querySelectorAll(".plate")].filter(seen)) for (const e of [...c.querySelectorAll(".name, .on, .state")].filter(seen)) if (at(e).top < at(c).top - 1 || at(e).bottom > at(c).bottom + 1 || e.scrollHeight > e.clientHeight + 2) bad.push(`"${e.textContent}" is cut off`)
+  there.forEach(([who, p], i) => there.slice(i + 1).forEach(([other, q]) => over(p, q) && bad.push(`${who} covers ${other}`)))
   if (innerWidth > 900) {
-    for (const b of [...document.querySelectorAll("#tools .btn")].filter(seen)) for (const c of cards) if (over(at(b), at(c))) bad.push(`${b.textContent} covers ${says(c)}`)
+    for (const b of [...$("tools").children].filter(seen)) for (const [who, p] of there) if (over([at(b)], p)) bad.push(`${b.textContent} covers ${who}`)
     if (head.scrollWidth > head.clientWidth || head.offsetHeight > 70) bad.push(`the header is ${head.scrollWidth} wide and ${head.offsetHeight} high`)
     if ($("goal").offsetWidth < 100) bad.push(`${$("goal").offsetWidth} are left for the goal`)
-    if (room && !seen($("yours"))) bad.push("no time at the top")
+    if (asked && innerWidth >= 1200 && !seen($("yours"))) bad.push("no time at the top")
   }
   return bad.join(", ")
 }
+/** Is everything that belongs to the product above it, and nothing on top of something else? */
+const barred = () => {
+  const bar = $("prodbar").getBoundingClientRect(), on = [...$("prodbar").children].filter(e => e.getClientRects().length && !e.matches(".gap")), at = on.map(e => e.getBoundingClientRect()), says = e => e.id || "Team and Product", bad = []
+  on.forEach((e, i) => { const a = at[i]; if (a.left < bar.left + 4 || a.right > bar.right - 4 || a.bottom > bar.bottom) bad.push(`${says(e)} sticks out`)
+    at.slice(i + 1).forEach((b, j) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1 && bad.push(`${says(e)} covers ${says(on[i + 1 + j])}`)) })
+  for (const id of ["prodpath", "prodpoint"]) if (!on.includes($(id))) bad.push(`no ${id}`)
+  return bad.join(", ")
+}
+const team = (page, e) => page.evaluate(e => post("team", JSON.stringify({ effort: "", instructions: "", ...e })), e)
 
 try {
   await pc.goto(url)
+  await everywhere("the start", tidy)
+  for (const [i, role] of ["Foundation engineer", "Interface designer", "Application engineer", "Test engineer", "Data engineer", "Map specialist", "Accessibility tester", "Guide writer", "Demo producer"].entries()) {
+    await team(pc, { op: "add", role, model: "", leads: [] })
+    await pc.waitForFunction(n => S.team.length === n, i + 1)
+    if ([4, 8].includes(i)) await everywhere(`one orchestrator and ${i + 1} agents`, tidy)
+  }
+  for (const id of await pc.evaluate(() => S.team.map(m => m.id))) await team(pc, { op: "remove", id })
+  await pc.waitForFunction(() => !S.team.length)
+
   await pc.click("#share")
   await pc.click("#closed [data-share=internet]")
   await pc.locator("#soon").getByText("Your links are on their way").waitFor()
@@ -71,7 +101,8 @@ try {
   await pc.click("#howmany label:nth-of-type(4)")
   await pc.click("#headsave")
   await pc.waitForFunction(() => heads().length === 3)
-  await good(phone, "three orchestrators on a phone's start screen", tidy, false)
+  await good(phone, "three orchestrators on a phone's start screen", tidy)
+  await everywhere("three orchestrators before they start", tidy)
   await pc.fill("#text", "A map of free food with a guide")
   await pc.click("#send")
   await pc.locator(".ask:not([hidden]) .go").click()
@@ -86,15 +117,14 @@ try {
   await shot(pc, "2-asked")
   await shot(phone, "3-asked")
   await good(phone, "on a phone the time and the answers are in view", () => [...document.querySelectorAll("#asks .left, #asks .btn")].some(e => { const r = e.getBoundingClientRect(); return !r.height || r.top < 0 || r.bottom > innerHeight || r.right > innerWidth }) && "they aren't")
-  await good(phone, "and nothing is cut off", tidy, false)
+  await good(phone, "and nothing is cut off", tidy)
   await phone.click("#dash")
   await phone.click("#yours")
   await good(phone, "over the Dashboard a button with the time leads back", () => (board.open || document.activeElement.dataset.id !== S.asks[0].id) && "it doesn't")
-  for (const width of [1500, 1280, 1200, 1100, 1024, 920]) {
-    await pc.setViewportSize({ width, height: 768 })
-    await good(pc, `everything fits into a window ${width} wide`, tidy, width >= 1200)
-  }
-  await pc.setViewportSize({ width: 1366, height: 768 })
+  await everywhere("everything fits", tidy, true)
+  await pc.click("#tools [data-v=product]")
+  await everywhere("what is above the product", barred)
+  await pc.click("#prodbar [data-v=team]")
   let now = a
   for (let i = 0; i < 100 && now && now.strip >= a.strip; i++) { await pc.waitForTimeout(200); now = await pc.evaluate(times) }
   assert(!now || now.strip < a.strip, JSON.stringify([a, now]))

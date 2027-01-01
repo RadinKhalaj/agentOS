@@ -141,8 +141,8 @@ class Pins:
         if its := next((p for i in range(len(parts)) if (p := "/".join(parts[i:])) in have), ""):  # the framework knows, but from where it runs
             line = re.search(r":(\d+)(:\d+)?$", pin["file"])
             out[its] = [99, f"{its}:{line[1]}" if line else its]
-        made = [(rf"\b(function|class|const|let|var) +{re.escape(name)}\b", weight) for name, weight in zip(re.findall(r"[A-Za-z_]\w{2,}", pin["component"].replace(" in ", " ")), (5, 2))]
-        for how, term, weight in [*(("-F", *x) for x in terms(pin)), *(("-E", *x) for x in made)]:
+        made = [(f"(function|class|const|let|var) +{name}", weight) for name, weight in zip(re.findall(r"[A-Za-z_]\w{2,}", pin["component"].replace(" in ", " ")), (5, 2))]
+        for how, term, weight in [*(("-F", *x) for x in terms(pin)), *(("-wE", *x) for x in made)]:  # not every computer's git knows \b
             found = g.git(self.root, "grep", "-n", "-I", how, "--max-count=2", "-e", term, ref, "--", check=False).stdout.splitlines()
             for hit in found[:40]:
                 file, _, rest = hit.removeprefix(f"{ref}:").partition(":")

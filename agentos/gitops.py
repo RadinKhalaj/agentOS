@@ -11,6 +11,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path, PureWindowsPath
 
 from . import system
@@ -148,20 +150,35 @@ def add_worktree(root: Path, path: Path, branch: str, start: str) -> bool:
     """Create the worktree, or reuse it (and its branch) if already there. True if newly created."""
     if (path / ".git").exists():
         return False
-    git(root, "worktree", "prune")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if git(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).returncode == 0:
-        git(root, "worktree", "add", str(path), branch)
-    else:
-        git(root, "worktree", "add", "-b", branch, str(path), start)
+    _add(root, path, lambda: [str(path), branch] if has_branch(root, branch) else ["-b", branch, str(path), start])
     return True
+
+
+_trees = threading.Lock()
+
+
+def _add(root: Path, path: Path, how) -> None:
+    """Git can't have a worktree added while it tidies up after another one, so only one thread at a time does either. If another program got in between, it
+    works the next time. `how` is asked again then, because the branch may be there already."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for wait in (0.1, 0.5, 0):
+        with _trees:
+            git(root, "worktree", "prune", check=False)
+            try:
+                git(root, "worktree", "add", *how())
+                return
+            except GitError:
+                if not wait:
+                    raise
+        time.sleep(wait)
 
 
 def remove_worktree(root: Path, path: Path) -> None:
     if path.exists():
         git(root, "worktree", "remove", "--force", str(path), check=False)
         shutil.rmtree(path, ignore_errors=True)
-    git(root, "worktree", "prune", check=False)
+    with _trees:
+        git(root, "worktree", "prune", check=False)
 
 
 def delete_branch(root: Path, branch: str) -> None:
@@ -256,9 +273,7 @@ def advance(integ_wt: Path, branch: str) -> str:
 
 def add_copy(root: Path, path: Path, commit: str) -> None:
     """A checkout of a commit that belongs to no branch."""
-    git(root, "worktree", "prune")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    git(root, "worktree", "add", "--detach", str(path), commit)
+    _add(root, path, lambda: ["--detach", str(path), commit])
 
 
 def put_at(wt: Path, commit: str) -> list[str]:

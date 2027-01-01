@@ -2868,6 +2868,38 @@ class GitWorkTests(Base):
         g.delete_branch(self.root, "a")
         self.assertNotIn("a", self.git("branch", "--format=%(refname:short)").split())
 
+    def test_worktrees_at_the_same_moment(self):
+        def go(k):
+            for i in range(5):
+                wt = self.tmp / f"{k}-{i}" / "main"
+                g.add_copy(self.root, wt, "main") if k % 2 else g.add_worktree(self.root, wt, f"{k}-{i}", "main")
+                self.assertTrue((wt / "f.txt").is_file())
+                g.remove_worktree(self.root, wt)
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(go, range(4)))
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 4)
+
+    def test_another_program_tidies_up_in_between(self):
+        real, tried = g.git, []
+
+        def git(cwd, *args, **kw):
+            if args[:2] == ("worktree", "add"):
+                tried.append(args[2:])
+                if len(tried) <= fails:
+                    if "-b" in args:
+                        real(cwd, "branch", args[3], args[5])  # git makes that first
+                    raise g.GitError("git worktree add: fatal: could not create directory of '.git/worktrees/c': No such file or directory")
+            return real(cwd, *args, **kw)
+
+        with mock.patch.object(g, "git", git), mock.patch.object(g.time, "sleep"):
+            fails, c = 2, self.tmp / "c"
+            self.assertTrue(g.add_worktree(self.root, c, "c", "main"))
+            self.assertEqual((tried, g.branch_name(c), (c / "f.txt").is_file()), ([("-b", "c", str(c), "main"), (str(c), "c"), (str(c), "c")], "c", True))
+            tried.clear()
+            fails = 3
+            self.assertRaisesRegex(g.GitError, "could not create directory", g.add_copy, self.root, self.tmp / "d", "main")
+            self.assertEqual(len(tried), 3)
+
     def test_one_commit_per_task_whatever_the_agent_did(self):
         (self.a / "x").write_text("1")
         self.git("add", "-A", cwd=self.a)
@@ -7167,15 +7199,15 @@ class RunningTests(Base):
         self.assertEqual(running.guess(self.root), {"setup": f"{python} -m pip install -r requirements.txt", "start": f"GRADIO_SERVER_PORT=$PORT {python} app.py"})
 
     def test_ports_are_free_and_nobody_else_gets_them(self):
-        a = running.take_ports()
-        with mock.patch.object(running.secrets, "randbelow", lambda n: (a - running.FIRST) // running.BLOCK):
-            b = running.take_ports()  # would have been the same
-            self.assertEqual(b, a + running.BLOCK)
+        first, block = 30000, running.BLOCK  # none of the tests that run at the same time are there
+        a = next(a for a in range(first, first + 800, block) if all(running.unused(p) for p in range(a, a + 3 * block)))
+        with mock.patch.multiple(running, FIRST=first, LAST=first + 900), mock.patch.object(running.secrets, "randbelow", lambda n: (a - first) // block):
+            self.assertEqual([running.take_ports(), running.take_ports()], [a, a + block])
             running.give_back(a)
             with socket.create_server(("127.0.0.1", a + 3)):
                 self.assertFalse(running.unused(a + 3))
-                self.assertEqual(running.take_ports(), a + 2 * running.BLOCK)  # one of the ten is taken
-        for port in (a, b, a + 2 * running.BLOCK):
+                self.assertEqual(running.take_ports(), a + 2 * block)  # one of the ten is taken
+        for port in (a + block, a + 2 * block):
             running.give_back(port)
 
     def go(self, cmd, then=None, wait=60, **more):
@@ -7560,6 +7592,7 @@ class PlaceTests(Base):
         self.assertEqual(sorted(self.place.put(b)), ["index.html", "more/new.js"])
         self.assertEqual(((self.wt / "index.html").read_text(), (self.wt / "made" / "x").exists()), (page("Two"), True))
         self.assertEqual((self.place.put(b), self.place.put(a) and (self.wt / "more" / "new.js").exists()), ([], False))
+        (self.wt / ".git").unlink()  # it's hidden on Windows, where nobody can overwrite a hidden file
         (self.wt / ".git").write_text("gitdir: /nowhere")  # the folder is damaged
         self.assertIsNone(self.place.put(b))
         self.assertEqual((self.wt / "index.html").read_text(), page("Two"))
@@ -7638,7 +7671,9 @@ class AlbumTests(Base):
         self.assertEqual((self.album.picture(c, "desk"), self.album.have[c].get("only")), (b"Two", None))
         self.assertEqual((other.same("d" * 40, "e" * 40), other.same(a, a)), (False, True))
         self.assertEqual((other.same("d" * 40, b), self.album.have[b]["only"]), (False, "task"))  # not merged, as far as anybody knows
+        was = (self.album.place / "pictures.json").stat().st_mtime_ns
         self.assertTrue(other.same(b, b))  # merged just as it was
+        os.utime(self.album.place / "pictures.json", ns=(was, was))  # and in the same moment, as far as a slow clock can tell
         self.assertEqual((self.album.have[b].get("only"), self.album.picture(b, "desk"), other.same("d" * 40, b)), (None, b"Two", True))
         for sha, size in ((a, "huge"), (a, "../x"), ("../../" + "a" * 20, "desk"), ("", "desk"), (a[:11], "desk"), (a + "/../x", "desk")):
             self.assertEqual((self.album.picture(sha, size), self.album.map(sha, size)), (None, []), (sha, size))
@@ -7801,7 +7836,7 @@ class LiveTests(Base):
 
     def test_it_grows_with_every_commit(self):
         self.commit(README_DOT_md="# hi")
-        d = self.until(lambda d: d["main"]["state"] == "none")
+        d = self.until(lambda d: d["main"]["state"] == "none" and d["main"]["says"])
         self.assertEqual((d["on"], d["main"]["says"], d["pictures"]), (True, "There is nothing in it yet that opens in a browser.", []))
         a = self.commit(index_DOT_html=page("One"), style_DOT_css="h1{color:red}")
         d = self.until(lambda d: self.shows(a)(d) and d["pictures"])
@@ -8754,6 +8789,14 @@ class PointingTests(ShareTests):
             time.sleep(0.05)
         return r
 
+    def got(self, n):
+        """What has been sent, as soon as that are this many. The window goes on before the answer is there."""
+        end = time.time() + 60
+        while len(self.sent) < n:
+            self.assertLess(time.time(), end)
+            time.sleep(0.05)
+        return self.sent
+
     def point(self, x, y):
         """Click there in the product, wherever that is in the window. Returns what the window says it is."""
         left, top, scale = self.js("(() => { const r = $('prodscreen').getBoundingClientRect(); return [r.left, r.top, prod.scale] })()")
@@ -8828,7 +8871,7 @@ class PointingTests(ShareTests):
         self.assertEqual(self.sent, [])  # it asks once more
         self.js("[...$('prodsays').querySelectorAll('button')].find(b => b.textContent === 'Undo what came after?').click()")
         self.until("prod.see === 'main'")
-        self.assertEqual(self.sent, [("rollback", self.sha, "")])
+        self.assertEqual(self.got(1), [("rollback", self.sha, "")])
         self.assertEqual(self.v.seen["errors"], [])
 
 
