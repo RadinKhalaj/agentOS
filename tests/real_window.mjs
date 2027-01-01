@@ -23,13 +23,13 @@ const good = async (page, what, f, ...given) => {
   }
 }
 /** The same in windows of every size: whole screens, half of one, a tablet, a phone. */
-const everywhere = async (what, f, ...given) => {
-  for (const [width, height] of [[1500, 900], [1280, 720], [1200, 768], [1100, 768], [1050, 700], [960, 1000], [920, 600], [820, 1180], [390, 800]]) {
-    await pc.setViewportSize({ width, height })
-    await pc.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
-    await good(pc, `${what}, ${width} wide`, f, ...given)
+const everywhere = async (what, f, given = [], page = pc) => {
+  for (const [width, height] of [[1500, 900], [1366, 641], [1280, 720], [1200, 768], [1100, 768], [1050, 700], [960, 1000], [920, 600], [820, 1180], [390, 800]]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    await good(page, `${what}, ${width} wide`, f, ...given)
   }
-  await pc.setViewportSize({ width: 1366, height: 768 })
+  await page.setViewportSize({ width: 1366, height: 768 })
 }
 
 /** What the time shows everywhere, all read at the same moment. */
@@ -41,9 +41,9 @@ const times = () => {
 /** Is anything cut off or covered, or does it stick out? */
 const tidy = asked => {
   const seen = e => e.getClientRects().length > 0, at = e => e.getBoundingClientRect(), over = (p, q) => p.some(a => q.some(b => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1))
-  const words = e => { const r = document.createRange(); r.selectNodeContents(e); return at(r) }, head = document.querySelector("header"), bad = []
+  const words = e => { const r = document.createRange(); r.selectNodeContents(e); const a = at(r), b = at(e), cut = getComputedStyle(e).overflow === "hidden"; return cut ? { left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) } : a }, head = document.querySelector("header"), bad = []
   // What there is to see of someone: a card, or a dial and the words under it.
-  const parts = c => c.matches(".round") ? [at(c.querySelector(".dial")), ...[...c.querySelectorAll(".name, .on, .now")].filter(e => seen(e) && e.textContent.trim()).map(words)] : c.id === "welcome" ? [...c.children].filter(seen).map(e => e.textContent.trim() ? words(e) : at(e)) : [at(c)]
+  const parts = c => c.matches(".round") ? [at(c.querySelector(".dial")), ...[...c.querySelectorAll(".name, .on, .now")].filter(e => seen(e) && e.textContent.trim()).map(e => e.matches(".says:not(.small) > .now") ? at(e) : words(e))] : c.id === "welcome" ? [...c.children].filter(seen).map(e => e.textContent.trim() ? words(e) : at(e)) : [at(c)]
   const there = [...document.querySelectorAll(".player, #welcome, #rank, #how")].filter(seen).map(c => [(c.querySelector(".name") || c).textContent.trim().slice(0, 40), parts(c)])
   if (document.documentElement.scrollWidth > innerWidth || $("hall").scrollWidth > $("hall").clientWidth || $("hall").offsetWidth > $("stage").clientWidth) bad.push("the page is too wide")
   for (const c of [...document.querySelectorAll(".plate")].filter(seen)) for (const e of [...c.querySelectorAll(".name, .on, .state")].filter(seen)) if (at(e).top < at(c).top - 1 || at(e).bottom > at(c).bottom + 1 || e.scrollHeight > e.clientHeight + 2) bad.push(`"${e.textContent}" is cut off`)
@@ -64,6 +64,16 @@ const barred = () => {
   for (const id of ["prodpath", "prodpoint"]) if (!on.includes($(id))) bad.push(`no ${id}`)
   return bad.join(", ")
 }
+/** So many agents with long names, all of them at work, and the last three talk. Nothing from AgentOS reaches the page any more after that. */
+const crowd = n => {
+  window.fetch = () => new Promise(() => {}); const model = Object.keys(S.agents)[0], says = "I can take the shared types and the loader, if you keep the names we have now and tell me before you change any of them"
+  lobby.team = S.team = ["Machine learning and data engineer", "Accessibility and internationalization tester", "Backend engineer", "Payments and subscriptions specialist", "Designer", "Infrastructure and deployment engineer",
+    "Copywriter", "Real-time collaboration engineer", "QA", "Augmented reality interaction designer", "Map specialist", "Pitch coach"].slice(0, n).map((role, i) => ({ id: "m" + i, role, agent: model, leads: [], instructions: "" }))
+  Object.assign(S, { status: "running", goal: "A map of free food", talks: [{ id: "k1", topic: "the shared types", status: "open", members: S.team.slice(-3).map(m => m.id), messages: S.team.slice(-3).map(m => ({ from: m.id, text: says, t: now() })) }],
+    tasks: S.team.map((m, i) => ({ id: "t" + i, owner: m.id, title: "Something worth doing " + i, status: ["running", "testing", "pending", "done"][i % 4], depends_on: [], files: [], spans: i % 4 === 2 ? [] : [{ start: now() - 65 * i - 20, agent: model }] })) })
+  for (const a of Object.values(S.agents)) a.state ||= "ready"
+  draw(); return crew().length === n && talks().length === 1
+}
 const team = (page, e) => page.evaluate(e => post("team", JSON.stringify({ effort: "", instructions: "", ...e })), e)
 
 try {
@@ -74,6 +84,15 @@ try {
     await pc.waitForFunction(n => S.team.length === n, i + 1)
     if ([4, 8].includes(i)) await everywhere(`one orchestrator and ${i + 1} agents`, tidy)
   }
+  const other = await open({ viewport: { width: 1366, height: 768 } })
+  await other.goto(url)
+  await other.waitForFunction(() => S?.team.length === 9)
+  for (const n of [3, 5, 7, 9, 12]) {
+    assert(await other.evaluate(crowd, n))
+    await everywhere(`${n} agents with long names, three of them talking`, tidy, [], other)
+  }
+  await shot(other, "0-talking")
+  await other.close()
   for (const id of await pc.evaluate(() => S.team.map(m => m.id))) await team(pc, { op: "remove", id })
   await pc.waitForFunction(() => !S.team.length)
 
@@ -121,7 +140,7 @@ try {
   await phone.click("#dash")
   await phone.click("#yours")
   await good(phone, "over the Dashboard a button with the time leads back", () => (board.open || document.activeElement.dataset.id !== S.asks[0].id) && "it doesn't")
-  await everywhere("everything fits", tidy, true)
+  await everywhere("everything fits", tidy, [true])
   await pc.click("#tools [data-v=product]")
   await everywhere("what is above the product", barred)
   await pc.click("#prodbar [data-v=team]")

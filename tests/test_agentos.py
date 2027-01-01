@@ -6405,6 +6405,7 @@ class RehearsalTests(Base):
                 looks.append((address, says[-1], len(up)))
                 if len(looks) == 14:
                     asked[-1][2].tunnel.kill()
+                    asked[-1][2].tunnel.wait(20)  # on a busy computer it would look once more before that has ended
                 return 4 <= len(looks) < 10
             how = hackathon.tidy_start({"start": self.serve, "address": self.address})
             with mock.patch.object(share, "opens", look), self.assertRaisesRegex(coach.Trouble, "connection to Cloudflare has ended by itself"):
@@ -7239,11 +7240,21 @@ class RunningTests(Base):
         self.assertEqual((came, over), (False, False))
 
     def test_it_says_that_it_is_somewhere_else(self):
+        other = free_port()
+        self.files(index_DOT_html=page("Hi"), port=f"{other}\n")
+        with mock.patch.object(running, "STRAY", 0):
+            came, run, at, *_ = self.go(f"read -r P < port; printf '\\033[32mLocal:\\033[39m http://localhost:\\033[1m%s\\033[22m/\\n' $P; {serving(self.tmp, '$P')}")
+        self.assertEqual((came, at, run.fixed()), (True, ("127.0.0.1", other, False), []))
+
+    def test_a_port_in_the_command(self):
+        """Who logs in with another service needs the same address every time, and not every tool says where it is."""
         self.files(index_DOT_html=page("Hi"))
         other = free_port()
         with mock.patch.object(running, "STRAY", 0):
-            came, run, at, *_ = self.go(f"printf '\\033[32mLocal:\\033[39m http://localhost:\\033[1m{other}\\033[22m/\\n'; {serving(self.tmp, other)}")
+            came, run, at, *_ = self.go(serving(self.tmp, other))
         self.assertEqual((came, at), (True, ("127.0.0.1", other, False)))
+        for cmd, ports in (("npm run dev -- --port 3000", [3000]), ("PORT=5173 node server.js --workers=12", [5173]), ("flask run -p3000 -h 0.0.0.0:8080", [3000, 8080]), ("npm run dev -- --port $PORT", []), ("npx serve@1.10234 80 99999 1023 v2.2024.1", []), ("make run3000x", [])):
+            self.assertEqual([p for p, _ in running.Running(cmd, self.root).fixed()], ports, cmd)
 
     def test_pages_count_more_than_an_api(self):
         """Two servers, and the one with the port it was given only has answers for programs."""
@@ -7876,6 +7887,17 @@ class LiveTests(Base):
         d = self.until(lambda d: self.shows(a)(d) and d["pictures"])
         self.assertEqual([(p["sha"], p["title"]) for p in d["pictures"]], [(a, "As a task")])
 
+    def test_the_same_port_for_every_version(self):
+        """For products where people log in with another service, which only comes back to the address it was given."""
+        port = free_port()
+        self.cfg.project["start"] = serving(self.tmp, port).replace((self.tmp / "serve.py").as_posix(), "server.py")
+        with mock.patch.object(running, "STRAY", 0):
+            for name in ("One", "Two"):
+                sha = self.commit(index_DOT_html=page(name), server_DOT_py=SERVE)
+                d = self.until(self.shows(sha))
+                for at in (d["main"], {"url": f"http://127.0.0.1:{port}"}):
+                    self.assertIn(f"<title>{name}</title>", self.text(at))
+
     def test_a_command_that_stops_working(self):
         """Whoever shows it to someone has the version before, and is told."""
         up = serving(self.tmp, "$PORT").replace((self.tmp / "serve.py").as_posix(), "server.py")
@@ -8238,6 +8260,9 @@ class PinTests(Base):
         self.assertEqual(traces(words="", file="C:\\x\\src\\App.tsx")[0][0], "src/App.tsx")
         self.assertEqual((traces(words="nowhere"), traces(words="", html="")), ([], []))
         self.assertEqual(traces(words="[.*", component="(", file="../../etc/passwd"), [])
+        commit_files(self, a_DOT_js="One\n" * 500, **{f"dist__{i}_DOT_js": "One\n" for i in range(50)})
+        self.git("branch", "-f", orch.s["integ"])
+        self.assertEqual([f for f, _ in traces(html='<h1 class="basket-title">One</h1>')], ["src/Basket.tsx", "a.js", "src/words.js"])  # a file full of it hides no other, and says no more than one with a single line
 
     def test_while_the_team_works(self):
         self.replies(plan=[self.first(task("b", "SH: while ! test -e \"$FAKE/go\"; do sleep 0.05; done; echo 1 > other.txt", "astra", ["a"]))])
@@ -8518,6 +8543,10 @@ class SketchTests(Base):
         item = self.until(lambda s: len(s["items"]) == 2 and s["items"][1]["state"] != "busy")["items"][1]
         self.assertEqual((item["n"], item["as"], item["state"], item["asked"], "stays empty" in item["wrong"], len(self.calls())), (2, "Bold", "ready", ["darker"], True, 4))  # the user decides what it's worth
         self.assertIn("darker", self.calls()[2]["prompt"])
+        self.work(self.draws(page("Swapper", "<!-- error: nope is not defined -->")))
+        self.do("more", id=s["id"], many=1)
+        item = self.until(lambda s: len(s["items"]) == 3 and s["items"][2]["state"] != "busy")["items"][2]
+        self.assertEqual((item["title"], item["errors"], "nope" in item["wrong"]), ("Swapper", ["nope is not defined"], True))  # someone drew that one before, so there was nothing to look at
 
     def test_change_one(self):
         self.work(self.draws(page("One")))
@@ -8537,7 +8566,7 @@ class SketchTests(Base):
         self.work("true")
         self.do("change", id=s["id"], n=1, text="green")
         s = self.until()
-        self.assertEqual((s["items"][0]["state"], s["items"][0]["error"].partition(": ")[2]), ("ready", "it made no page"))  # it stays as it was
+        self.assertEqual((s["items"][0]["state"], s["items"][0]["error"].partition(": ")[2]), ("ready", "it changed nothing"))  # it stays as it was
 
     def test_change_one_while_the_others_are_still_being_made(self):
         self.work(f'test "$(basename "$PWD")" = sketch-1 || while ! test -e "$FAKE/go"; do sleep 0.05; done; {self.draws(page("One"))}')
@@ -8604,6 +8633,8 @@ class SketchTests(Base):
         self.assertEqual((s["items"][0]["state"], s["items"][0]["sha"]), ("failed", ""))
         self.assertRegex(s["items"][0]["error"], r"^\w+: ")
         self.assertGreater(len({c["cli"] for c in self.calls()}), 1)
+        with self.assertRaisesRegex(ValueError, "isn't ready"):  # there is nothing to change
+            self.do("change", id=s["id"], n=1, text="greener")
         self.work(self.draws(page("There")))
         self.do("again", id=s["id"], n=1)
         self.assertEqual([self.until()["items"][0][k] for k in ("title", "error")], ["There", ""])

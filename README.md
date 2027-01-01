@@ -131,6 +131,8 @@ version is in its place. You can use it there, go to its other pages, or look at
   you see it before you say yes, or AgentOS finds it in the project and asks you first. It runs on your computer, in a checkout of its own.
 - **It stays up.** If the newest version doesn't start, you go on with the one before it and see why. **Have it fixed** gives that to the team,
   with the error.
+- **Logging in with Google, GitHub and the like** only works at the address you registered with them. Fix the port in the start command, say
+  `start = "npm run dev -- --port 3000"` in the [settings](#configure), and log in at `http://localhost:3000` in your browser.
 - **Look over someone's shoulder.** The menu above it also has what each agent is working on right now, before anybody has checked it.
 - **Every version is kept**, with its picture, under **Versions**. Click one and it runs as it was then. If that was better, go back to it: what came
   after it is kept on a branch.

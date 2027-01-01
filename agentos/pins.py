@@ -143,10 +143,11 @@ class Pins:
             out[its] = [99, f"{its}:{line[1]}" if line else its]
         made = [(f"(function|class|const|let|var) +{name}", weight) for name, weight in zip(re.findall(r"[A-Za-z_]\w{2,}", pin["component"].replace(" in ", " ")), (5, 2))]
         for how, term, weight in [*(("-F", *x) for x in terms(pin)), *(("-wE", *x) for x in made)]:  # not every computer's git knows \b
-            found = g.git(self.root, "grep", "-n", "-I", how, "--max-count=2", "-e", term, ref, "--", check=False).stdout.splitlines()
-            for hit in found[:40]:
+            hits = set()  # once in a file says as much as a hundred times
+            for hit in g.git(self.root, "grep", "-n", "-I", how, "-e", term, ref, "--", check=False).stdout.splitlines():
                 file, _, rest = hit.removeprefix(f"{ref}:").partition(":")
-                if file in have and not UNSEEN.search(file) and not re.search(r"(^|/)(dist|build|vendor|node_modules)/|[.-]lock\b|lock\.(json|yaml)$|\.min\.", file):
+                if file not in hits and len(hits) < 30 and file in have and not UNSEEN.search(file) and not re.search(r"(^|/)(dist|build|vendor|node_modules)/|[.-]lock\b|lock\.(json|yaml)$|\.min\.", file):
+                    hits.add(file)
                     had = out.setdefault(file, [0, file])
                     had[0] += weight
                     had[1] = f"{file}:{' '.join(rest.split())[:160]}" if had[1] == file else had[1]

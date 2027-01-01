@@ -28,7 +28,8 @@ function agentDoes(m) {
   const mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), next = mine.filter(t => t.status === "pending"), done = mine.length > 0 && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
   const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id), s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
   const after = next.length && next[0].depends_on.map(d => task(d)).filter(d => d && d.status !== "done").map(d => d.title)
-  return { t, talk, done, on: onModel(m, model) + (a && a.state !== "ready" ? `, ${a.state}` : ""), tone: S.before ? "" : talk ? "chat" : t ? TONE[t.status] : broke ? "bad" : done ? "good" : "", big: talk ? "" : s ? span(now() - s.start) : done ? "✓" : "",
+  const off = a && a.state !== "ready" ? `, ${a.state}` : ""
+  return { t, talk, done, says: !!spoke, on: onModel(m, model) + off, short: (model || "") + off, tone: S.before ? "" : talk ? "chat" : t ? TONE[t.status] : broke ? "bad" : done ? "good" : "", big: talk ? "" : s ? span(now() - s.start) : done ? "✓" : "",
     what: S.before ? "was there last time" : talk ? several() ? `talking with ${others_(talk, m.id)}` : "talking" : t ? doing(t) : broke ? "stuck" : done ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free",
     more: talk ? spoke ? line(spoke.text, 110) : "about: " + line(talk.topic, 60) : t ? !several() && t.status === "running" && line(events.findLast(e => e.task === t.id && by(e) === m.id)?.text || "", 60) || t.title : after?.length ? "after " + after.join(", ") : next.length ? "next: " + next[0].title : several() && mine.length ? mine.at(-1).title : "" }
 }
@@ -39,8 +40,8 @@ const returned = m => (sentBack[m.id] || 0) > Date.now() && S.tasks.some(t => t.
 /* ---- moving them ---- */
 let spots = null, grip = null, shown = { rects: {}, boxes: [], follow: {} }  // spots[view][id] = [how far right of the middle its own middle is, how far down its top, who led it then, in which run]
 /** With one orchestrator: do its agents stand in rows, because there's no room for an arc? */
-const inRows = (n, W) => W < 640 || innerWidth <= 900 || n > 5 && W < 880
-const viewed = () => { const W = $("hall").clientWidth; return several() ? W < 640 ? "narrow-chart" : "wide-chart" : inRows(crew().length, W) ? "narrow" : "wide" }
+const inRows = W => W < 640 || innerWidth <= 900 || !arcs(W)
+const viewed = () => { const W = $("hall").clientWidth; return several() ? W < 640 ? "narrow-chart" : "wide-chart" : inRows(W) ? "narrow" : "wide" }
 const spotsName = () => "agentos-spots:" + repo
 function spotsNow() {
   if (!spots || spots.of !== repo) { try { spots = JSON.parse(kept("local", spotsName())) || {} } catch { spots = {} } spots.of = repo }
@@ -134,6 +135,13 @@ function underTools(W, rows) {
   tools_.low = !over || beside && low(W / 2 - 152 + "px") <= 96 ? 0 : low("none"); if (!over) low("none")
   all.forEach((e, i) => e.hidden = was[i]); tools_.key = key; return tools_.low
 }
+const corner_ = { key: 0, is: null }
+/** How far right and how far down each of them reaches if they stand below each other, with a little room around them. */
+function corner() {
+  if (corner_.key === innerWidth) return corner_.is
+  const t = $("tools"), all = [...t.children], was = all.map(e => e.hidden), flat = t.classList.contains("flat"); t.classList.remove("flat"); all.forEach(e => e.hidden = false)
+  Object.assign(corner_, { key: innerWidth, is: all.map(e => [t.offsetLeft + e.offsetLeft + e.offsetWidth + 6, t.offsetTop + e.offsetTop + e.offsetHeight + 4]) }); all.forEach((e, i) => e.hidden = was[i]); t.classList.toggle("flat", flat); return corner_.is
+}
 function player(id, cls, ...kids) {
   let b = seatOf(id); if (b?.classList.contains(cls)) return b
   b?.remove(); b = el("button", "player " + cls, ...kids); b.dataset.id = id; b.type = "button"; if (id === "lead") b.id = "lead"
@@ -161,16 +169,40 @@ function beats(b, id) {
     if (c) on += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}L${(x * r).toFixed(1)} ${(y * r).toFixed(1)}`; else off += `M${(x * 38).toFixed(1)} ${(y * 38).toFixed(1)}l0 .01` })
   b.querySelector(".beat").setAttribute("d", on); b.querySelector(".rest").setAttribute("d", off)
 }
+/** An arc around the orchestrator, or two: where each dial goes if the words under it are `w` wide. */
+function arcAt(n, W, h, { w, out, step, fx, fy }) {
+  const lead = [W / 2, h - 236], rx = Math.min(W / 2 - w / 2 - 12, 560), ry = lead[1] - 18
+  const arc = (i, k, rx, ry, wide) => { const a = Math.PI / 2 + (k === 1 ? 0 : (.5 - i / (k - 1)) * wide); return [W / 2 + rx * Math.cos(a), lead[1] - ry * Math.sin(a)] }
+  return { lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * step)) : arc(i - out, n - out, rx * fx, ry * fy, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
+}
+/** How many lines the longest of these names takes if there is this much room. More than three are never shown. */
+const nameWide = s => long_(s, "650 14px system-ui, sans-serif"), linesOf = (names, w) => Math.min(3, Math.max(1, ...names.map(name => { let n = 1, line = ""; for (const word of name.split(/\s+/)) { const more = line ? line + " " + word : word; if (line && nameWide(more) > w - 2) { n++; line = word } else line = more } return n })))
+const arcs_ = { key: "", is: null }
+/** The best arcs in which nobody gets in anybody's way, or null if there are none. Every computer has other letters, so it goes by how wide the names are here. It stays the same as long as the window and the team do.
+    `talk` is how many lines there is room for when somebody says something: none if it only fits without a bubble. What matters less has the smaller cost. */
+function arcs(W) {
+  const names = crew().map(m => m.role), n = names.length, H = innerHeight - 160, key = [W, H, ...names].join("|"); if (arcs_.key === key) return arcs_.is  // what the header and the line of tasks leave
+  const shapes = [], sizes = [], word = Math.min(176, Math.max(112, ...names.flatMap(s => s.split(/\s+/)).map(s => nameWide(s) + 2)))
+  if (n < 6) for (const step of [.8, .7, .6, .9, 1]) shapes.push({ out: n, step, d: 104, h: 500, cost: 10 * Math.abs(step - .8) })
+  if (n > 2) for (const more of [0, 1]) for (const step of [.8, .7, .9]) for (const fx of [.66, .6, .54, .7]) for (const fy of [.42, .46, .5, .54, .58]) for (const h of [640, 600, 560]) { const out = Math.ceil(n * .56) + more; if (out < n) shapes.push({ out, step, fx, fy, d: 78, h, cost: 3 * more + 10 * Math.abs(step - .8) + 25 * Math.abs(fx - .66) + 12 * (fy - .42) + Math.max(0, h - H) / 5 + (n < 6 ? 4 : 0) }) }
+  for (let w = 176; w >= word; w -= 4) { const lines = linesOf(names, w); sizes.push({ w, high: 40 + 18 * lines, cost: 6 * (lines - 1) + (176 - w) / 8 }) }
+  const taken = corner(), clear = (s, more) => { const { lead, at } = arcAt(n, W, Math.max(H, s.h), s), all = names.map((_, i) => at(i)), words = s.high + more, low = s.d + words
+    return all.every((a, i) => taken.every(([right, under]) => a[0] - s.w / 2 >= right || a[1] >= under || a[0] - s.d / 2 >= right && a[1] + s.d >= under) && (a[1] + low <= lead[1] || Math.abs(a[0] - lead[0]) >= (s.w + 138) / 2 + 6)
+      && all.slice(i + 1).every(b => { const x = Math.abs(a[0] - b[0]), y = Math.abs(a[1] - b[1]); return x >= s.w + 8 || y >= low || y >= words && x >= (s.w + s.d) / 2 + 6 })) }
+  let is = null, least = 1e9
+  for (const s of shapes.filter(s => s.h <= H + 40).sort((a, b) => a.cost - b.cost)) {
+    if (s.cost >= least) break
+    if (!n || clear({ ...s, w: word, high: 58 }, 0)) for (const z of sizes) for (const [talk, cost] of [[3, 0], [2, 1], [1, 3], [0, 6]]) if (s.cost + z.cost + cost < least && clear({ ...s, ...z }, talk && 18 * talk - 6)) { least = s.cost + z.cost + cost; is = { ...s, ...z, talk } }
+  }
+  Object.assign(arcs_, { key, is }); return is
+}
 function places(n, W, H, under) {
   const hi = n ? 0 : $("welcome").offsetHeight, wide = innerWidth > 900  // with nobody yet, the welcome is above the orchestrator
-  if (inRows(n, W)) {  // small, and the orchestrator underneath
-    const most = W < 640 ? 3 : Math.min(6, Math.floor(W / 122)), rows = Math.ceil(n / most), per = Math.ceil(n / rows) || 1, row = 134, low = n ? rows * row + 12 : 196, first = under + (n && wide ? inside((H - under - low - 156) / 3, 0, 70) : 0), top = hi && wide ? Math.max(under + hi + 36, H - 190) : first + low
-    return { h: Math.max(H, top + 156), w: Math.min(122, Math.floor(W / per)), d: 56, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, first + r * row + 12] } }
+  if (inRows(W)) {  // small, and the orchestrator underneath
+    const most = W < 640 ? 3 : Math.min(6, Math.floor(W / 122)), rows = Math.ceil(n / most), per = Math.ceil(n / rows) || 1, w = Math.min(W < 640 ? 122 : 160, Math.floor(W / per)), row = [120, 134, 152][linesOf(crew().map(m => m.role), w) - 1], low = n ? rows * row + 12 : Math.max(196, hi + 24), first = under + (n && wide ? inside((H - under - low - 156) / 3, 0, 70) : 0), top = hi && wide ? Math.max(under + hi + 36, H - 190) : first + low
+    return { h: Math.max(H, top + 156), w, d: 56, high: row - 62, big: 92, lead: [W / 2, top], at: i => { const r = i / per | 0, k = Math.min(per, n - r * per); return [W * (i % per + .5) / k, first + r * row + 12] } }
   }
-  const two = n > 5, h = Math.max(H, two ? 640 : 500, hi && wide ? .34 * H + hi / 2 + 248 : 0), lead = [W / 2, h - 236], out = two ? Math.ceil(n * .56) : n
-  const arc = (i, k, rx, ry, wide) => { const a = Math.PI / 2 + (k === 1 ? 0 : (.5 - i / (k - 1)) * wide); return [W / 2 + rx * Math.cos(a), lead[1] - ry * Math.sin(a)] }
-  const rx = Math.min(W / 2 - 100, 560), ry = lead[1] - 18
-  return { h, w: 176, d: two ? 78 : 104, big: 138, lead, at: i => i < out ? arc(i, out, rx, ry, Math.min(Math.PI * .86, (out - 1) * .8)) : arc(i - out, n - out, rx * .66, ry * .42, Math.min(Math.PI * .86, (n - out - 1) * .95)) }
+  const s = arcs(W), h = Math.max(H, s.h, hi && wide ? .34 * H + hi / 2 + 248 : 0); return { ...s, h, big: 138, ...arcAt(n, W, h, s) }
 }
 function face(b, big, small, name, on, doing) {
   const c = b.querySelector(".dial > span"), key = big + "|" + small
@@ -178,10 +210,10 @@ function face(b, big, small, name, on, doing) {
   set(b.querySelector(".name"), name); set(b.querySelector(".on"), on); set(b.querySelector(".now"), doing || "")
 }
 function dials() {
-  const team = crew(), hall = $("hall"), W = hall.clientWidth, phone = inRows(team.length, W), under = underTools(W, phone), P = places(team.length, W, hall.clientHeight, under), auto = {}
+  const team = crew(), hall = $("hall"), W = hall.clientWidth, phone = inRows(W), under = underTools(W, phone), P = places(team.length, W, hall.clientHeight, under), auto = {}
   $("welcome").style.setProperty("--at", phone ? (under + P.lead[1]) / 2 + "px" : "34%")
   const seatAt = ([x, y], w, h) => ({ x: x - w / 2, y, w, h }); auto.lead = seatAt(P.lead, phone ? 220 : 280, P.big + 74)
-  team.forEach((m, i) => auto[m.id] = seatAt(P.at(i), P.w, P.d + (phone ? 74 : 62)))
+  team.forEach((m, i) => auto[m.id] = seatAt(P.at(i), P.w, P.d + P.high + 4))
   const h = Math.max(P.h, lowest(auto) + 6), at = {}, mid = r => r.x + r.w / 2, put = (b, r, d) => b.style.cssText = `left:${mid(r).toFixed(1)}px;top:${r.y.toFixed(1)}px;--d:${d}px`
   for (const id in auto) at[id] = settled(id, () => Object.keys(auto).every(o => o === id || spotOf(o) || apart(placed(id, auto[id], W, h), auto[o]))) ? placed(id, auto[id], W, h) : auto[id]
   $("players").style.height = h + "px"; $("rank").hidden = $("ownhead").hidden = $("how").hidden = true
@@ -190,8 +222,8 @@ function dials() {
   face(lead, big, what, titled(LEAD), on ? effortOf(leadOf(LEAD), on) ? onModel(leadOf(LEAD), on) : `${on}${S.agents[on] ? ", " + S.agents[on].model : ""}` : "", last && !S.ended ? line(last.text, 80) : ""); beats(lead, "lead")
   const wires = [], tall = $("lead").offsetHeight
   for (const m of team) {
-    const b = dial(m.id), r = at[m.id], x = mid(r), d = agentDoes(m), word = S.before ? "last time" : d.what; put(b, r, P.d); if (phone) b.style.width = P.w + "px"; b.className = `player round ${d.tone}${phone ? " small" : ""}${S.before ? " before" : ""}${grip?.on && grip.id === m.id ? " held" : ""}`; b.title = m.instructions || ""
-    face(b, S.before ? "" : d.big, phone ? "" : word, m.role, d.on, phone ? word : d.more); beats(b, m.id)  // a small dial has no room for the word
+    const b = dial(m.id), r = at[m.id], x = mid(r), d = agentDoes(m), word = S.before ? "last time" : d.what; put(b, r, P.d); b.style.width = P.w + "px"; b.style.setProperty("--talk", P.talk ?? 3); b.className = `player round ${d.tone}${d.says ? " says" : ""}${phone ? " small" : P.talk ? "" : " hushed"}${S.before ? " before" : ""}${grip?.on && grip.id === m.id ? " held" : ""}`; b.title = m.instructions || ""
+    face(b, S.before ? "" : d.big, phone ? "" : word, m.role, long_(d.on, "12px system-ui, sans-serif") > P.w ? d.short : d.on, phone ? word : d.more); beats(b, m.id)  // a small dial has no room for the word
     // From under its name to the orchestrator, whose dial covers the end. If it was moved, from whichever side is nearer.
     const low = r.y + b.offsetHeight + 5, c = [mid(L), L.y + P.big / 2], below = r.y > L.y + tall, side = !below && low > c[1] - 8, from = below ? [x, r.y + 2] : side ? [x, r.y + P.d / 2] : [x, low], to = below ? [c[0], L.y + tall + 4] : c
     const bend = below || side ? [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2] : [(from[0] + to[0]) / 2 + (from[0] - to[0]) * .2, Math.max((from[1] + to[1]) / 2 + 24, from[1])], back = returned(m)

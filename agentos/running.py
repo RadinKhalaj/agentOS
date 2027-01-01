@@ -22,7 +22,7 @@ from . import system
 from .adapters import _screen, _spawn, secrets as keys_in
 
 WAIT = 120  # seconds until something has to answer
-STRAY = 6  # seconds before another address than the one we gave counts, and until we stop waiting for something better than what answers
+STRAY = 6  # seconds before another port than the one we gave counts, and until we stop waiting for something better than what answers
 BLOCK = 10  # ports for one product: PORT, and the ones after it if it has several servers
 FIRST, LAST = 31000, 32700  # where those are. Nothing else usually is there
 PLACES = ("", "public", "site", "web", "www", "static", "frontend", "client", "app", "src", "dist", "build", "out", "docs")
@@ -204,6 +204,10 @@ class Running:
         its = range(self.port, self.port + BLOCK) if self.box else range(1, 65536)
         return list(dict.fromkeys((int(m[2]), m[1] == "https") for m in ADDRESS.finditer("\n".join(self.out)) if int(m[2]) in its))
 
+    def fixed(self) -> list[tuple[int, bool]]:
+        """Ports in the command itself. Logging in with another service only comes back to an address that was registered there, so some projects need the same one every time."""
+        return [] if self.box else [(int(p), False) for p in re.findall(r"(?<![\d.])\d{4,5}(?![\w.])", self.cmd) if 1023 < int(p) < 65536]
+
     @property
     def over(self) -> bool:
         return self.job is None or self.job.done()
@@ -244,7 +248,7 @@ class Running:
     def _find(self) -> tuple[str, int, bool] | None:
         """Where it can be seen, once that is clear. What shows a page counts more than what only answers, like an API."""
         now, best = time.time(), None
-        for port, tls in dict.fromkeys([(self.port, False), *(self.printed() if now - self.began > STRAY or self.first else ())]):
+        for port, tls in dict.fromkeys([(self.port, False), *([*self.printed(), *self.fixed()] if now - self.began > STRAY or self.first else ())]):
             if not (host := listening(port)):
                 continue
             status, page = visit(host, port, tls)

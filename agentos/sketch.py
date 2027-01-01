@@ -18,7 +18,6 @@ from . import coach, files, pins, system
 from . import gitops as g
 from . import prompts as P
 from .adapters import Turn
-from .eyes import about
 from .front import Front
 from .viewer import NoPicture
 
@@ -84,6 +83,8 @@ class Sketches:
                     raise ValueError("it's being changed already")
                 if not text:
                     raise ValueError("say what should change about it")
+                if not item["sha"]:
+                    raise ValueError("it isn't ready yet")
                 item.update(state="busy", t=time.time(), doing="", asked=[*item["asked"], text][-10:])
                 self._start(s, [item], lambda orch, i: P.resketch(s["text"], [*i["asked"]], pin and pins.what(pin), pin))
         elif op == "again":  # it didn't work the first time
@@ -244,7 +245,7 @@ class Sketches:
                             break
                     data = self._read(page)
                     if not data or data == was:
-                        why = f"{agent}: {r.error[:300] if r.error else 'it made no page'}"
+                        why = f"{agent}: {r.error[:300] if r.error else 'it changed nothing' if data else 'it made no page'}"
                         continue
                     if len(data) > BIG:
                         why = f"{agent}: the page is too big"
@@ -276,20 +277,18 @@ class Sketches:
         if not data or not self.live or self.config().checks["browser"] == "off":
             return ""
         sha, seen, place = hashlib.sha1(data).hexdigest(), {}, page.parent / ".agentos" / "look"
-        if have := self.live.album.have.get(sha):
-            return "; ".join(filter(None, [have["says"], *have["errors"][:5]]))
-        front = Front("")
-        try:
-            await asyncio.to_thread(self._keep, place, data)
-            front.show(folder=place)
-            for size in ("desk", "phone"):
-                seen[size] = await asyncio.to_thread(self.live.eyes.look, front.url + "/", size, True)
-        except NoPicture:
-            return ""
-        finally:
-            await asyncio.to_thread(front.close)
-        now = about(seen)
-        self.live.album.keep(sha, seen, only="sketch")
+        if not (now := self.live.album.have.get(sha)):
+            front = Front("")
+            try:
+                await asyncio.to_thread(self._keep, place, data)
+                front.show(folder=place)
+                for size in ("desk", "phone"):
+                    seen[size] = await asyncio.to_thread(self.live.eyes.look, front.url + "/", size, True)
+            except NoPicture:
+                return ""
+            finally:
+                await asyncio.to_thread(front.close)
+            now = self.live.album.keep(sha, seen, only="sketch")
         with self.lock:
             item.update(wide=now["wide"], fits=now["fits"], errors=now["errors"])
         return "; ".join(filter(None, [now["says"], *now["errors"][:5]]))

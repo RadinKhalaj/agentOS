@@ -75,19 +75,20 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .dial .beat { stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; fill: none; }
 .dial .rest { stroke: var(--line); stroke-width: 2; stroke-linecap: round; fill: none; }
 .dial span { position: absolute; inset: 0; display: grid; place-content: center; font: 600 calc(var(--d) * .135) / 1.25 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--ink); }
-.dial small { font-size: 11px; line-height: 1.2; max-width: 74px; font-weight: 500; color: var(--tone, var(--soft)); }
+.dial small { font-size: clamp(10px, var(--d) * .106, 11.5px); line-height: 1.2; max-width: 74px; font-weight: 500; color: var(--tone, var(--soft)); }
 .round > .dial { color: var(--tone, var(--soft)); } .round.chat { --tone: var(--chat); }
 :is(.work, .check, .merge, .good, .bad) > .dial .face { stroke: currentColor; }
 .player:hover .face, .player[aria-expanded=true] .face { fill: var(--raise); stroke: currentColor; }
 .name, .on, .now { text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 5px var(--bg), 0 0 8px var(--bg); }
-.name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 650; line-height: 1.3; }
-.on { display: block; font-size: 12px; color: var(--soft); }
+.name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 650; line-height: 1.3; }
+.on { display: block; font-size: 12px; color: var(--soft); } .round .on { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .round .name { -webkit-line-clamp: 3; }
 .now { display: block; font: 11.5px/1.5 var(--mono); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 17px; }
 .round.small > .dial > span { font-size: 11px; padding: 0 12px; } .round.small > .now { font: 600 12.5px/1.4 system-ui, sans-serif; color: var(--tone, var(--soft)); }
 .round.boss { width: 280px; } .round.boss .name { font-size: 16px; }
 #links { position: absolute; left: 0; top: 0; pointer-events: none; }
 #links path { fill: none; stroke: var(--chat); stroke-width: 1.5; opacity: .6; } #links .flow { stroke-width: 5; stroke-linecap: round; stroke-dasharray: .1 16; opacity: 1; }
-.chat > .dial .face { stroke: currentColor; } .chat > .now { color: var(--ink); font: 13px/1.4 system-ui, sans-serif; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.chat > .dial .face { stroke: currentColor; } .chat > .now { font: 13px/1.4 system-ui, sans-serif; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--talk, 3); }
+#players .hushed > .now { -webkit-line-clamp: 1; } .round.says > .now { color: var(--ink); } .round.says:not(.small, .hushed) > .now { margin-top: 2px; padding: 0 8px; border-block: 4px solid var(--panel); border-radius: 9px; background: var(--panel); box-shadow: 0 0 0 1px var(--chat); text-shadow: none; }
 #welcome { position: absolute; left: 50%; top: var(--at, 34%); transform: translate(-50%, -50%); width: min(520px, 86%); text-align: center; text-wrap: balance; }
 #welcome h2 { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; } #welcome p { margin: 0; color: var(--soft); font-size: 15px; }
 
@@ -184,7 +185,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   body, body:has(#alarm:not([hidden])) { display: flex; flex-direction: column; } header, #alarm { flex: none; } header { flex-wrap: wrap; gap: 8px; padding: 11px 14px; } header > h1 { flex-basis: 55%; } header > .btn { padding: 6px 12px; } #cost, #yours { display: none; }
   /* The question is in view here, unless something covers it. */
   body:has(:is(#board, #look):not([hidden])) #yours { display: block; position: fixed; z-index: 10; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 11px 20px; box-shadow: 0 8px 28px rgb(0 0 0 / .35); }
-  #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
+  #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; margin-bottom: 4px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
   #stage { flex: 0 1 45dvh; overflow: hidden; grid-template-rows: minmax(0, 1fr) auto auto; } #tools { position: static; flex-direction: row; padding: 0 10px 8px; background: var(--floor); } #tools:not(:has(button:not([hidden]))) { display: none; } #tools .btn { flex: none; padding: 4px 10px; font-size: 13px; white-space: nowrap; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .round:not(#lead) { width: 122px; } .round:not(#lead, .small) .now { display: none; } #lead small { max-width: 58px; } #look { position: fixed; z-index: 9; }
 }
 @media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }  /* an iPhone zooms in on anything smaller */
