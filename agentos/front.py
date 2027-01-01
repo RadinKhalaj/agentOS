@@ -89,7 +89,7 @@ class Front:
         self.folder: Path | None = None
         self.to: tuple[str, int, bool] | None = None
         self.its = ""  # the address the product thinks it has
-        self.near: tuple[int, ...] = ()
+        self.near = tuple  # the ports of its other parts, as far as they're known by then
         self.plain = False  # whether the last page it handed out is none that our script could be put into
         self.style = self.hot = False  # whether only the looks have changed since the version before, and whether whoever serves it has put the change into open pages already
         self.why = ""
@@ -113,9 +113,9 @@ class Front:
         self.why = why
         self.ready.clear()
 
-    def show(self, folder: Path | None = None, to: tuple[str, int, bool] | None = None, its: str = "", near=(), style: bool = False, hot: bool = False) -> None:
+    def show(self, folder: Path | None = None, to: tuple[str, int, bool] | None = None, its: str = "", near=tuple, style: bool = False, hot: bool = False) -> None:
         """From now on it's this version."""
-        self.folder, self.to, self.its, self.near, self.style, self.hot = folder, to, its, tuple(near), style, hot
+        self.folder, self.to, self.its, self.near, self.style, self.hot = folder, to, its, near, style, hot
         self.hosts = {}
         self.n += 1
         self.why = ""
@@ -128,7 +128,7 @@ class Front:
         self.ready.set()
 
     def tag(self) -> bytes:
-        near = ",".join(map(str, (self.to[1], *self.near))) if self.to else ""
+        near = ",".join(map(str, (self.to[1], *self.near()))) if self.to else ""
         return f'<script src="{OURS}page.js" data-own="{html.escape(self.own)}" data-n="{self.n}" data-near="{near}"></script>'.encode()
 
     def close(self) -> None:
@@ -208,7 +208,7 @@ class Front:
                 if what == "now":
                     return self.reply(200, json.dumps({"n": front.n, "ready": front.ready.is_set(), "style": front.style, "hot": front.hot}).encode(), "application/json")
                 port, _, rest = self.path.removeprefix(OURS + "to/").partition("/")
-                if self.path.startswith(OURS + "to/") and port.isdigit() and int(port) in front.near and front.to:
+                if self.path.startswith(OURS + "to/") and port.isdigit() and int(port) in front.near() and front.to:
                     at = front.hosts.get(int(port)) or listening(int(port))
                     if at:
                         front.hosts[int(port)] = at

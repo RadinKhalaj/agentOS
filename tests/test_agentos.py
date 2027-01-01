@@ -7234,9 +7234,10 @@ class RunningTests(Base):
             run = running.Running(cmd, self.root, **more)
             try:
                 came = await run.start(wait)
-                return came, run, run.at, [*run.near], run.over, await asyncio.to_thread(then, run) if then and came else run.said()
+                said = await asyncio.to_thread(then, run) if then and came else run.said()
+                return came, run, run.at, sorted(run.more), run.over, said
             finally:
-                ports = [p for p in (run.port, run.at and run.at[1], *run.near) if p]
+                ports = [p for p in (run.port, run.at and run.at[1], *run.more) if p]
                 await run.stop()
                 for port in ports:
                     silent(self, port)
@@ -7245,8 +7246,8 @@ class RunningTests(Base):
 
     def test_from_its_start_to_its_end(self):
         self.files(index_DOT_html=page("Hi"))
-        came, run, at, near, over, text = self.go(serving(self.tmp, "$PORT"), lambda run: fetch(run.address)[2].decode())
-        self.assertEqual((came, at[0], at[2], near, over), (True, "127.0.0.1", False, [], False))
+        came, run, at, more, over, text = self.go(serving(self.tmp, "$PORT"), lambda run: fetch(run.address)[2].decode())
+        self.assertEqual((came, at[0], at[2], more, over), (True, "127.0.0.1", False, [], False))
         self.assertIn("<title>Hi</title>", text)
 
     def test_what_never_answers(self):
@@ -7320,15 +7321,42 @@ class RunningTests(Base):
         ok, pid = asyncio.run(within(run_shell(f"'{sys.executable}' deaf.py > log 2>&1 & while ! grep -qs up log; do sleep 0.05; done; echo $$", self.root), 30))
         self.assertFalse(system._alive(int(pid)))  # one that won't has to
 
-    def test_pages_count_more_than_an_api(self):
-        """Two servers, and the one with the port it was given only has answers for programs."""
+    def servers(self, late=False):
+        """A page and two servers that only have answers for programs: one with the port it was given, one with a port of its own. If they're `late`, they come up once `go` is there."""
         self.files(web__index_DOT_html=page("Hi"))
-        (self.tmp / "api.py").write_text("import http.server, os, socketserver\nclass Api(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(404)\n        self.send_header('Content-Type', 'application/json')\n"
-                                         "        self.end_headers()\n        self.wfile.write(b'{}')\nsocketserver.ThreadingTCPServer.allow_reuse_address = os.name != 'nt'\nsocketserver.ThreadingTCPServer(('127.0.0.1', int(os.environ['PORT'])), Api).serve_forever()\n")
-        other = free_port()
+        (self.tmp / "api.py").write_text("import http.server, os, pathlib, socketserver, time\nclass Api(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(404)\n        self.send_header('Content-Type', 'application/json')\n"
+                                         "        self.end_headers()\n        self.wfile.write(b'{}')\n    def log_message(self, *a): pass\nwhile 'LATE' in os.environ and not pathlib.Path('go').exists():\n    time.sleep(0.05)\n"
+                                         "socketserver.ThreadingTCPServer.allow_reuse_address = os.name != 'nt'\nport = int(os.environ.get('OWN') or os.environ['PORT'])\napi = socketserver.ThreadingTCPServer(('127.0.0.1', port), Api)\n"
+                                         "print(f'api: http://localhost:{port}', flush=True)\napi.serve_forever()\n")
+        api, pages, own = f'"{Path(sys.executable).as_posix()}" "{(self.tmp / "api.py").as_posix()}"', free_port(), free_port()
+        return f'{"export LATE=1; " if late else ""}{api} & OWN={own} {api} & cd web; echo "web: http://127.0.0.1:{pages}"; {serving(self.tmp, pages)}', pages, own
+
+    def test_pages_count_more_than_an_api(self):
+        cmd, pages, _ = self.servers()
         with mock.patch.object(running, "STRAY", 1):
-            came, run, at, near, *_ = self.go(f'cd web; "{Path(sys.executable).as_posix()}" "{(self.tmp / "api.py").as_posix()}" & cd web; echo "web: http://127.0.0.1:{other}"; {serving(self.tmp, other)}'.replace("cd web; \"", "\"", 1))
-        self.assertEqual((came, at[1], len(near)), (True, other, 1))  # the API is near, and the pages may ask it
+            came, run, at, *_ = self.go(cmd)
+        self.assertEqual((came, at[1]), (True, pages))
+
+    def test_an_api_that_takes_longer_than_the_pages(self):
+        """The pages can ask it as soon as it's there, also if only it knows where that is."""
+        cmd, pages, own = self.servers(late=True)
+        seen = front.Front()
+        self.addCleanup(seen.close)
+
+        def then(run):
+            seen.show(to=run.at, its=run.address, near=run.near)
+            ask = lambda port: fetch(f"{seen.url}/__agentos/to/{port}/x")[0]
+            before = [run.port in run.near(), own in run.near(), own in run.holds(), ask(run.port)]
+            (self.root / "go").touch()
+            end = time.time() + 60
+            while not (own in run.holds() and ask(run.port) == ask(own) == 404):
+                self.assertLess(time.time(), end, (run.near(), run.holds(), run.said()))
+                time.sleep(0.05)
+            return before, running.ours(own)
+        with mock.patch.object(running, "STRAY", 1):
+            came, run, at, more, over, (before, ours) = self.go(cmd, then)
+        self.assertEqual((came, at[1], before, ours, more), (True, pages, [True, False, False, 502], True, [own]))
+        self.assertFalse(running.ours(own))
 
     def test_in_a_container(self):
         seen = {}
@@ -7588,7 +7616,7 @@ class FrontTests(Base):
         api = self.product(data=(200, {"Access_Control_Allow_Origin": f"http://localhost:{pages}", "Content_Type": "application/json"}, b"[1]"))
         stranger = self.product(data=(200, {}, b"secret"))
         its, gone = f"http://localhost:{pages}", free_port()
-        self.front.show(to=("127.0.0.1", pages, False), its=its, near=[api, gone])
+        self.front.show(to=("127.0.0.1", pages, False), its=its, near=lambda: (api, gone))
         self.assertIn(f'data-near="{pages},{api},{gone}"'.encode(), self.get()[2])
         status, head, body = self.get(f"/__agentos/to/{api}/data?x=1", page=False, Origin=self.front.url)
         self.assertEqual((status, body, head["access-control-allow-origin"]), (200, b"[1]", self.front.url))
@@ -9089,12 +9117,18 @@ class PointingTests(ShareTests):
             time.sleep(0.05)
         return self.sent
 
-    def point(self, x, y):
-        """Click there in the product, wherever that is in the window. Returns what the window says it is."""
+    def click(self, x, y):
+        """There in the product, wherever that is in the window."""
         left, top, scale = self.js("(() => { const r = $('prodscreen').getBoundingClientRect(); return [r.left, r.top, prod.scale] })()")
         for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
             self.v.ask("Input.dispatchMouseEvent", type=kind, x=left + x * scale, y=top + y * scale, button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
-        return self.until("!$('prodcard').hidden && $('prodwhat').textContent")
+
+    CARD = "!$('prodcard').hidden && $('prodwhat').textContent"
+
+    def point(self, x, y):
+        """Click there. Returns what the window says it is."""
+        self.click(x, y)
+        return self.until(self.CARD)
 
     def test_the_host_points_at_the_running_product(self):
         self.dash.at(self.root)
@@ -9242,6 +9276,14 @@ class LostOnTheWayTests(PointingTests):
         self.until(f"!!prodView() {here}")
         self.js("$('prodpoint').click()")
         self.assertEqual(self.point(200, 340), "Button “Take it”")
+
+        self.loses, n = "page.js", self.js("$('prodframe').loads")  # somebody clicks while nobody in there listens yet
+        self.js("$('prodagain').click()")
+        self.until(f"$('prodframe').loads > {n}")
+        self.click(200, 340)
+        self.assertTrue(self.js("$('prodcard').hidden && !!prod.asked"))
+        self.loses = ""
+        self.assertEqual(self.until(self.CARD), "Button “Take it”")
 
     def test_the_start_screen(self):
         home = mock.patch.object(desktop.Path, "home", return_value=self.tmp)

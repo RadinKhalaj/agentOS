@@ -1,5 +1,5 @@
 /* The product in the middle of the window. On the host's computer it's the product itself, running. Everyone else sees pictures of it, and can point at those the same way. */
-const MAIN = "main", prod = { d: null, on: false, see: MAIN, size: "desk", pointing: false, chosen: null, over: null, marks: [], path: "/", errors: [], stuck: "", n: 0, heard: false, newer: 0, url: "", sent: "", shots: {}, map: null, busy: false }
+const MAIN = "main", prod = { d: null, on: false, see: MAIN, size: "desk", pointing: false, asked: null, chosen: null, over: null, marks: [], path: "/", errors: [], stuck: "", n: 0, heard: false, newer: 0, url: "", sent: "", shots: {}, map: null, busy: false }
 const prodView = (key = prod.see) => key === MAIN ? prod.d?.main : prod.d?.views?.[key]
 const prodLive = (key = prod.see) => role === "host" && !!prodView(key)?.sha
 /** The newest version there is a picture of. */
@@ -189,14 +189,14 @@ addEventListener("message", e => {
   if (f.id !== "prodframe" || !prod.url || e.origin !== prod.url) return
   if (d.agentos === "here" || d.agentos === "going") clearTimeout(prod.moving)
   prod.heard = true; prod.n = +d.n || 0
-  if (d.agentos === "here") { prod.newer = 0; prod.sent = prod.stuck = ""; prod.errors = []; prodTell("hello"); prodMarks(); if (prod.chosen) prodTell("choose", { selector: prod.chosen.selector }) }
+  if (d.agentos === "here") { prod.newer = 0; prod.sent = prod.stuck = ""; prod.errors = []; prodTell("hello"); prodMarks(); if (prod.asked) prodTell("choose", prod.asked); else if (prod.chosen) prodTell("choose", { selector: prod.chosen.selector }) }  // a click while it was loading got no answer
   else if (d.agentos === "at") { prod.path = String(d.path || "/").slice(0, 2000); prod.errors = prodLines(d.errors); prod.stuck = prodLines([d.stuck || ""])[0]; if (document.activeElement !== $("prodpath")) $("prodpath").value = prod.path; prodAfter() }
   else if (d.agentos === "wrong") { prod.errors = prodLines(d.errors); prod.stuck = prodLines([d.stuck || ""])[0]; prodAfter() }
   else if (d.agentos === "newer") { prod.newer = +d.to || 0; prodAfter() }
   else if (d.agentos === "fresh") { prod.newer = 0; prodAfter() }
   else if (d.agentos === "over") { prod.over = prodWhat(d.what); prodLight() }
   else if (d.agentos === "held" && prod.chosen) { prod.chosen.box = prodBox(d.box); prodLight() }
-  else if (d.agentos === "chosen") prodCard(prodWhat(d.what))
+  else if (d.agentos === "chosen") { prod.asked = null; prodCard(prodWhat(d.what)) }
   else if (d.agentos === "marks") { prod.marks = (Array.isArray(d.marks) ? d.marks : []).filter(m => Array.isArray(m) && m.every(Number.isFinite)).slice(0, 60); prodNumbers() }
 })
 // What comes from the page is its own business, so it's only ever taken for text and numbers.
@@ -311,7 +311,7 @@ function prodPoint(on) {
   if (prod.pointing === on) return
   prod.pointing = on; prod.over = null; $("prodglass").hidden = !on; set($("prodpoint"), on ? "Done" : "Point"); $("prodpoint").setAttribute("aria-pressed", on); $("prodhint").hidden = !on; prodDrop(); if (!on) prodTell("done"); prodNumbers()
 }
-const prodDrop = () => { const late = prod.chosen && !prodLive(); prod.chosen = null; $("prodcard").hidden = true; prodTell("done"); prodLight(); if (late && S) prodDraw() }
+const prodDrop = () => { const late = prod.chosen && !prodLive(); prod.chosen = prod.asked = null; $("prodcard").hidden = true; prodTell("done"); prodLight(); if (late && S) prodDraw() }
 const prodAt = e => { const r = $("prodscreen").getBoundingClientRect(); return [(e.clientX - r.left) / prod.scale, (e.clientY - r.top) / prod.scale] }
 /** What the cursor is on, or what was picked, gets a frame. */
 function prodLight() {
@@ -334,7 +334,7 @@ function prodPlace() {
   Object.assign(c.style, { left: Math.max(8, Math.min(left, R.width - W - 8)) + "px", top: Math.max(8, t) + "px" })
 }
 function prodPick(x, y, to) {
-  if (prodLive()) return prodTell("choose", to ? { to } : { x, y })
+  if (prodLive()) { prod.asked = to ? { to } : { x, y }; return prodTell("choose", prod.asked) }
   const list = to ? (prod.map || []).filter(w => w.box[0] <= to[0] + 6 && w.box[1] <= to[1] + 6 && w.box[0] + w.box[2] >= to[0] + to[2] - 6 && w.box[1] + w.box[3] >= to[1] + to[3] - 6).sort((a, b) => a.box[2] * a.box[3] - b.box[2] * b.box[3]) : prodUnder(x, y)
   prod.around = list; prodCard(list[0] ? { ...list[0], more: list.length > 1 } : { kind: "page", words: "", selector: "body", page: "/", html: "", looks: "", box: [0, 0, 1280, 800], view: [1280, 800] })
 }

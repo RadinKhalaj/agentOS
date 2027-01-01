@@ -231,7 +231,8 @@ class Running:
         self.taken: set[int] = set()  # those that something else had before this was started
         self.port, self.out, self.job, self.name = 0, [], None, ""
         self.at: tuple[str, int, bool] | None = None  # (host, port, https)
-        self.near: list[int] = []  # other ports of the same product
+        self.more: set[int] = set()  # ports outside of those it was given at which its other servers are
+        self.watch: asyncio.Task | None = None
         self.hide = keys_in(wt, {})
         self.began = self.first = 0.0
 
@@ -303,11 +304,9 @@ class Running:
         while not self.job.done() and time.time() - self.began < wait:
             if at := await asyncio.to_thread(self._find):
                 self.at = at
-                others = {*range(self.port, self.port + BLOCK), *(p for p, _ in self.printed())} - {at[1]} - self._others()
-                there = await asyncio.gather(*(asyncio.to_thread(listening, p) for p in sorted(others)))
-                self.near = [p for p, host in zip(sorted(others), there) if host]
                 with _lock:
                     _at.update(dict.fromkeys(self.holds(), self))
+                self.watch = asyncio.create_task(self._rest())
                 return True
             if time.time() - self.began > 3 * STRAY and self.blocked()[0]:  # some wait for a change then, instead of ending
                 break
@@ -339,11 +338,33 @@ class Running:
         with _lock:
             return {*self.taken, *_needed, *(p for p, run in _at.items() if run is not self)}
 
+    def near(self) -> tuple[int, ...]:
+        """Where else parts of it can be. They may come up later than the page, and say then where they are."""
+        its = {*range(self.port, self.port + BLOCK), *self.named, *(p for p, _ in self.printed())}
+        return tuple(sorted(its - {self.at[1]} - self._others())) if self.at else ()
+
+    async def _rest(self) -> None:
+        """Find out which of those ports are taken by it and not only mentioned, so that nobody thinks that somebody else is there."""
+        wait = 0.2
+        while True:
+            maybe = [p for p in self.near() if p not in self.more and not self.port <= p < self.port + BLOCK]
+            there = await asyncio.gather(*(asyncio.to_thread(listening, p, 0.3) for p in maybe))
+            with _lock:
+                if not _starting - {self}:  # else it may be one of those that is there now
+                    self.more |= {p for p, host in zip(maybe, there) if host and _at.get(p, self) is self}
+                    _at.update(dict.fromkeys(self.holds(), self))
+            await asyncio.sleep(wait)
+            wait = min(wait * 2, 10)
+
     def holds(self) -> set[int]:
         """Ports it has that it wasn't given."""
-        return {p for p in (*([self.at[1]] if self.at else ()), *self.near) if not self.port <= p < self.port + BLOCK}
+        return {p for p in (self.at[1], *self.more) if not self.port <= p < self.port + BLOCK} if self.at else set()
 
     async def stop(self) -> None:
+        if self.watch:
+            self.watch.cancel()
+            await asyncio.gather(self.watch, return_exceptions=True)
+            self.watch = None
         if self.job:
             self.job.cancel()
             await asyncio.gather(self.job, return_exceptions=True)
