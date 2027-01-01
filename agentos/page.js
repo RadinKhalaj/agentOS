@@ -113,6 +113,7 @@
   /* ---- a new version ---- */
   const typing = () => [...document.querySelectorAll("input, textarea")].some(e => e.getClientRects().length && !/^(hidden|submit|button|checkbox|radio|range|color)$/.test(e.type) && e.value !== e.defaultValue && e.value)
   const again = async () => {
+    tell("going")
     try { for (const r of await navigator.serviceWorker?.getRegistrations() || []) await r.unregister(); for (const k of await window.caches?.keys() || []) await caches.delete(k) } catch { }  // what they keep is of the version before
     location.reload()
   }
@@ -143,7 +144,7 @@
     else if (d.agentos === "pins") { pins = d.pins; marks(true) }
     else if (d.agentos === "find") { const x = found(d); x?.scrollIntoView({ block: "center", behavior: "instant" }); marks(true) }
     else if (d.agentos === "version") fresh(d.n, d.style, d.now, d.hot)
-    else if (d.agentos === "go") { if (d.by) history.go(d.by); else if (d.path) location.assign(d.path); else again() }
+    else if (d.agentos === "go") { if (d.by) history.go(d.by); else if (d.path) { tell("going"); location.assign(d.path) } else again() }
   }))
   tell("here"); if (document.readyState !== "loading") where()
 

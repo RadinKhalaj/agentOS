@@ -67,8 +67,8 @@ class Sight:
         async with self.peeking:  # one at a time: each is a server and a browser
             place, front = W.Place(self.root, wt, self.store.path / "running"), Front()
             try:
-                if why := await place.serve(how, front, self.box, ready=True, wait=START):
-                    return {"why": why, "log": place.log, "how": how, "seen": {}, "pages": {}}
+                if why := await place.serve(how, front, self.box, ready=True, wait=START, apart=True):
+                    return {"why": why, "log": place.log, "how": how, "seen": {}, "pages": {}, "blocked": place.blocked}
                 async def look(path: str, size: str) -> dict:
                     return await asyncio.to_thread(self.eyes.look, front.url + path, size, path == "/")
                 desk = await look("/", "desk")
@@ -103,6 +103,9 @@ class Sight:
         g.scrub(wt)
         if not now:
             return None, ""
+        if now.get("blocked"):  # that says nothing about this work
+            self.log("verify", f"can't be opened in a browser for now: {now['blocked']}", tid, sha=sha)
+            return None, self.in_the_way(now)
         (bad, errors), d = faults(now), self.keep_look(tid, sha, now)
         was = await self.looked_before(base) if bad or errors else self.album.have.get(base)
         known = {plain(e) for e in (was or {}).get("errors", ())}
@@ -138,8 +141,14 @@ class Sight:
                 self.clear(wt)
         if now and now["seen"] and not now["seen"]["desk"]["why"] and not now["seen"]["phone"]["why"]:
             return self.album.keep(base, now["seen"])
-        self.s["unopened"].append(base)
+        if not (now and now.get("blocked")):
+            self.s["unopened"].append(base)
         return None
+
+    @staticmethod
+    def in_the_way(now: dict) -> str:
+        return (f"AgentOS couldn't open it in a browser, because `{now['how']['start']}` always wants the same port, and {now['blocked']}. Several versions run next to each other, so "
+                "whatever listens should take its port from the environment variable PORT if that is set. Until it does, nobody sees what a change does to the pages before it's merged.")
 
     @staticmethod
     def in_words(now: dict, bad: str, new: list[str], was: dict | None) -> str:
@@ -187,6 +196,9 @@ class Sight:
         """Everything together, the way people will open it. For the last review, which decides what it means if that doesn't work."""
         if not (now := await self.open(wt)):
             return ""
+        if now.get("blocked"):
+            self.log("verify", f"the combined result can't be opened in a browser for now: {now['blocked']}")
+            return self.in_the_way(now)
         sha, (bad, errors) = g.out(wt, "rev-parse", "HEAD"), faults(now)
         self.keep_look(WHOLE, sha, now)
         self.s["opens"] = {"sha": sha, "says": bad, "errors": errors[:MOST], "t": round(time.time(), 1)}

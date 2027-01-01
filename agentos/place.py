@@ -82,6 +82,7 @@ class Place:
         self.root, self.wt, self.notes = root, wt, notes
         self.run: Running | None = None
         self.says = self.log = ""  # what is being done, and what was printed if it went wrong
+        self.blocked, self.passes = "", False  # what had the port that it wants, if that was the reason, and whether that is something of ours
 
     def put(self, sha: str, more=()) -> list[str] | None:
         """Put this version in the folder, together with `more` files that aren't part of it, such as keys. Returns the files that are different from what
@@ -115,9 +116,9 @@ class Place:
             scripts = {}
         return " ".join([start, *(str(x) for k, x in scripts.items() if re.search(rf"\b{re.escape(k)}\b", start))])
 
-    async def serve(self, how: dict, front: Front, box: Sandbox, style: bool = False, ready: bool = False, wait: float = START) -> str:
-        """Have what is in the folder shown. `ready`: it has been set up already. Returns why that doesn't work, if it doesn't."""
-        self.log = ""
+    async def serve(self, how: dict, front: Front, box: Sandbox, style: bool = False, ready: bool = False, wait: float = START, apart: bool = False) -> str:
+        """Have what is in the folder shown. `ready`: it has been set up already. `apart`: the ports in the command belong to another version. Returns why that doesn't work, if it doesn't."""
+        self.log, self.blocked, self.passes = "", "", False
         if not how["start"]:
             if (place := site(self.wt)) is None:
                 return "There is nothing in it yet that opens in a browser."
@@ -136,12 +137,14 @@ class Place:
                     return f"`{how['setup']}` doesn't work"
                 system.write(stamp, now)
         self.says = f"starting it: {how['start']}"
-        self.run = run = Running(how["start"], self.wt, box, self.notes)
+        self.run = run = Running(how["start"], self.wt, box, self.notes, apart)
         if await run.start(wait):
             front.show(to=run.at, its=run.address, near=run.near)
             return ""
-        over, self.log, port = run.over, run.said(), run.port
+        over, self.log, port, (self.blocked, self.passes) = run.over, run.said(), run.port, run.blocked()
         await self.stop()
+        if self.blocked:
+            return f"`{how['start']}` can't start, because {self.blocked}"
         return f"`{how['start']}` ends right away" if over else f"`{how['start']}` runs, but nothing answers at the port it was given ({port}, in $PORT)"
 
     async def stop(self) -> None:

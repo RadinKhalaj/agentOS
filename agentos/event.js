@@ -174,7 +174,7 @@ const meter_ = share => { const s = el("s"), m = el("span", "meter", s); s.style
 /* ---- the rehearsal ---- */
 function picture(run, shot) {
   const key = run + "/" + shot.file, img = el("img", shot.phone ? "phone" : ""), b = el("button", "shot", img, el("span", "", shot.shows)); img.alt = shot.shows; b.dataset.k = key
-  const have = ev.shots[key] ||= fetch(`/api/shot?id=${encodeURIComponent(run)}&file=${encodeURIComponent(shot.file)}`, { headers: { "X-Token": token } }).then(r => { if (!r.ok) throw 0; return r.blob() }).then(URL.createObjectURL)
+  const have = ev.shots[key] ||= bring(`/api/shot?id=${encodeURIComponent(run)}&file=${encodeURIComponent(shot.file)}`)
   have.then(url => { img.src = url }).catch(() => { delete ev.shots[key]; img.alt = "This picture couldn't be loaded" })
   b.onclick = async () => {
     const url = await have.catch(() => ""), box = el("dialog", "big"), big = el("img"), shut_ = el("button", "btn last", "Close"), get = el("a", "btn", "Download"); if (!url) return
@@ -224,7 +224,7 @@ function theDemo(d) {
 
 /* ---- the video ---- */
 /** Something AgentOS has made, as an address in this page. */
-async function made(what) { const r = await fetch("/api/made?what=" + what, { headers: { "X-Token": token } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "it couldn't be loaded"); return URL.createObjectURL(await r.blob()) }
+const made = what => bring("/api/made?what=" + what, 2)
 async function fetched(what, use) { board.wrong = ""; try { await use(await made(what)) } catch (e) { board.wrong = `That didn't work: ${e.message}`; board.key = ""; boardDraw() } }
 const load_ = (url, name) => { const a = el("a"); a.href = url; a.download = name; a.click() }
 const named = (d, end) => (line(d.kit?.title || "demo", 40).toLowerCase().replace(/[^\p{L}\d]+/gu, "-").replace(/^-|-$/g, "") || "demo") + end

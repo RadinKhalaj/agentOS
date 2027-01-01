@@ -19,7 +19,7 @@ from urllib.parse import urljoin, urlsplit
 
 from . import gitops as g
 from . import hackathon as H
-from . import pulls, system
+from . import pulls, running, system
 from .adapters import _screen, _spawn, run_shell, secrets
 from .coach import Trouble, newest, whole
 from .config import Config
@@ -69,8 +69,8 @@ def get(url: str, wait: float = 60) -> tuple[int, str]:
 class Stage:
     """The project, set up and running in a folder that is thrown away."""
 
-    def __init__(self, root: Path, cfg: Config, how: dict, steps: list, say, sha: str = ""):
-        self.root, self.cfg, self.how, self.steps, self.say = root, cfg, how, steps, say
+    def __init__(self, root: Path, cfg: Config, how: dict, steps: list, say, sha: str = "", lasts: bool = False):
+        self.root, self.cfg, self.how, self.steps, self.say, self.lasts, self.port = root, cfg, how, steps, say, lasts, 0
         self.url, self.out, self.job, self.hide = "", [], None, []
         self.sha = sha or newest(root)[0]
         self.wt = g.worktree_home(root, f"rehearsal-{self.sha[:8]}-{time.time_ns()}") / "main"
@@ -118,8 +118,16 @@ class Stage:
 
     async def serve(self) -> None:
         cmd, url = self.how["start"], self.how["address"]
-        if await asyncio.to_thread(answers, url):
-            self.step("start", "Start it", BAD, f"something else is already running at {url}. Stop that and try again")
+        port, until = urlsplit(url).port or (443 if url.startswith("https:") else 80), time.time() + running.ROOM
+        if not running.need(port, self.lasts):
+            self.step("start", "Start it", BAD, f"the demo is already running at {url}, because it's online or being shown. Stop that first")
+            raise Halt
+        self.port = port
+        while (there := await asyncio.to_thread(answers, url)) and running.ours(port) and time.time() < until:
+            self.say("the product in the window makes room for it")
+            await asyncio.sleep(0.2)
+        if there and await asyncio.to_thread(answers, url):
+            self.step("start", "Start it", BAD, f"something else is already running at {url}. Stop that and try again. If it's the product in AgentOS's window, start this there, and it makes room by itself")
             raise Halt
         self.say(f"starting it: {cmd}")
 
@@ -148,6 +156,8 @@ class Stage:
         if self.job:
             self.job.cancel()
             await asyncio.gather(self.job, return_exceptions=True)
+        if self.port:
+            running.unneed(self.port)
         await asyncio.to_thread(self._remove)
 
     def _remove(self) -> None:
@@ -156,10 +166,10 @@ class Stage:
 
 
 @contextlib.asynccontextmanager
-async def stage(root: Path, cfg: Config, how: dict, steps: list, say, sha: str = ""):
+async def stage(root: Path, cfg: Config, how: dict, steps: list, say, sha: str = "", lasts: bool = False):
     if cfg.sandbox["containers"] == "always":
         raise Trouble("this project's commands may only run in containers (sandbox.containers = \"always\"), and this would run them directly on this computer, like in the demo")
-    st = Stage(root, cfg, how, steps, say, sha)
+    st = Stage(root, cfg, how, steps, say, sha, lasts)
     try:
         await st.build()
         yield st
@@ -287,7 +297,7 @@ async def show(root: Path, cfg: Config, how: dict, say, up, sha: str = "") -> No
     """Keep it running on this computer, for the demo, until this is cancelled. It's in a folder of its own, so nobody's work on the project gets in the way."""
     steps: list[dict] = []
     try:
-        async with stage(root, cfg, how, steps, say, sha) as st:
+        async with stage(root, cfg, how, steps, say, sha, lasts=True) as st:
             if not st.url:
                 raise Trouble("there is nothing to open: this project doesn't serve any pages")
             up(st.url)
@@ -301,7 +311,7 @@ async def online(root: Path, cfg: Config, how: dict, say, up, sha: str = "") -> 
     """Keep it running on this computer, at an address anyone can open, until this is cancelled. `up` gets the address."""
     steps: list[dict] = []
     try:
-        async with stage(root, cfg, how, steps, say, sha) as st:
+        async with stage(root, cfg, how, steps, say, sha, lasts=True) as st:
             if not st.url:
                 raise Trouble("there is nothing to open: this project doesn't serve any pages")
             at, tunnel = urlsplit(st.url), Tunnel()

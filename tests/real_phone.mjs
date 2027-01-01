@@ -96,6 +96,16 @@ try {
   assert.equal(await ask("guests"), 1)
   ok("still in after a reload, as the same person")
 
+  let lost = 0
+  await page.route(new URL("/", link).href, r => lost++ < 2 ? r.abort() : r.continue())
+  await page.reload()
+  await inside.getByRole("button", { name: "Your agents are in" }).waitFor({ timeout: 40_000 })
+  assert.equal(lost, 3)
+  await page.waitForTimeout(8000)
+  assert.equal(lost, 3)  // and then it stays
+  await page.unroute(new URL("/", link).href)
+  ok("the session's page comes again after it got lost on the way")
+
   // What is kept can't be read as it is.
   const kept = await page.evaluate(async () => {
     const db = await new Promise(d => { const r = indexedDB.open("agentos"); r.onsuccess = () => d(r.result) }), s = db.transaction("kept").objectStore("kept")

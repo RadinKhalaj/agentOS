@@ -71,6 +71,7 @@ const work = {
         if (s && s.host !== d.host) { s.host = d.host; saveSessions() }
         if (state !== "in" && !this.lender) say(`Connected to ${d.host}'s session`)
         state = "in"
+        if (d.version) missed(host)
       } catch (e) {
         if (over.aborted) return
         if (e instanceof Refused) {
@@ -217,14 +218,29 @@ function session({ link }) {
   if (work.host?.url === link && $("session").firstChild) return  // back from the keys
   const host = new Host(link)
   Kept.put("at", { base: host.base, token: host.token }).catch(() => {})
-  const frame = el("iframe", { src: host.url, title: "The session", allow: "clipboard-write; local-network-access" })
-  // It can't take us elsewhere. Links in it open in a new tab.
-  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox")
-  $("session").replaceChildren(frame)
+  $("session").replaceChildren(view(host))
   work.start(host)
 }
+
+/** The session's own page. `tries`: how often it may be loaded again. */
+function view(host, tries = 6, wait = 10_000) {
+  const frame = el("iframe", { src: host.url, title: "The session", allow: "clipboard-write; local-network-access", tries, wait, since: Date.now(), loads: 0, said: 0, onload() { this.loads++; this.since = Date.now() } })
+  // It can't take us elsewhere. Links in it open in a new tab.
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox")
+  return frame
+}
+
+/** The host answers. Has its page come, too? It says so itself. If it got lost on the way, because the phone was just changing to another network, the browser shows
+ *  a page of its own there or nothing at all, and an app on the home screen has no button to load it again. */
+function missed(host) {
+  const f = $("session").firstChild
+  if (f?.tries && f.said < Math.max(f.loads, 1) && Date.now() - f.since > (f.loads ? 2000 : f.wait)) f.replaceWith(view(host, f.tries - 1, f.wait * 2))
+}
 addEventListener("message", e => {
-  if (e.data === "keys" && work.host && e.origin === work.host.base && e.source === $("session").firstChild?.contentWindow && history.state?.at === "session") go({ at: "keys", deep: true })
+  const f = $("session").firstChild
+  if (!work.host || e.origin !== work.host.base || e.source !== f?.contentWindow) return
+  if (e.data === "here") f.said++
+  if (e.data === "keys" && history.state?.at === "session") go({ at: "keys", deep: true })
 })
 
 function sorry(title, why) {

@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import config, files, hackathon, health, history, maintain, packs, pins, pulls, qr, system
+from . import __version__, config, files, hackathon, health, history, maintain, packs, pins, pulls, qr, system
 from . import gitops as g
 from .booth import Booth
 from .front import Server
@@ -28,10 +28,20 @@ from .share import People, Share
 from .sketch import Sketches
 
 UI = Path(__file__).with_name("ui.html")
-BOARD = {f"/{x}": (Path(__file__).with_name(x), kind) for x, kind in (("board.js", "text/javascript"), ("leads.js", "text/javascript"), ("stage.js", "text/javascript"), ("product.js", "text/javascript"), ("event.js", "text/javascript"), ("board.css", "text/css"))}
+PARTS = "board.css", "board.js", "leads.js", "stage.js", "product.js", "event.js"
 # The phone app: a page of its own (docs/, on GitHub Pages), so that no host ever serves the page where a teammate enters an API key.
 # It shows our page inside it, and works for us from there. No other site may do either.
 APP = os.environ.get("AGENTOS_APP", "https://radinkhalaj.github.io/agentOS/")
+
+
+def window() -> bytes:
+    """All of it in one piece. If one part got lost on the way, because somebody's Wi-Fi just changed, the others wouldn't work without it."""
+    text = UI.read_text(encoding="utf-8")
+    for name in PARTS:
+        part, style = UI.with_name(name).read_text(encoding="utf-8"), name.endswith(".css")
+        was = f'<link rel="stylesheet" href="{name}">' if style else f'<script src="{name}"></script>'
+        text = text.replace(was, f"<style>\n{part}</style>" if style else f"<script>\n{part}//# sourceURL={name}\n</script>", 1)
+    return text.encode()
 
 
 class Sent:
@@ -131,7 +141,7 @@ class Dashboard:
         store = self.store
         event = hackathon.event(self.root) if self.root else hackathon.EMPTY
         extra = {"live": self.send is not None and role != WATCH, "role": role, "lends": me in self.helpers.summary(), "can": list(can), "me": me, "host": self.host, "lobby": self.lobby, "repo": self.root.name if self.root else "",
-                 "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000]}
+                 "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000], "version": __version__}
         if event["ends"]:  # anyone may see how much time is left. Not how it's going: who watches can be on the jury
             extra["event"] = {"name": event["name"], "ends": event["ends"], "marks": [{k: m[k] for k in ("at", "title")} for m in hackathon.marks(event)]}
         if see is not None and self.live and role in (HOST, TEAM):
@@ -247,10 +257,7 @@ class Dashboard:
             def do_GET(self):
                 url = urlparse(self.path)
                 if url.path == "/":
-                    return self.reply(200, UI.read_bytes(), "text/html; charset=utf-8")
-                if url.path in BOARD:
-                    path, kind = BOARD[url.path]
-                    return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
+                    return self.reply(200, window(), "text/html; charset=utf-8")
                 if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project", "/api/hackathon", "/api/shot", "/api/made", "/api/picture"):
                     return self.reply(404, b"{}")
                 if not self.who():

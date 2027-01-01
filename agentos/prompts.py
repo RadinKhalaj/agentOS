@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 
 from .config import EFFORTS
+from .running import NAMED
 from .system import describe
 
 
@@ -1043,6 +1044,8 @@ def plan(goal, agents, max_agents, minutes, project, feedback="", previous=None,
                   "do all of it.\n")
     fixed = "".join(f"\nThe user has fixed the {k} command: `{project[k]}`. Return it unchanged."
                     for k in ("setup", "start", "verify", "lint", "coverage") if project[k])
+    if ports := list(dict.fromkeys(m["port"] for m in NAMED.finditer(project["start"]))):
+        fixed += f"\nPort {' and '.join(ports)} in the start command is taken: the user has the product open there the whole time. So say in the conventions that whoever starts it to try something, or in a test, uses another port."
     again = ""
     if feedback:
         again = f"\n# Your previous plan\n{previous or '(none)'}\n\n# What has to change\n{feedback}\n"

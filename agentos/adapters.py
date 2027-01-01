@@ -9,6 +9,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -505,6 +506,13 @@ async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dic
             await asyncio.sleep(0.05)
         return proc.returncode
 
+    async def ended() -> None:
+        """Let all of it end by itself, for some seconds: a dev server tidies up first, and the next one in the same folder is refused if this one couldn't."""
+        group.ask()
+        until = time.monotonic() + 3
+        while time.monotonic() < until and (proc.returncode is None or await asyncio.to_thread(group.here)):
+            await asyncio.sleep(0.05)
+
     async def pump(stream, sink):
         while True:
             try:
@@ -538,13 +546,11 @@ async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dic
             group.ask()
         # Normally the pipes close with the process; a leftover child can hold them open.
         await asyncio.wait(tasks, timeout=2)
+        if await asyncio.to_thread(group.here):  # a server someone has left running
+            await ended()
         return code, "\n".join(err)
     except asyncio.CancelledError:
-        group.ask()
-        try:
-            await asyncio.wait_for(exited(), 3)
-        except asyncio.TimeoutError:
-            pass
+        await ended()
         raise
     finally:
         group.end()

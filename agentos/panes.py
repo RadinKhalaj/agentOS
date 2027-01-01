@@ -29,13 +29,14 @@ def detect() -> str | None:
         pid = os.getpid()
         while pid > 1:
             try:
-                parent, name = run("ps", "-o", "ppid=,comm=", "-p", str(pid)).split(None, 1)
+                parent, name = run("ps", "-o", "ppid=", "-o", "comm=", "-p", str(pid)).split(None, 1)  # one by one, or a Mac takes the second for the title of the first
+                parent = int(parent)
             except (PanesError, ValueError):
                 break
             for n in found[:2]:
                 if n in name:
                     return n
-            pid = int(parent)
+            pid = parent
     return found[0] if found else None
 
 

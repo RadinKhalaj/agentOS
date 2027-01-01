@@ -2,6 +2,9 @@
 
 The command gets a port of its own in the variable PORT, so that several versions can run next to each other. In the project's settings or the plan it
 says what the command is. For a project nobody has said anything about, we can only guess, and a guess runs once the host has agreed to it.
+
+Some products need one certain port, because logging in with another service only comes back to an address that was registered there. Then the command names
+it. Only the product in the window gets that one: what runs next to it is given others. And while the demo is shown at the same address, the window makes room.
 """
 from __future__ import annotations
 
@@ -22,7 +25,8 @@ from . import system
 from .adapters import _screen, _spawn, secrets as keys_in
 
 WAIT = 120  # seconds until something has to answer
-STRAY = 6  # seconds before another port than the one we gave counts, and until we stop waiting for something better than what answers
+STRAY = 6  # seconds before a port counts that we neither gave nor know from the command, and until we stop waiting for something better than what answers
+ROOM = 30  # seconds for the demo to take its place, or for what is there to leave it
 BLOCK = 10  # ports for one product: PORT, and the ones after it if it has several servers
 FIRST, LAST = 31000, 32700  # where those are. Nothing else usually is there
 PLACES = ("", "public", "site", "web", "www", "static", "frontend", "client", "app", "src", "dist", "build", "out", "docs")
@@ -35,8 +39,17 @@ PASS_ON = ("""if command -v node > /dev/null; then node -e 'const net=require("n
            """for(const p of process.argv.slice(1).map(Number)){let on=0;setInterval(()=>{for(const h of on?[]:["127.0.0.1","::1"]){const c=net.connect(p,h,()=>{c.destroy();if(on)return;on=1;"""
            """net.createServer(a=>{const b=net.connect(p,h);a.pipe(b).pipe(a);a.on("error",()=>b.destroy());b.on("error",()=>a.destroy())}).on("error",()=>{}).listen(p,ip)}).on("error",()=>{})}},300)}'""")
 WEB = re.compile(r"\b(vite|astro|webpack|parcel|ng serve|vue-cli-service serve)\b")  # these want to be told the port
+# Where a command says at which port it listens. An address with a scheme is one that it connects to, and DB_PORT is somebody else's.
+NAMED = re.compile(r"""(?ix) (?: (?<![\w.-]) (?: --? (?!OTHER) [\w.-]*port[ =] | (?!OTHER) \w*port= ) | (?<![\w-]) -[pl][ =]? | (?<![\w/@.\]-]) (?:localhost|[\d.]{7,15}|\[[\d:]+\]|\*)? :
+                         | \b(?:http\.server|runserver)\s+ | \.(?:[cm]?[jt]sx?|py|rb|php|sh)["']?\s+ ) ["']? (?P<port>\d{4,5}) (?![\w.])
+                   """.replace("OTHER", r"[\w.-]*(?:db|database|pg|postgres|sql|redis|mongo|mail|smtp|cache|proxy|broker)[\w.-]*port"))
+IN_USE = re.compile(r"(?i)^(?!.*\b(?:instead|trying)\b).*(?:EADDRINUSE|address already in use|port(?: \d+)? (?:is|was) already in use|port \d+ is in use by|only one usage of each socket address)")
+WHICH = re.compile(r"(?i)\bport\D{0,3}(\d{2,5})\b|:(\d{4,5})\b|, (\d{4,5})\)")
 
 _given: set[int] = set()
+_at: dict[int, Running] = {}  # other ports at which something of ours is
+_starting: set[Running] = set()  # those we don't know that of yet
+_needed: dict[int, bool] = {}  # ports for the demo, and whether it stays there for long
 _lock = threading.Lock()
 
 
@@ -131,6 +144,37 @@ def give_back(port: int) -> None:
         _given.discard(port)
 
 
+def need(port: int, lasts: bool = False) -> bool:
+    """The demo is shown at exactly this port. What the window has there makes room until `unneed`. No if the demo is there already."""
+    with _lock:
+        if port in _needed:
+            return False
+        _needed[port] = lasts
+        return True
+
+
+def unneed(port: int) -> None:
+    with _lock:
+        _needed.pop(port, None)
+
+
+def needed() -> dict[int, bool]:
+    with _lock:
+        return dict(_needed)
+
+
+def ours(port: int) -> bool:
+    """Is that a version of the product which the window or a check has started? Or may it be one that is just starting?"""
+    with _lock:
+        return port in _at or len(_starting) > 0
+
+
+def moved(cmd: str, last: int) -> str:
+    """The same command, with ports from `last` on downwards instead of those it names. The first ones belong to what takes its port from PORT."""
+    new: dict[str, int] = {}
+    return NAMED.sub(lambda m: m[0][:-len(m["port"])] + str(last - new.setdefault(m["port"], len(new))), cmd)
+
+
 def listening(port: int, wait: float = 1) -> str:
     """Where something listens at this port: many servers only do on one of the two addresses that "localhost" stands for."""
     for host in ("127.0.0.1", "::1"):
@@ -180,8 +224,11 @@ def visit(host: str, port: int, tls: bool = False, path: str = "/", wait: float 
 class Running:
     """One command, from its start to its end. Everything it has started ends with it."""
 
-    def __init__(self, cmd: str, wt: Path, box=None, notes: Path | None = None):
+    def __init__(self, cmd: str, wt: Path, box=None, notes: Path | None = None, apart: bool = False):
         self.cmd, self.wt, self.box, self.notes = cmd, wt, box if box and box.exe else None, notes
+        self.apart = apart or bool(self.box)  # not at the ports the command names, but at others. A container only has those it was given
+        self.named: list[int] = []
+        self.taken: set[int] = set()  # those that something else had before this was started
         self.port, self.out, self.job, self.name = 0, [], None, ""
         self.at: tuple[str, int, bool] | None = None  # (host, port, https)
         self.near: list[int] = []  # other ports of the same product
@@ -204,9 +251,14 @@ class Running:
         its = range(self.port, self.port + BLOCK) if self.box else range(1, 65536)
         return list(dict.fromkeys((int(m[2]), m[1] == "https") for m in ADDRESS.finditer("\n".join(self.out)) if int(m[2]) in its))
 
-    def fixed(self) -> list[tuple[int, bool]]:
-        """Ports in the command itself. Logging in with another service only comes back to an address that was registered there, so some projects need the same one every time."""
-        return [] if self.box else [(int(p), False) for p in re.findall(r"(?<![\d.])\d{4,5}(?![\w.])", self.cmd) if 1023 < int(p) < 65536]
+    def blocked(self) -> tuple[str, bool]:
+        """(What is in the way, whether that is something of ours) if it doesn't come up because a port that it wants is in use."""
+        said = [x for x in self.out if IN_USE.search(x)]
+        if not said:
+            return "", False
+        port = next(iter([*(int("".join(m.groups(""))) for m in map(WHICH.search, said) if m), *self.named, *(p for p, _ in self.printed())]), 0)
+        who = "the demo" if port in needed() else "another version of it" if ours(port) else ""
+        return f"{who or 'something else on this computer'} already uses " + (f"port {port}" if port else "the port it wants"), bool(who)
 
     @property
     def over(self) -> bool:
@@ -219,7 +271,26 @@ class Running:
 
     async def start(self, wait: float = WAIT) -> bool:
         """Until it can be looked at, or it's clear that it can't."""
-        self.port = await asyncio.to_thread(take_ports)
+        until = time.time() + ROOM
+        while time.time() < until and not await asyncio.to_thread(lambda: all(listening(p, 0.3) for p in needed())):
+            await asyncio.sleep(0.1)  # the demo takes its place first
+        try:
+            return await self._start(wait)
+        except asyncio.CancelledError:
+            await asyncio.shield(self.stop())
+            raise
+        finally:
+            with _lock:
+                _starting.discard(self)
+
+    async def _start(self, wait: float) -> bool:
+        self.port = take_ports()
+        with _lock:
+            _starting.add(self)
+        if self.apart:
+            self.cmd = moved(self.cmd, self.port + BLOCK - 1)
+        self.named = list(dict.fromkeys(int(m["port"]) for m in NAMED.finditer(self.cmd)))
+        self.taken = await asyncio.to_thread(lambda: {p for p in self.named if listening(p, 0.3)})
         env = {**ENV, "PORT": str(self.port)}
         if self.box:
             self.name = f"agentos-{self.box.run_id}-{secrets.token_hex(4)}"
@@ -229,27 +300,27 @@ class Running:
             argv = [*system.shell(), f"( {self.cmd}\n) 2>&1"]
         self.began = time.time()
         self.job = asyncio.create_task(_spawn(argv, self.wt, None, self._keep, 30 * 86400, env, self.notes))
-        try:
-            while not self.job.done() and time.time() - self.began < wait:
-                if at := await asyncio.to_thread(self._find):
-                    self.at = at
-                    others = {*range(self.port, self.port + BLOCK), *(p for p, _ in self.printed())} - {at[1]}
-                    there = await asyncio.gather(*(asyncio.to_thread(listening, p) for p in sorted(others)))
-                    self.near = [p for p, host in zip(sorted(others), there) if host]
-                    return True
-                await asyncio.sleep(0.15)
-        except asyncio.CancelledError:
-            await asyncio.shield(self.stop())
-            raise
+        while not self.job.done() and time.time() - self.began < wait:
+            if at := await asyncio.to_thread(self._find):
+                self.at = at
+                others = {*range(self.port, self.port + BLOCK), *(p for p, _ in self.printed())} - {at[1]} - self._others()
+                there = await asyncio.gather(*(asyncio.to_thread(listening, p) for p in sorted(others)))
+                self.near = [p for p, host in zip(sorted(others), there) if host]
+                with _lock:
+                    _at.update(dict.fromkeys(self.holds(), self))
+                return True
+            if time.time() - self.began > 3 * STRAY and self.blocked()[0]:  # some wait for a change then, instead of ending
+                break
+            await asyncio.sleep(0.15)
         if self.job.done() and (e := self.job.exception()):
             self._keep(f"it can't be started: {e}")
         return False
 
     def _find(self) -> tuple[str, int, bool] | None:
         """Where it can be seen, once that is clear. What shows a page counts more than what only answers, like an API."""
-        now, best = time.time(), None
-        for port, tls in dict.fromkeys([(self.port, False), *([*self.printed(), *self.fixed()] if now - self.began > STRAY or self.first else ())]):
-            if not (host := listening(port)):
+        now, best, others = time.time(), None, self._others()
+        for port, tls in dict.fromkeys([(self.port, False), *((p, False) for p in self.named), *(self.printed() if now - self.began > STRAY or self.first else ())]):
+            if port in others or not (host := listening(port)):
                 continue
             status, page = visit(host, port, tls)
             if not status:
@@ -263,6 +334,15 @@ class Running:
                 return best[1]
         return None
 
+    def _others(self) -> set[int]:
+        """Ports at which there is something else. What answers there isn't this."""
+        with _lock:
+            return {*self.taken, *_needed, *(p for p, run in _at.items() if run is not self)}
+
+    def holds(self) -> set[int]:
+        """Ports it has that it wasn't given."""
+        return {p for p in (*([self.at[1]] if self.at else ()), *self.near) if not self.port <= p < self.port + BLOCK}
+
     async def stop(self) -> None:
         if self.job:
             self.job.cancel()
@@ -270,4 +350,7 @@ class Running:
             if self.name:  # stopping the client doesn't stop the container
                 await asyncio.to_thread(self.box._quietly, "rm", "-f", self.name)
         give_back(self.port)
+        with _lock:
+            for p in [p for p, run in _at.items() if run is self]:
+                del _at[p]
         self.port, self.at = 0, None

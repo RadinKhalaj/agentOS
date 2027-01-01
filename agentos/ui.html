@@ -312,6 +312,15 @@ async function api(path, body) {
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status })
   return r.json()
 }
+const later = ms => new Promise(go => setTimeout(go, ms))
+/** A picture or another file, as an address in this page. Asked for again if it gets lost on the way. */
+async function bring(path, tries = 4) {
+  try {
+    const r = await fetch(path, { headers: { "X-Token": token } }); if (r.ok) return URL.createObjectURL(await r.blob())
+    throw Object.assign(new Error((await r.json().catch(() => ({}))).error || "it couldn't be loaded"), { status: r.status })
+  } catch (e) { if (e.status < 500 || tries < 2) throw e }
+  await later(1500); return bring(path, tries - 1)
+}
 const tell = text => { set($("notetext"), text); if (!$("note").open) $("note").showModal() }  // a browser may not show alert() inside the phone app
 const post = (kind, text = "") => api("/api/" + kind, { text }).then(() => true, e => { tell("That didn't reach the orchestrator: " + e.message); return false })
 /** For buttons that count once. If it doesn't arrive, they can be pressed again. */
@@ -655,21 +664,31 @@ function draw() {
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
   stage(); prodDraw(); log(); timers()
 }
+/** Whatever goes wrong in here, the window goes on listening, and says so. */
+const redraw = () => { try { draw() } catch (e) { odd(e) } }
+function odd(e) {
+  console.error(e); const a = $("alarm"), b = el("button", "btn", "Load it again"); a.hidden = false
+  b.onclick = () => { leaving = true; location.reload() }; if (!a.querySelector("button")) a.replaceChildren("Something went wrong in this window. ", b)
+}
+const nobody = () => { $("alarm").hidden = false; set($("alarm"), guest() ? "Can't reach the session. Ask whoever sent you the link if it's still shared." : "Can't reach AgentOS. Is it still running in your terminal?") }
 async function poll() {
-  try {
-    const turn = shareturn, d = await api("/api/state?since=" + events.length + prodAsks())
-    if (!S && kept("local", "agentos-view:" + (d.repo || "")) === "product") prod.on = d.role !== "watch"; prod.d = d.product || null
-    if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; asked = []; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
-    S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; repo = d.repo || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
-    if (d.events.length === 2000) return poll()
-  } catch (e) {
-    if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = $("clip").disabled = true; return }
-    if (e.status === 403) { $("alarm").hidden = false; set($("alarm"), "This link is missing its key or is from an older run. Open the link AgentOS printed in your terminal."); return }
-    if (!e.status && !(e instanceof TypeError)) console.error(e)
-    connected = !!S?.ended && !lobby; live = false; draw()
-    if (!S) { $("alarm").hidden = false; set($("alarm"), guest() ? "Can't reach the session. Ask whoever sent you the link if it's still shared." : "Can't reach AgentOS. Is it still running in your terminal?") }
+  let wait = 1000
+  try { wait = await ask() } catch (e) { odd(e) }
+  if (wait >= 0) setTimeout(poll, wait)
+}
+/** How things are. Returns in how many milliseconds to ask again, if at all. */
+async function ask() {
+  const turn = shareturn; let d
+  try { d = await api("/api/state?since=" + events.length + prodAsks()) } catch (e) {
+    if (e.status === 403 && guest()) { $("alarm").hidden = false; set($("alarm"), "This link has been switched off. Ask for a new one, then open that."); live = false; connected = false; if (S) $("text").disabled = $("send").disabled = $("clip").disabled = true; return -1 }
+    if (e.status === 403) { $("alarm").hidden = false; set($("alarm"), "This link is missing its key or is from an older run. Open the link AgentOS printed in your terminal."); return -1 }
+    connected = !!S?.ended && !lobby; live = false; redraw(); if (!S) nobody()
+    return 1000
   }
-  setTimeout(poll, 1000)
+  if (!S && kept("local", "agentos-view:" + (d.repo || "")) === "product") prod.on = d.role !== "watch"; prod.d = d.product || null
+  if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; asked = []; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return 0 }
+  S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; repo = d.repo || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; redraw()
+  return d.events.length === 2000 ? 0 : 1000
 }
 /* ---- the desktop app ---- */
 const inApp = matchMedia("(display-mode: standalone)").matches && history.length > 1
@@ -678,6 +697,7 @@ addEventListener("beforeunload", e => { if (home && live && S && !S.ended && S.s
 
 /* ---- working together ---- */
 const inPhone = parent !== window  // our phone app shows us inside it, and has its own screen for keys. The server lets no other page do that
+if (inPhone) parent.postMessage("here", "*")  // or it loads us again
 const guest = () => role ? role !== "host" : location.protocol === "https:" || !["127.0.0.1", "localhost"].includes(location.hostname)
 let sharebusy = false, shareturn = 0, early = false, arrived = false
 const changed = async (path, body) => { const d = await api(path, body); shareturn++; return d }
@@ -829,11 +849,14 @@ addEventListener("dragover", e => { if (dragged(e)) e.preventDefault() })
 addEventListener("drop", e => { if (dragged(e)) { e.preventDefault(); over = 0; document.body.classList.remove("drop"); attach([...e.dataTransfer.files]) } })
 addEventListener("resize", () => S && stage())
 // The link only lets us in. What we get for it is a key of our own.
-const enter = async () => { try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; kept("session", "agentos-key:" + invite, token) } catch {} poll() }
+const enter = async () => {
+  for (let in_ = false; !in_;) try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; kept("session", "agentos-key:" + invite, token); in_ = true } catch (e) { if (e.status < 500) break; nobody(); await later(1500) }
+  poll()
+}
 const arrive = async () => {
   if (!guest()) return poll()
-  try { me = (await api("/api/state?since=0")).me; return poll() } catch (e) { if (e.status !== 403) return poll() }  // it was our own key, or nobody is there
-  token = invite
+  for (let ours = true; ours;) try { me = (await api("/api/state?since=0")).me; return poll() } catch (e) { ours = e.status !== 403; if (ours) { nobody(); await later(1500) } }
+  token = invite; $("alarm").hidden = true
   if (me) return enter()
   $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; kept("local", "agentos-name", me); enter() }
 }

@@ -262,7 +262,7 @@ def webm(chunks: list[tuple[int, bool, bytes]], codec: str, size: tuple[int, int
 
 def encode(viewer: Viewer, folder: Path, job: dict, say) -> bytes:
     """Have the browser make a video of the pictures. It fetches them from here and sends back what comes out."""
-    key, got, state = secrets.token_urlsafe(16), [], {"codec": "", "failed": "", "done": False}
+    key, got, state = secrets.token_urlsafe(16), [], {"codec": "", "failed": "", "done": False, "parts": 0}
 
     # Everything is behind a key, because other pages on this computer could ask too.
     class Desk(http.server.BaseHTTPRequestHandler):
@@ -288,7 +288,8 @@ def encode(viewer: Viewer, folder: Path, job: dict, say) -> bytes:
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             what = self.path.removeprefix(f"/{key}/")
-            if what == "video":
+            if what == f"video/{state['parts']}":
+                state["parts"] += 1
                 at = 0
                 while at < len(body):
                     long, ms, alone = int.from_bytes(body[at:at + 4], "big"), int.from_bytes(body[at + 4:at + 8], "big"), body[at + 8]
@@ -298,7 +299,7 @@ def encode(viewer: Viewer, folder: Path, job: dict, say) -> bytes:
                     state["at"] = got[-1][0] / 1000
             elif what in ("codec", "failed", "done"):
                 state[what] = body.decode("utf-8", "replace") or True
-            else:
+            elif not what.startswith("video/"):  # a part that we have already is fine: only the answer got lost
                 return self.out(404)
             self.out(200)
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Desk)

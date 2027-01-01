@@ -40,7 +40,7 @@ function prodMany(of) {
     c.dataset.key = w.key; shot.disabled = !w.ready; shot.onclick = () => { prodSee(w.key); prodDraw() }; shot.ariaLabel = `Look at ${of.kind} ${w.n}`
     if (prodLive(w.key)) {
       let f = pane.querySelector("iframe"); if (!f) { f = el("iframe"); f.tabIndex = -1; f.inert = true; f.title = `${Kind} ${w.n}`; f.setAttribute("sandbox", $("prodframe").getAttribute("sandbox")); pane.replaceChildren(f) }
-      if (f.dataset.for !== v.url + v.n) { f.dataset.for = v.url + v.n; f.src = v.url + prodWhere(w.key) }
+      if (f.dataset.for !== v.url + v.n) { f.dataset.for = v.url + v.n; prodLoad(f, v.url + prodWhere(w.key)) }
     } else if (w.ready && w.sha && role !== "host" && pane.dataset.for !== w.sha + prod.size) { pane.dataset.for = w.sha + prod.size; pane.replaceChildren(prodShot(w.sha, prod.size, `${Kind} ${w.n}`)) }
     wait.hidden = w.ready && !busy && !!pane.firstChild; spin.hidden = !!w.failed; set(says, busy || w.failed ? w.says : "Starting it"); set(since, busy && w.since ? span(clock() - w.since) : "")
     set(n, String(w.n)); set(by_, [w.as, w.on && `by ${w.on}`].filter(Boolean).join(", ")); set(about, w.note || "")
@@ -107,11 +107,11 @@ function prodQuestion(a) {
     ready.some(w => w.sha) && el("div", "looks", ...ready.filter(w => w.sha).map(w => { const b = el("button", "", prodShot(w.sha, "small", `Way ${w.n}`)); b.title = `Look at way ${w.n}`; b.onclick = () => prodGo(w.key); return b })), go)
 }
 
-/** A picture of a version, once it has come. */
-function prodPicture(sha, size, img) {
+/** A picture of a version, once it has come. `lost`: it got lost on the way, more than once. */
+function prodPicture(sha, size, img, lost) {
   const key = sha + size, all = prod.shots
-  all[key] ||= fetch(`/api/picture?sha=${sha}&size=${size}`, { headers: { "X-Token": token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => URL.createObjectURL(b)).catch(() => { delete all[key]; return "" })
-  all[key].then(url => { if (url && img.src !== url) img.src = url }); return img
+  all[key] ||= bring(`/api/picture?sha=${sha}&size=${size}`).catch(e => { delete all[key]; return e.status ? "" : null })
+  all[key].then(url => { if (url && img.src !== url) img.src = url; if (url === null) lost?.() }); return img
 }
 const prodShot = (sha, size = "small", alt = "") => { const i = el("img"); i.alt = alt; return prodPicture(sha, size, i) }
 
@@ -164,14 +164,30 @@ function prodSee(key) { prod.see = key; prod.url = ""; prod.path = prodWhere(key
 
 /* ---- the product itself ---- */
 const prodTell = (kind, more) => { const f = $("prodframe"); if (prod.url && f.contentWindow) f.contentWindow.postMessage({ agentos: kind, ...more }, prod.url) }
+/** Into this frame with it. If it gets lost on the way, the browser shows a page of its own there, which says nothing to us. Then it's tried again. */
+function prodLoad(f, url, tries = 2) {
+  f.quiet = true; f.tries = tries; f.src = url
+  f.look = ms => { clearTimeout(f.late); f.late = setTimeout(() => {
+    if (!f.quiet || !f.tries || !f.isConnected || [prod.d?.main, ...Object.values(prod.d?.views || {})].some(v => v?.plain && f.src.startsWith(v.url))) return
+    prodLoad(f, f.id === "prodframe" ? prod.url + prod.path : url, f.tries - 1) }, ms) }
+  f.onload = () => { f.loads = (f.loads || 0) + 1; f.look(1500) }; f.look(20000)  // not every browser says so when nothing has come
+}
 function prodFrame(v) {
   const f = $("prodframe"); $("prodstill").hidden = true; f.hidden = false
-  if (prod.url !== v.url) { prod.url = v.url; prod.heard = false; prod.n = v.n; prod.errors = []; f.src = v.url + prod.path; return }
+  if (prod.url !== v.url) { prod.url = v.url; prod.heard = false; prod.n = v.n; prod.errors = []; return prodLoad(f, v.url + prod.path) }
   if (v.state !== "on" || v.n === prod.n) return
-  if (prod.heard) prodTell("version", { n: v.n, style: v.style, hot: v.hot }); else { prod.n = v.n; f.src = v.url + prod.path }  // a page that isn't ours to talk to, such as plain text
+  if (prod.heard) prodTell("version", { n: v.n, style: v.style, hot: v.hot }); else { prod.n = v.n; prodLoad(f, v.url + prod.path) }  // a page that isn't ours to talk to, such as plain text
+}
+/** Load it again, or another page of it. If nobody in there listens, that's done from here. */
+function prodMove(path) {
+  prodDrop(); const load = () => prodLoad($("prodframe"), prod.url + (path || prod.path)); clearTimeout(prod.moving); if (!prod.heard) return load()
+  prod.moving = setTimeout(load, 700); prodTell("go", path ? { path } : {})
 }
 addEventListener("message", e => {
-  const d = e.data; if (!prod.url || e.origin !== prod.url || e.source !== $("prodframe").contentWindow || !d || typeof d.agentos !== "string") return
+  const d = e.data, f = typeof d?.agentos === "string" && [...document.querySelectorAll("#product iframe")].find(f => f.contentWindow === e.source); if (!f) return
+  if (d.agentos === "here" || d.agentos === "at") { f.quiet = false; f.tries = 2 } else if (d.agentos === "going") { f.quiet = true; f.look(20000) }
+  if (f.id !== "prodframe" || !prod.url || e.origin !== prod.url) return
+  if (d.agentos === "here" || d.agentos === "going") clearTimeout(prod.moving)
   prod.heard = true; prod.n = +d.n || 0
   if (d.agentos === "here") { prod.newer = 0; prod.sent = prod.stuck = ""; prod.errors = []; prodTell("hello"); prodMarks(); if (prod.chosen) prodTell("choose", { selector: prod.chosen.selector }) }
   else if (d.agentos === "at") { prod.path = String(d.path || "/").slice(0, 2000); prod.errors = prodLines(d.errors); prod.stuck = prodLines([d.stuck || ""])[0]; if (document.activeElement !== $("prodpath")) $("prodpath").value = prod.path; prodAfter() }
@@ -193,7 +209,8 @@ const prodAfter = () => { if (!S || !prod.on) return; const of = prodSet(); of ?
 function prodStill(p) {
   const i = $("prodstill"); $("prodframe").hidden = true; i.hidden = false; prod.path = "/"; if (prod.chosen && i.dataset.for) return  // not while somebody says what should change in it
   prod.pic = p.sha
-  if (i.dataset.for !== p.sha + prod.size) { i.dataset.for = p.sha + prod.size; prodPicture(p.sha, prod.size, i); prod.map = null; api(`/api/picture?sha=${p.sha}&map=${prod.size}`).then(m => { prod.map = m; prodMarks() }, () => { prod.map = [] }) }
+  const which = p.sha + prod.size, lost = () => { if (i.dataset.for === which) i.dataset.for = "" }; if (i.dataset.for === which) return
+  i.dataset.for = which; prodPicture(p.sha, prod.size, i, lost); prod.map = null; api(`/api/picture?sha=${p.sha}&map=${prod.size}`).then(m => { prod.map = m; prodMarks() }, e => { prod.map = []; if (!e.status) lost() })
 }
 /** What is at this place on the picture: the smallest thing there. */
 const prodUnder = (x, y) => (prod.map || []).filter(w => x >= w.box[0] && y >= w.box[1] && x <= w.box[0] + w.box[2] && y <= w.box[1] + w.box[3]).sort((a, b) => a.box[2] * a.box[3] - b.box[2] * b.box[3])
@@ -350,8 +367,8 @@ function prodStart() {
   $("prodsee").onchange = e => { const to = e.target.value; if (to === "versions") { e.target.value = prodSet()?.key || prod.see; return openVersions() }; prodSee(to); prodDraw() }
   for (const b of $("prodsize").children) b.onclick = () => { prod.size = b.dataset.size; for (const x of $("prodsize").children) x.setAttribute("aria-pressed", x === b); prodDrop(); prodDraw() }
   if (innerWidth <= 700) prod.size = "phone"; for (const x of $("prodsize").children) x.setAttribute("aria-pressed", x.dataset.size === prod.size)
-  $("prodagain").onclick = () => { prodDrop(); if (prod.heard) prodTell("go", {}); else $("prodframe").src = prod.url + prod.path }
-  $("prodpath").onkeydown = e => { if (e.key !== "Enter") return; const to = "/" + e.target.value.trim().replace(/^https?:\/\/[^/]+/, "").replace(/^\/+/, ""); prodDrop(); if (prod.heard) prodTell("go", { path: to }); else $("prodframe").src = prod.url + to; e.target.blur() }
+  $("prodagain").onclick = () => prodMove()
+  $("prodpath").onkeydown = e => { if (e.key !== "Enter") return; prodMove("/" + e.target.value.trim().replace(/^https?:\/\/[^/]+/, "").replace(/^\/+/, "")); e.target.blur() }
   $("prodtab").onclick = () => window.open(prod.url + prod.path, "_blank", "noopener")
   $("prodpoint").onclick = () => prodPoint(!prod.pointing); $("prodcancel").onclick = prodDrop; $("prodcard").onsubmit = e => { e.preventDefault(); prodSend() }
   $("prodwider").onclick = () => { if (prodLive()) return prodTell("choose", { wider: true }); const a = prod.around, i = a.findIndex(w => w.selector === prod.chosen.selector); if (a[i + 1]) prodCard({ ...a[i + 1], more: !!a[i + 2] }) }

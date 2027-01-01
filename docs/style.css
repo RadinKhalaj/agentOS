@@ -29,3 +29,4 @@ input:not([type=checkbox]) { display: block; width: 100%; min-height: 48px; padd
 .row { display: flex; gap: 8px; } .row .wide { flex: 1; min-width: 0; } .row .x { flex: none; width: 50px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--soft); }
 label.pick { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } label.pick span { min-width: 0; }
 input[type=checkbox] { flex: none; width: 22px; height: 22px; margin: 1px 0; accent-color: var(--good); }
+#slow { visibility: hidden; animation: slow 0s 6s forwards; } @keyframes slow { to { visibility: visible; } }

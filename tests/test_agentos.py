@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import socket
+import socketserver
 import ssl
 import subprocess
 import sys
@@ -3123,8 +3124,7 @@ class BoardTests(Base):
         self.assertEqual(len({h["run"] for h in ask(dash.base, dash.token, "/api/search?q=merged")["hits"]}), 2)
         with self.assertRaises(urllib.error.HTTPError):
             ask(dash.base, "wrong", "/api/search?q=merged")
-        for name in ("/board.js", "/board.css"):
-            self.assertEqual(urllib.request.urlopen(dash.base + name, timeout=10).status, 200)
+        self.assertEqual(urllib.request.urlopen(dash.base, timeout=10).read(), server.window())
 
 
 class MainlineTests(Base):
@@ -3350,16 +3350,20 @@ class FileTests(Base):
         self.assertEqual(sorted(p.name for p in place.iterdir()), ["a-2.txt", "a-3.txt", "a.txt"])  # and nothing half done
 
     def test_the_dashboard_finds_its_parts(self):
-        here, scripts = Path(files.__file__).parent, ("board.js", "leads.js", "stage.js", "event.js")
+        here, scripts = Path(files.__file__).parent, ("board.js", "leads.js", "stage.js", "product.js", "event.js")
         page, *parts = ((here / f).read_text(encoding="utf-8") for f in ("ui.html", *scripts))
         board, code = parts[0], page + "".join(parts)
         ids = set(re.findall(r'\bid="([\w-]+)"', page)) | set(re.findall(r'\.id = "([\w-]+)"', code)) | {"hits"} | {f"tab-{k}" for k in re.findall(r"(\w+): ", re.search(r"const TABS = \{(.*?)\}", board)[1])}
         self.assertEqual(set(re.findall(r'\$\("([\w-]+)"\)', code)) - ids, set())
         order = [page.index(f'src="{f}"') for f in scripts] + [page.index(f"{f}()") for f in ("stageStart", "boardStart")]
-        self.assertEqual(order[:4], sorted(order[:4]))  # each uses the ones before it
-        self.assertLess(order[3], min(order[4:]))
+        self.assertEqual(order[:5], sorted(order[:5]))  # each uses the ones before it
+        self.assertLess(order[4], min(order[5:]))
+        whole = server.window().decode()
+        self.assertEqual(re.findall(r'<script src|<link rel="stylesheet', whole), [])  # it comes in one piece, so nothing of it can get lost on the way
         for f in (*scripts, "board.css"):
-            self.assertIn(f"/{f}", server.BOARD)  # or the window would ask for it in vain
+            part = (here / f).read_text(encoding="utf-8")
+            self.assertIn(part, whole)
+            self.assertEqual(re.findall(r"(?i)</(?:script|style)|<!--", part), [], f)  # that would end it in the middle
         ours = [n for text in (page, *parts) for n in {m[1] or m[2] for m in re.finditer(r"^(?:async )?function\*? (\w+)|^(?:const|let) (\w+)", text, re.M)}]
         self.assertEqual({n for n in ours if ours.count(n) > 1}, set())  # all of them are one program, and a name that's there twice stops all of it
 
@@ -5303,6 +5307,19 @@ class PaneTests(Base):
         self.assertEqual([(c[2], c[c.index("--surface") + 1]) for c in said[2:]],
                          [("right", "surface:10"), ("down", "surface:10"), ("down", "surface:11"), ("right", "surface:10")])
 
+    @unittest.skipIf(system.WINDOWS, "neither of them is there")
+    def test_one_inside_the_other(self):
+        """The nearest one is ours."""
+        me, asked = os.getpid(), lambda pid: panes.run("ps", "-o", "ppid=", "-o", "comm=", "-p", str(pid))
+        self.assertEqual(asked(me).split()[0], str(os.getppid()))  # a Mac has other ideas about how to ask for two things
+        with mock.patch("agentos.panes.shutil.which", lambda n: n), mock.patch.dict(os.environ, {"TMUX": "1", "ZELLIJ": "1"}):
+            self.assertIn(panes.detect(), ("tmux", "zellij"))
+            for first, second in (("tmux", "zellij"), ("zellij", "tmux")):
+                with mock.patch("agentos.panes.run", lambda *argv: {me: "20 python3", 20: f"10 {first}: server", 10: f"1 {second}"}[int(argv[-1])]):
+                    self.assertEqual(panes.detect(), first)
+            with mock.patch("agentos.panes.run", lambda *argv: "something else"):
+                self.assertEqual(panes.detect(), "tmux")
+
     def test_outside_a_multiplexer(self):
         with mock.patch("agentos.panes.shutil.which", lambda n: n):
             with self.assertRaisesRegex(panes.PanesError, "inside zellij"):
@@ -7244,7 +7261,7 @@ class RunningTests(Base):
         self.files(index_DOT_html=page("Hi"), port=f"{other}\n")
         with mock.patch.object(running, "STRAY", 0):
             came, run, at, *_ = self.go(f"read -r P < port; printf '\\033[32mLocal:\\033[39m http://localhost:\\033[1m%s\\033[22m/\\n' $P; {serving(self.tmp, '$P')}")
-        self.assertEqual((came, at, run.fixed()), (True, ("127.0.0.1", other, False), []))
+        self.assertEqual((came, at, run.named), (True, ("127.0.0.1", other, False), []))
 
     def test_a_port_in_the_command(self):
         """Who logs in with another service needs the same address every time, and not every tool says where it is."""
@@ -7253,8 +7270,55 @@ class RunningTests(Base):
         with mock.patch.object(running, "STRAY", 0):
             came, run, at, *_ = self.go(serving(self.tmp, other))
         self.assertEqual((came, at), (True, ("127.0.0.1", other, False)))
-        for cmd, ports in (("npm run dev -- --port 3000", [3000]), ("PORT=5173 node server.js --workers=12", [5173]), ("flask run -p3000 -h 0.0.0.0:8080", [3000, 8080]), ("npm run dev -- --port $PORT", []), ("npx serve@1.10234 80 99999 1023 v2.2024.1", []), ("make run3000x", [])):
-            self.assertEqual([p for p, _ in running.Running(cmd, self.root).fixed()], ports, cmd)
+        at = self.go(serving(self.tmp, other), apart=True)[2]  # what runs next to that one is somewhere else
+        self.assertEqual((at[1] != other, at[1] % running.BLOCK), (True, running.BLOCK - 1))
+
+    def test_which_ports_a_command_names(self):
+        """Not every number is one, and what it connects to has to stay as it is."""
+        for cmd, there in {"npm run dev -- --port 3000": "npm run dev -- --port 31009", "next dev -p3000": "next dev -p31009", "PORT=3000 npm start": "PORT=31009 npm start", "npx cross-env VITE_PORT=3000 vite": "npx cross-env VITE_PORT=31009 vite",
+                           "python -m http.server 8000": "python -m http.server 31009", "python manage.py runserver 0.0.0.0:8000": "python manage.py runserver 0.0.0.0:31009", "gunicorn -b :8000 app:app": "gunicorn -b :31009 app:app",
+                           "hypercorn -b '[::]:8000' x:y": "hypercorn -b '[::]:31009' x:y", "streamlit run a.py --server.port=8501": "streamlit run a.py --server.port=31009", "node 'server.js' 3000": "node 'server.js' 31009", "npx serve -l 3000 dist": "npx serve -l 31009 dist",
+                           "docker run -p 127.0.0.1:3000:8080 x": "docker run -p 127.0.0.1:31009:8080 x", "vite --port 3000 & node api.js --port 4000 --web 3000 --old-port=3000": "vite --port 31009 & node api.js --port 31008 --web 3000 --old-port=31009",
+                           "API_URL=http://localhost:4000 DATABASE_URL=postgres://me:12345@localhost:5432/app vite --port \"5173\"": "API_URL=http://localhost:4000 DATABASE_URL=postgres://me:12345@localhost:5432/app vite --port \"31009\""}.items():
+            self.assertEqual(running.moved(cmd, 31009), there)
+        for cmd in ("npm run dev -- --port $PORT", "DB_PORT=5432 PGPORT=5433 npm start", "node --max-old-space-size=4096 a.js --redis-port 6379 --db-port=5432", "REDIS=redis://127.0.0.1:6379 npm start", "npx serve@1.10234 99999 v2.2024.1", "make run3000x", "sleep 2024", "x --port 123456", "x --port 80"):
+            self.assertEqual(running.moved(cmd, 31009), cmd)
+
+    def test_what_is_in_the_way(self):
+        """A port that is in use says nothing about the product. Every tool has its own words for it, and some just take the next one."""
+        run = running.Running("npm start -- --port 3000", self.root)
+        run.named = [3000]
+        for said, port in (("Error: listen EADDRINUSE: address already in use :::4000", 4000), ("OSError: [Errno 98] Address already in use", 3000), ("Address already in use\nPort 5000 is in use by another program. Either identify and stop that program.", 5000),
+                           ("ERROR:    [Errno 10048] error while attempting to bind on address ('127.0.0.1', 8000): only one usage of each socket address (protocol/network address/port) is normally permitted", 8000), ("Error: That port is already in use.", 3000),
+                           ("2027/01/01 08:12:01 listen tcp :8080: bind: address already in use", 8080), ("Web server failed to start. Port 8081 was already in use.", 8081), ("Error: Port 5173 is already in use", 5173), ("Failed to listen on localhost:8002 (reason: Address already in use)", 8002)):
+            run.out = ["> dev", *said.splitlines()]
+            self.assertEqual(run.blocked(), (f"something else on this computer already uses port {port}", False), said)
+        for said in ("", "Port 5173 is in use, trying another one...", " \u26a0 Port 3000 is in use by process 123, using available port 3001 instead.", "ready on port 3000", "Error: no DATABASE_URL"):
+            run.out = said.splitlines()
+            self.assertEqual(run.blocked(), ("", False), said)
+
+    @unittest.skipIf(system.WINDOWS, "there, nothing can be asked to end")
+    def test_it_may_tidy_up_before_it_ends(self):
+        """A dev server that couldn't leaves a note behind, and the next one in the same folder is refused."""
+        self.files(tidy_DOT_py="import os, signal, sys, time\ndef end(*_):\n    time.sleep(0.6)\n    os.remove('note')\n    raise SystemExit\nsignal.signal(signal.SIGTERM, end)\nopen('note', 'x').close()\nprint('up', flush=True)\ntime.sleep(60)\n")
+        tidy, out = f"'{sys.executable}' tidy.py", []
+
+        async def stopped():
+            job = asyncio.create_task(adapters._spawn(["sh", "-c", f"( {tidy}\n) 2>&1"], self.root, None, out.append, 60))
+            while "up" not in out:
+                await asyncio.sleep(0.02)
+            out.clear()
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        for _ in range(2):
+            asyncio.run(within(stopped(), 30))
+            self.assertFalse((self.root / "note").exists())
+        for log in ("first", "second"):  # an agent has started one, and left it running
+            ok, tail = asyncio.run(within(run_shell(f"{tidy} > {log} 2>&1 & while ! grep -qs . {log}; do sleep 0.05; done; cat {log}", self.root), 30))
+            self.assertEqual((ok, tail.strip(), (self.root / "note").exists()), (True, "up", False))
+        self.files(deaf_DOT_py="import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('up', flush=True)\ntime.sleep(60)\n")
+        ok, pid = asyncio.run(within(run_shell(f"'{sys.executable}' deaf.py > log 2>&1 & while ! grep -qs up log; do sleep 0.05; done; echo $$", self.root), 30))
+        self.assertFalse(system._alive(int(pid)))  # one that won't has to
 
     def test_pages_count_more_than_an_api(self):
         """Two servers, and the one with the port it was given only has answers for programs."""
@@ -7381,6 +7445,22 @@ class FrontTests(Base):
         (self.folder / "404.html").write_text(page("Lost"))
         status, _, body = self.get("/nothing")
         self.assertEqual((status, b"<title>Lost</title>" in body, self.get("/nothing.js", page=False)[2]), (404, True, b"There is no /nothing.js"))
+
+    def test_a_page_that_our_script_cannot_be_put_into(self):
+        """Then the window doesn't wait for it to say something."""
+        def seen(*paths):
+            out = []
+            for path in paths:
+                self.get(path, page=not path.endswith("?"))
+                out.append(self.front.plain)
+            return out
+        for name in ("index.html", "notes.txt"):
+            (self.folder / name).write_text(page("Hi"))
+        self.front.show(folder=self.folder)
+        self.assertEqual(seen("/", "/notes.txt?", "/notes.txt", "/?", "/"), [False, False, True, True, False])
+        port = self.product(index=(200, {"Content_Type": "text/html"}, page("Hi").encode()), data=(200, {"Content_Type": "application/json"}, b"[1]"))
+        self.front.show(to=("127.0.0.1", port, False), its=f"http://localhost:{port}")
+        self.assertEqual(seen("/", "/data?", "/data", "/?", "/"), [False, False, True, True, False])
 
     def test_parts_of_a_file(self):
         (self.folder / "clip.mp4").write_text("0123456789")
@@ -7898,6 +7978,22 @@ class LiveTests(Base):
                 for at in (d["main"], {"url": f"http://127.0.0.1:{port}"}):
                     self.assertIn(f"<title>{name}</title>", self.text(at))
 
+    def test_a_plan_that_starts_it_the_same_way(self):
+        """Whoever has it open isn't interrupted for that."""
+        up, other = (serving(self.tmp, f"$PORT{more}").replace((self.tmp / "serve.py").as_posix(), "server.py") for more in ("", " 999"))
+        place.agreed(self.root, {"start": up})
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=SERVE)
+        self.until(self.shows(a))
+        run = self.live.views["main"].place.run
+        time.sleep(0.02)  # some clocks only tick 64 times a second
+        place.agreed(self.root, {"start": up})
+        t = place.known(self.root)["t"]
+        self.until(lambda d: self.live._said == t)
+        self.assertIs(self.until(self.shows(a)) and self.live.views["main"].place.run, run)
+        place.agreed(self.root, {"start": other})
+        self.until(lambda d: self.shows(a)(d) and d["main"]["how"]["start"] == other)
+        self.assertIsNot(self.live.views["main"].place.run, run)
+
     def test_a_command_that_stops_working(self):
         """Whoever shows it to someone has the version before, and is told."""
         up = serving(self.tmp, "$PORT").replace((self.tmp / "serve.py").as_posix(), "server.py")
@@ -8028,6 +8124,171 @@ class LiveTests(Base):
         c = self.commit(package_DOT_json='{"scripts": {"dev": "vite"}, "dependencies": {}}')
         d = self.until(self.shows(c))
         self.assertEqual((d["main"]["hot"], self.live.views["main"].place.run is run), (False, False))  # it may need something new
+
+
+class SameAddressTests(Base):
+    """The demo is shown at one certain address, and logging in with another service only comes back to the one it knows. So several versions may want the same one at the same moment."""
+    commit, until, shows, text = commit_files, LiveTests.until, LiveTests.shows, LiveTests.text
+
+    def setUp(self):
+        super().setUp()
+        self.port = free_port()
+        self.address = f"http://127.0.0.1:{self.port}"
+        self.up = serving(self.tmp, self.port).replace((self.tmp / "serve.py").as_posix(), "server.py")
+        self.cfg = config.load(self.root)
+        self.cfg.project["start"] = self.up
+        for what in (mock.patch.object(live, "ASK", 0), mock.patch.object(live, "BEAT", 0.05), mock.patch.object(live, "NOTICED", 0), mock.patch.object(eyes.Eyes, "look", glimpse),
+                     mock.patch.object(running, "STRAY", 0.5), mock.patch.object(desktop, "browser", return_value="")):
+            what.start()
+            self.addCleanup(what.stop)
+        self.dash = types.SimpleNamespace(base="http://127.0.0.1:7777", store=types.SimpleNamespace(snapshot=""))
+        self.live = live.Live(self.root, lambda: self.cfg, self.dash)
+        self.addCleanup(self.live.close)
+
+    def always(self):
+        """A server that takes no other port than this one, whatever it's told."""
+        self.up = self.cfg.project["start"] = self.up.replace(f" {self.port}", "")
+        return f"print('Local: http://localhost:{self.port}/', flush=True)\n" + SERVE.replace("int(sys.argv[1])", str(self.port)).replace("if len(sys.argv) > 2", "if 0")
+
+    def work(self, *pages):
+        """A run in which one agent after the other makes one of these pages, with the product open in the window."""
+        for i, text in enumerate(pages):
+            (self.tmp / f"page{i}").write_text(text)
+        self.replies(plan=[plan(*(task("ab"[i], f"SH: cp '{(self.tmp / f'page{i}').as_posix()}' index.html", "sonnet", ["a"] * i) for i in range(len(pages))))], work=["true"])
+        orch = self.make()
+        orch.cfg.checks["browser"], orch.cfg.project["start"] = "auto", self.up
+        s = self.go(orch)
+        return s, [e["text"] for e in orch.store.events if e["kind"] == "verify" and "browser" in e["text"]]
+
+    def where(self):
+        return self.live.views["main"].place.run.at[1]
+
+    def rehearse(self, op="rehearse", *more):
+        return getattr(rehearse, op)(self.root, self.cfg, hackathon.tidy_start({"start": self.up, "address": self.address}), lambda text: None, *more)
+
+    def test_a_result_is_opened_next_to_the_product(self):
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=SERVE)
+        self.until(self.shows(a))
+        s, said = self.work(page("Two"), page("Three"))
+        fine = "opens in a browser, on a computer and on a phone"
+        self.assertEqual((s["status"], [t.get("unsightly") for t in s["tasks"]], said), ("done", [None, None], [fine, fine, f"the combined result {fine}"]), s["error"])
+        have = eyes.Album(self.root).have
+        self.assertEqual([have[t["look"]["sha"]]["title"] for t in s["tasks"]], ["Two", "Three"])  # and not what runs at that address
+        self.assertIn(f"Port {self.port} in the start command is taken", next(c["prompt"] for c in self.calls() if "# Team" in c["prompt"] or "team" in c["prompt"]))
+        d = self.until(self.shows(self.git("rev-parse", "HEAD")))
+        self.assertEqual((self.where(), "<title>Three</title>" in self.text(d["main"]), "<title>Three</title>" in self.text({"url": self.address})), (self.port, True, True))
+
+    def test_a_port_that_is_in_the_code(self):
+        """Then two can't run next to each other. Nobody's work is to blame for that, and whoever reviews it hears what to do about it."""
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=self.always())
+        self.until(self.shows(a))
+        s, said = self.work(page("Two"))
+        why = f"another version of it already uses port {self.port}"
+        self.assertEqual((s["status"], s["tasks"][0].get("unsightly"), s["tasks"][0].get("look"), said[0], len(said)), ("done", None, None, f"can't be opened in a browser for now: {why}", 2), s["error"])
+        told = [c["prompt"] for c in self.calls() if why in c["prompt"]]
+        self.assertTrue(told and all("should take its port from the environment variable PORT" in x for x in told))
+        self.assertEqual(s.get("unopened"), None)
+        self.until(self.shows(self.git("rev-parse", "HEAD")))
+        asyncio.run(within(self.rehearse(), 60))  # that gets the address all the same, and then it's back
+        self.assertEqual([x["state"] for x in hackathon.load(self.root)["rehearsed"][-1]["steps"]], ["good", "good", "unknown"])
+        d = self.until(self.shows(self.git("rev-parse", "HEAD")))
+        self.assertEqual((self.where(), "<title>Two</title>" in self.text(d["main"])), (self.port, True))
+
+    def test_a_check_was_faster(self):
+        """With a port that is in the code, the product in the window waits for it instead of giving up."""
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=self.always())
+        there = self.tmp / "check"
+        there.mkdir()
+        (there / "server.py").write_text((self.root / "server.py").read_text())
+        run = running.Running(self.up, there, apart=True)
+
+        async def main():
+            self.assertTrue(await run.start(30))
+            d = await asyncio.to_thread(self.until, lambda d: d["main"]["says"].startswith("waiting"))
+            self.assertEqual((d["main"]["state"], d["main"]["says"]), ("busy", "waiting for the port it needs, which another version of it has for now"))
+            await run.stop()
+        with mock.patch.object(live, "SOON", 0.2):
+            asyncio.run(within(main(), 60))
+            self.until(self.shows(a))
+        self.assertEqual(self.where(), self.port)
+
+    def test_an_earlier_version_next_to_it(self):
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=SERVE)
+        b = self.commit(index_DOT_html=page("Two"))
+        self.dash.store.snapshot = json.dumps({"id": "r1", "tasks": [], "commits": [{"sha": a}, {"sha": b}]})
+        d = self.until(lambda d: self.shows(b)(d) and d["views"].get(f"at:{a}", {}).get("state") == "on", f"at:{a}")
+        self.assertEqual(["Two" in self.text({"url": self.address}), "One" in self.text(d["views"][f"at:{a}"])], [True, True])
+
+    def test_something_else_is_there(self):
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=SERVE)
+        with socket.create_server(("127.0.0.1", self.port)):
+            d = self.until(lambda d: d["main"]["state"] == "broken")["main"]
+            self.assertEqual(d["says"], f"`{self.up}` can't start, because something else on this computer already uses port {self.port}")
+            self.assertIn("rror", d["log"])
+        self.live.do({"op": "again"}, True)
+        self.until(self.shows(a))
+
+    def test_a_rehearsal_gets_the_address(self):
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=SERVE)
+        self.until(self.shows(a))
+        seen = []
+
+        async def main():
+            job = asyncio.create_task(self.rehearse())
+            while not job.done():
+                d = await asyncio.to_thread(self.live.view, True)
+                seen.append((d["main"]["state"], d["main"]["says"]))
+                await asyncio.sleep(0.02)
+            return await job
+        d = asyncio.run(within(main(), 60))
+        self.assertEqual([(x["title"], x["state"]) for x in d["steps"]], [("Start it", "good"), ("Open /", "good"), ("Pictures", "unknown")])
+        self.assertIn(f"answers at {self.address}", d["steps"][0]["says"])
+        self.assertEqual(list(dict.fromkeys(seen))[:2], [("on", ""), ("busy", "making room for the demo, which needs the same address")])
+        d = self.until(self.shows(a))
+        self.assertEqual((self.where(), "<title>One</title>" in self.text(d["main"]), running.needed()), (self.port, True, {}))
+
+    def test_while_the_demo_is_shown(self):
+        """That can last for hours, and the product goes on growing somewhere else. Then it's back where it was."""
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=SERVE)
+        self.until(self.shows(a))
+        up = []
+
+        async def main():
+            job = asyncio.create_task(self.rehearse("show", up.append))
+            while not up and not job.done():
+                await asyncio.sleep(0.02)
+            self.assertEqual(up, [self.address])
+            await asyncio.to_thread(self.until, lambda d: self.shows(a)(d) and self.where() != self.port)
+            b = self.commit(index_DOT_html=page("Two"))
+            d = await asyncio.to_thread(self.until, self.shows(b))
+            self.assertEqual(["Two" in self.text(d["main"]), "One" in self.text({"url": self.address}), self.where() in range(running.FIRST, running.LAST)], [True] * 3)
+            d = await self.rehearse()  # only one can be there
+            self.assertEqual([(x["state"], x["says"]) for x in d["steps"]], [("bad", f"the demo is already running at {self.address}, because it's online or being shown. Stop that first")])
+            self.assertEqual(running.needed(), {self.port: True})
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            return b
+        b = asyncio.run(within(main(), 60))
+        self.until(lambda d: self.shows(b)(d) and self.where() == self.port)
+        self.assertIn("Two", self.text({"url": self.address}))
+
+    def test_what_starts_while_the_demo_does(self):
+        """Many tools take the next port if theirs is in use. So they'd be at the demo's address if they were faster, and the demo somewhere else."""
+        (self.root / "index.html").write_text(page("Hi"))
+        self.assertTrue(running.need(self.port))
+        self.addCleanup(running.unneed, self.port)
+        self.assertFalse(running.need(self.port))
+        run, order = running.Running(serving(self.tmp, "$PORT"), self.root), []
+
+        async def main():
+            job = asyncio.create_task(run.start(30))
+            await asyncio.sleep(0.6)
+            order.append(job.done() or run.port)
+            with socket.create_server(("127.0.0.1", self.port)):
+                order.append(await job)
+            await run.stop()
+        asyncio.run(within(main(), 60))
+        self.assertEqual(order, [0, True])
 
 
 class LeftoverTests(Base):
@@ -8904,6 +9165,136 @@ class PointingTests(ShareTests):
         self.until("prod.see === 'main'")
         self.assertEqual(self.got(1), [("rollback", self.sha, "")])
         self.assertEqual(self.v.seen["errors"], [])
+
+
+@unittest.skipUnless(BROWSER, "needs Chrome or Edge")
+class LostOnTheWayTests(PointingTests):
+    """Every network loses something now and then, most of all when somebody changes to another one. The window gets over it by itself."""
+    for name in [n for n in vars(PointingTests) if n.startswith("test_")]:
+        locals()[name] = None
+    del name
+
+    def setUp(self):
+        super().setUp()
+        self.loses, self.lost = "", []  # what gets no answer for now
+        real = http.server.BaseHTTPRequestHandler.parse_request
+
+        def parse(handler):
+            ok = real(handler)
+            what = f"{handler.command} {handler.path} {handler.headers.get('Sec-Fetch-Dest')}" if ok else ""
+            if self.loses and (self.loses(what) if callable(self.loses) else re.search(self.loses, what)):
+                self.lost.append(what)
+                raise ConnectionResetError
+            return ok
+        patched = mock.patch.object(http.server.BaseHTTPRequestHandler, "parse_request", parse)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_when_a_teammate_arrives(self):
+        self.cfg.checks["browser"] = "auto"
+        self.dash.at(self.root)
+        self.dash.share._open_tunnel = lambda port: f"http://guest.localhost:{port}"
+        self.dash.share.start("internet")
+        base, token = self.dash.share.state["team"].split("/#")
+        self.loses = "GET /api/state"
+        self.v.ask("Page.navigate", url=f"{base}/#{token}")
+        self.until("!$('alarm').hidden && $('alarm').textContent.startsWith(\"Can't reach the session\")")
+        self.loses = "POST /api/join"
+        self.until("$('join').open && $('alarm').hidden")  # it doesn't say that the link has been switched off
+        self.js("$('myname').value = 'Bo'; $('join').querySelector('form').requestSubmit()")
+        self.until("!$('alarm').hidden && $('alarm').textContent.startsWith(\"Can't reach the session\")")
+        self.loses = "GET /api/picture"
+        self.until("S && prod.d && me === 'Bo' && $('alarm').hidden && !!document.querySelector('.views')")
+        self.js("document.querySelector('.views button[data-v=product]').click()")
+        end = time.time() + 60
+        while not all(any(x in y for y in self.lost) for x in ("size=desk", "map=desk")):
+            self.assertLess(time.time(), end, self.lost)
+            time.sleep(0.05)
+        self.loses = ""
+        self.until("prod.map && prod.map.length && $('prodstill').naturalWidth")
+
+    def test_the_product(self):
+        """What the browser shows in its place can't be talked to."""
+        self.dash.at(self.root)
+        self.loses = "GET / iframe"
+        self.v.ask("Page.navigate", url=self.dash.url)
+        self.until("S && prod.d && !!document.querySelector('.views')")
+        self.js("document.querySelector('.views button[data-v=product]').click()")
+        self.until("$('prodframe').loads")
+        self.loses = ""
+        here = "&& prod.heard && !$('prodframe').quiet && prod.n === prodView().n"
+        self.until(f"prodView().sha === '{self.sha}' {here}")
+
+        self.loses, n = "GET / iframe", self.js("$('prodframe').loads")
+        sha = commit_files(self, index_DOT_html=self.HTML.format("Take it"))  # then the page loads itself again
+        self.until(f"$('prodframe').quiet && $('prodframe').loads > {n}")
+        self.loses = ""
+        self.until(f"prodView().sha === '{sha}' {here}")
+        self.js("$('prodpoint').click()")
+        self.assertEqual(self.point(200, 340), "Button “Take it”")
+        self.js("prodPoint(false)")
+
+        self.loses, n = "GET / iframe", self.js("$('prodframe').loads")
+        self.js("$('prodagain').click()")
+        self.until(f"$('prodframe').loads === {n} + 3 && !$('prodframe').tries")  # it doesn't go on like that forever
+        self.loses = ""
+        self.js("$('prodagain').click()")
+        self.until(f"!!prodView() {here}")
+        self.js("$('prodpoint').click()")
+        self.assertEqual(self.point(200, 340), "Button “Take it”")
+
+    def test_the_start_screen(self):
+        home = mock.patch.object(desktop.Path, "home", return_value=self.tmp)
+        home.start()
+        self.addCleanup(home.stop)
+        app = desktop.App()
+        self.addCleanup(app.close)
+        self.v.ask("Page.navigate", url=app.url)
+        self.until("!$('none').hidden && $('bad').hidden")
+        self.loses = "GET /api/home"
+        self.js("load()")
+        self.until("!$('bad').hidden && $('bad').textContent.startsWith('AgentOS has stopped')")
+        self.loses = ""
+        self.js("load()")
+        self.until("$('bad').hidden")
+
+    def test_a_video(self):
+        """Minutes of recording aren't thrown away because of one request that gets lost, or an answer."""
+        folder, parts, answer = self.tmp / "frames", [], http.server.BaseHTTPRequestHandler.send_response
+        folder.mkdir()
+        for n in range(2):
+            self.js(f"document.body.innerHTML = '<h1>Number {n}</h1>'")
+            (folder / f"{n}.jpg").write_bytes(base64.b64decode(self.v.ask("Page.captureScreenshot", format="jpeg")["data"]))
+
+        def answers(handler, *a):
+            if handler.path.endswith("/video/1") and handler.path not in parts:
+                parts.append(handler.path)
+                raise ConnectionResetError
+            return answer(handler, *a)
+        self.loses = lambda what: what not in self.lost and not re.search("document|favicon", what)  # everything, the first time
+        job = {"fps": film.FPS, "width": 640, "height": 360, "strip": 40, "card": 1, "seconds": 20, "title": "Second Fridge", "tagline": "Share it", "accent": "#187", "frames": [[1, 0], [9, 1]], "words": [[2, 8, "Hi"]]}
+        with mock.patch.object(http.server.BaseHTTPRequestHandler, "send_response", answers), mock.patch.object(socketserver.BaseServer, "handle_error"), mock.patch.object(film, "webm", side_effect=lambda got, *a: got):
+            got = film.encode(self.v, folder, job, lambda text: None)
+        self.assertEqual([ms for ms, _, _ in got], [round(n * 1000 / film.FPS) for n in range(20 * film.FPS)])
+        self.assertEqual(len(parts), 1)
+        self.assertTrue(all(any(x in y for y in self.lost) for x in ("/job ", "/codec ", "/0.jpg ", "/1.jpg ", "/video/0 ", "/video/2 ", "/done ")), self.lost)
+
+    def test_a_fault_of_the_window(self):
+        """Then only what it was about to draw is missing. It says so, and goes on listening."""
+        self.v.ask("Page.navigate", url=self.dash.url)
+        self.until("S && connected && $('alarm').hidden")
+        self.js("window.was = timers; timers = () => { throw new TypeError('oops') }")
+        self.until("!$('alarm').hidden && !!$('alarm').querySelector('button')")
+        self.assertEqual(self.js("$('alarm').textContent"), "Something went wrong in this window. Load it again")
+        n = self.js("events.length")
+        self.store.event("step", "still there")
+        self.until(f"events.length > {n}")
+        self.js("timers = window.was")
+        self.until("$('alarm').hidden && connected")
+        self.js("timers = () => { throw new Error('oops') }")
+        self.until("!$('alarm').hidden && !!$('alarm').querySelector('button')")
+        self.js("$('alarm').querySelector('button').click()")
+        self.until("!window.was && S && connected && $('alarm').hidden")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ from .coach import newest, whole
 from .eyes import Album, Eyes
 from .front import Front
 from .place import FILES, HOT, LOOKS, UNSEEN, Place
-from .running import site
+from .running import NAMED, needed, site
 from .sandbox import Sandbox, SandboxError, sweep
 from . import system
 from .viewer import NoPicture
@@ -33,6 +33,7 @@ MANY = 6  # of those at once
 SPARE = 2  # folders of those that stay for a while, because someone may look at the same one again. With everything a project needs in it, each can be big
 ASK, BEAT = 5, 0.7  # seconds between two looks at the repository if nothing says that it has changed, and between two rounds
 NOTICED = 1.5  # seconds until whatever serves the product by then has noticed that files have changed
+SOON = 2  # seconds until it's tried again if something of ours was in the way
 SHOWN = 60  # pictures of this many versions are offered
 
 
@@ -50,6 +51,7 @@ class View:
         self.since = time.time()
         self.behind: dict | None = None  # the newest one, if that doesn't come up and this is an older one
         self.fresh = False  # whether someone asked for it to be started again
+        self.aside = False  # whether it has made room for the demo, which is shown at the same address
         self.look: asyncio.Task | None = None  # having pictures taken
         self.set("none")
 
@@ -96,7 +98,7 @@ class Live:
     def _about(self, v: View, own: bool) -> dict:
         d = {"key": v.key, "state": v.state, "says": v.place.says, "sha": v.sha, "n": v.front.n, "style": v.front.style, "hot": v.front.hot, "t": v.since, "behind": v.behind if v.state == "on" else None}
         if own:  # only the host's own computer can open it
-            d.update(url=v.front.url, log=v.log, how=v.how)
+            d.update(url=v.front.url, log=v.log, how=v.how, plain=v.front.plain)
         return d
 
     def do(self, d: dict, own: bool, by: str = "") -> dict:
@@ -241,7 +243,9 @@ class Live:
         """Have it show the newest version, for as long as someone is interested."""
         while True:
             try:
-                if self.on and time.time() - self.looked < AWAY or v.key.startswith("sketch:"):
+                if await self._waits(v):
+                    pass
+                elif self.on and time.time() - self.looked < AWAY or v.key.startswith("sketch:"):
                     await self._round(v)
                 elif not self.on and (v.place.run or v.sha):
                     await v.place.stop()
@@ -256,10 +260,25 @@ class Live:
                 pass
             v.poke.clear()
 
+    async def _waits(self, v: View) -> bool:
+        """The demo is shown at one certain address. What the window has there makes room: until a rehearsal is over, and while the demo is online it's somewhere else."""
+        need = needed()
+        back = v.aside and not need and (v.state != "on" or v.how["start"] and NAMED.search(v.how["start"]))  # it has to be at the address in its command again
+        if back or v.place.run and v.place.run.holds() & {*need}:
+            v.front.hold("It goes back to its usual address." if back else "The demo needs this address. This comes back by itself.")
+            v.set("busy", "going back to its usual address" if back else "making room for the demo, which needs the same address")
+            await v.place.stop()
+            v.done, v.aside = None, not back
+        v.aside = v.aside and bool(need)
+        return v.aside and not all(need.values())
+
     async def _round(self, v: View) -> None:
-        if v.key == MAIN and (said := P.known(self.root).get("t")) != self._said:  # someone has said how it starts
+        if v.key == MAIN and (said := P.known(self.root).get("t")) != self._said:  # someone has said how it starts. What runs in that way already goes on
             self._said = said
-            self._again()
+            for x in self.views.values():
+                if not x.key.startswith("sketch:") and (x.state != "on" or x.behind or x.how != P.how(self.root, self.config().project, x.place.wt)):
+                    x.done, x.fresh = None, True
+                    x.poke.set()
         sha = await asyncio.to_thread(self._source, v.key)
         if not sha:
             if v.key == MAIN:
@@ -273,7 +292,7 @@ class Live:
             log, lasted = run.said(), time.time() - v.since
             v.front.hold("It stopped by itself, and is being started again.")
             await v.place.stop()
-            why = await v.place.serve(v.how, v.front, await self._sandbox()) if lasted > 30 else f"`{v.how['start']}` stopped by itself"
+            why = await self._serve(v, v.how) if lasted > 30 else f"`{v.how['start']}` stopped by itself"
             v.since = time.time()
             if why:
                 v.sha = ""
@@ -313,6 +332,14 @@ class Live:
         style = bool(before) and all(f.endswith(".css") or UNSEEN.search(f) for f in new)
         if why := await self._serve(v, v.how, style):
             log = place.log
+            if place.passes and (v.aside or v.key == MAIN):
+                v.sha = ""
+                v.front.hold("Something else needs the same address for now. This comes back by itself.")
+                v.set("busy", "waiting until the demo is over, because it needs the same address" if v.aside else "waiting for the port it needs, which another version of it has for now")
+                if not v.aside:  # a check, which doesn't take long
+                    await asyncio.sleep(SOON)
+                    v.done = None
+                return
             if not v.good or v.good[0] == sha:
                 v.sha = ""
                 v.front.nothing(why)
@@ -329,7 +356,9 @@ class Live:
         self._look(v, again)
 
     async def _serve(self, v: View, how: dict, style: bool = False) -> str:
-        return await v.place.serve(how, v.front, await self._sandbox(), style) if how["start"] or site(v.place.wt) is not None else "There is nothing in it yet that opens in a browser."
+        if not how["start"] and site(v.place.wt) is None:
+            return "There is nothing in it yet that opens in a browser."
+        return await v.place.serve(how, v.front, await self._sandbox(), style, apart=v.aside or v.key != MAIN)
 
     async def _sandbox(self) -> Sandbox:
         """Where commands run: in a container, if the project's other commands do."""

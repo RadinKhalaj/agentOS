@@ -242,9 +242,13 @@ class Group:
         self.ending += filter(None, (_k32.OpenProcess(_SYNCHRONIZE, False, pid) for pid in seen.pids[:seen.here]))
         _k32.TerminateJobObject(self.job, 1)
 
+    def here(self) -> bool:
+        """Is anything of it still running? On Windows `end` waits for that."""
+        return not WINDOWS and _alive(self.pid)
+
     def end(self) -> None:
         if not WINDOWS:
-            self._signal(signal.SIGKILL)
+            _kill(self.pid)
             if self.note:
                 self.note.unlink(missing_ok=True)
         elif self.job:
@@ -262,6 +266,30 @@ class Group:
             os.killpg(self.pid, sig)
         except (ProcessLookupError, PermissionError):
             pass
+
+
+def _alive(group: int) -> bool:
+    """Is anything of this process group still running? What has ended stays listed until whoever started it takes note, which can take forever in a container."""
+    try:
+        os.killpg(group, 0)
+        listed = subprocess.run(["ps", "-A", "-o", "pgid=", "-o", "stat="], capture_output=True, text=True).stdout
+    except (ProcessLookupError, PermissionError):
+        return False
+    except OSError:  # there is no ps
+        return True
+    return any(x[0] == str(group) and x[1][0] != "Z" for x in map(str.split, listed.splitlines()) if len(x) > 1)
+
+
+def _kill(group: int) -> bool:
+    """End all of it, and wait for that: it holds ports until it has really ended. Returns whether there was anything."""
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        return False
+    until = time.monotonic() + 1
+    while _alive(group) and time.monotonic() < until:
+        time.sleep(0.01)
+    return True
 
 
 def _born(pid: int) -> str:
@@ -288,10 +316,6 @@ def reap(notes: Path) -> int:
     for note in notes.glob("*") if notes.is_dir() and not WINDOWS else ():
         born = read(note)
         if note.name.isdigit() and born and _born(int(note.name)) == born:
-            try:
-                os.killpg(int(note.name), signal.SIGKILL)
-                n += 1
-            except (ProcessLookupError, PermissionError):
-                pass
+            n += _kill(int(note.name))
         note.unlink(missing_ok=True)
     return n

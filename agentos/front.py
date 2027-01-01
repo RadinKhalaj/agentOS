@@ -90,6 +90,7 @@ class Front:
         self.to: tuple[str, int, bool] | None = None
         self.its = ""  # the address the product thinks it has
         self.near: tuple[int, ...] = ()
+        self.plain = False  # whether the last page it handed out is none that our script could be put into
         self.style = self.hot = False  # whether only the looks have changed since the version before, and whether whoever serves it has put the change into open pages already
         self.why = ""
         self.ready = threading.Event()
@@ -251,12 +252,14 @@ class Front:
                 self.say(404, f"There is no {path}")
 
             def html(self, code: int, data: bytes):
+                front.plain = front.plain and not self.page()
                 self.reply(code, Adder(front.tag()).feed(data, last=True) if self.page() else data, TYPES[".html"])
 
             def send(self, at: Path):
                 kind = TYPES.get(at.suffix.lower()) or mimetypes.guess_type(at.name)[0] or "application/octet-stream"
                 if kind == TYPES[".html"]:
                     return self.html(200, at.read_bytes())
+                front.plain = front.plain or self.page()
                 with at.open("rb") as f:
                     size = os.fstat(f.fileno()).st_size
                     first, last = 0, size - 1
@@ -343,6 +346,7 @@ class Front:
                 coding, size = (r.getheader("Content-Encoding") or "").lower(), r.getheader("Content-Length")
                 empty = self.command == "HEAD" or r.status in (204, 304) or r.status < 200
                 add = whole and not empty and "text/html" in (r.getheader("Content-Type") or "").lower() and coding in ("", "identity", "gzip", "deflate")
+                front.plain = not add if whole and not empty else front.plain
                 self.send_response_only(r.status, r.reason)
                 for k, v in r.getheaders():
                     low = k.lower()
