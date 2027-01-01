@@ -122,11 +122,12 @@ DEFAULTS = {
         "conflicts": "ask",
         "approve": "marked",
         "land": "auto",
+        "live": True,
         "port": 7777,
     },
-    "project": {"setup": "", "verify": "", "lint": "", "coverage": "", "copy": [".env", ".env.local"]},
+    "project": {"setup": "", "start": "", "verify": "", "lint": "", "coverage": "", "copy": [".env", ".env.local"]},
     "sandbox": {"containers": "auto", "image": "", "network": True, "memory": ""},
-    "checks": {"vulnerabilities": "fix", "lint": "auto", "coverage": "auto", "min_coverage": 0, "outdated": "report"},
+    "checks": {"browser": "auto", "vulnerabilities": "fix", "lint": "auto", "coverage": "auto", "min_coverage": 0, "outdated": "report"},
     "maintenance": {"minutes": 60, "max_cost_usd": 5},
     "plugins": {},
     "agents": {
@@ -208,16 +209,21 @@ approve = "marked"      # whose finished work waits for your OK before it's merg
 conflicts = "ask"       # when two agents changed the same lines and one has worked it out: "ask" shows you before it's merged
                         # (not with --yes), "auto" merges it if the tests and the review pass
 land = "auto"           # "auto" merges a clean run into your branch; "manual" waits for `agentos land`
+live = true             # run the newest version of what is being built, and show it in the middle of the window
 port = 7777
 
 [project]
 setup = ""              # run in every fresh worktree, e.g. "npm install". Empty = orchestrator decides
+start = ""              # starts all of it, so that it can be opened in a browser, at the port in $PORT: "npm run dev -- --port $PORT".
+                        # Empty = orchestrator decides. Pages that need no server are shown without it
 verify = ""             # run on the combined result, e.g. "npm test". Empty = orchestrator decides
 lint = ""               # linters and type checkers, e.g. "npm run lint". Empty = orchestrator decides
 coverage = ""           # runs the tests and writes a coverage report, e.g. "npx vitest run --coverage". Empty = orchestrator decides
 copy = [".env", ".env.local"]  # untracked files each worktree needs (never committed)
 
 [checks]
+browser = "auto"        # "auto" = every result is opened in a browser nobody sees before it's merged, and what no longer opens or has new
+                        # errors goes back, "off" = don't. Needs Chrome or Edge
 vulnerabilities = "fix"  # looks the dependencies' names and versions up at osv.dev. "fix" = an agent that adds one with a serious
                         # known hole has to replace it, "report" = only tell the orchestrator, "off" = don't look
 lint = "auto"           # "auto" = what was clean has to stay clean, "off" = don't run it
@@ -620,7 +626,7 @@ def load(root: Path | None) -> Config:
 
 CHOICES = {"orchestrator.effort": ("", *EFFORTS), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
            "run.spend": ("low", "balanced", "best"), "run.self_review": ("auto", "always", "off"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
-           "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
+           "checks.browser": ("auto", "off"), "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
 LIMITS = {"orchestrator.count": (0, 5), "orchestrator.answer_minutes": (0, 1440), "run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
           "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "maintenance.minutes": (5, 1440), "maintenance.max_cost_usd": (0, None), "checks.min_coverage": (0, 100), "agents.max_parallel": (1, 50)}

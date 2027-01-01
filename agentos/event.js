@@ -129,12 +129,16 @@ function aboutEvent(d) {
 }
 
 /* ---- ideas ---- */
+const brief = i => [i.brief, i.better].filter(Boolean).join("\n\n")
+/** To see it before anything is built. */
+async function sketchOf(b, text) { b.disabled = true; try { await prodSketch(text); boardShut() } catch (e) { tell(capital(e.message)) } b.disabled = false }
 function someIdeas(d) {
   const x = d.ideas, wish = area("wish", x?.wish, "What you want", 2, "Something with maps. We know the city's open data, and one of us is a nurse.")
   const out = [card("Ideas", "from different models, and the orchestrator picks what can win", el("p", "", "Say what you want, have or know, or leave it empty." + (d.event.criteria.length ? "" : " They fit better once you've said under Event what is judged.")), wish,
     el("div", "acts", long(d, x ? "Get other ideas" : "Get ideas", async () => { if (await event_({ op: "ideas", text: wish.value })) forget("wish") }, x ? "btn" : "btn go")))]
   if (x) out.push(el("div", "ideas", ...x.list.map((i, n) => card(i.title, i.score == null ? "" : `${i.score} of 100`, el("p", "", i.pitch), el("dl", "", ...[["For", i.who], ["In the demo", i.wow], ["Fits", i.fits], ["Prize", i.prize], ["Risk", i.risk], ["Why this place", i.why], ["To make it better", i.better], ["Takes", i.hours ? `about ${i.hours} hours` : ""]].flatMap(([k, v]) => v ? [el("dt", "", k), el("dd", "", v)] : [])),
-    el("div", "acts", may("chat") && Object.assign(button("Build this", () => forTeam([i.brief, i.better].filter(Boolean).join("\n\n")), n ? "btn" : "btn go"), { title: "Puts it in the chat, where you can still change it" }))))))
+    el("div", "acts", may("chat") && Object.assign(button("Build this", () => forTeam(brief(i)), n ? "btn" : "btn go"), { title: "Puts it in the chat, where you can still change it" }),
+      may("chat") && prod.d && Object.assign(button("Sketch it first", b => sketchOf(b, brief(i))), { title: "A few models each make a clickable sketch of it. You pick the one the team builds" }))))))
   return out
 }
 

@@ -61,11 +61,11 @@ def _windows_options(cwd: Path) -> tuple[str, ...]:
     return ("-c", "core.longpaths=true", *(("-c", "core.autocrlf=input") if p.stdout.strip() == "true" else ()))
 
 
-def git(cwd: Path, *args: str, check=True, own=False, **kw) -> subprocess.CompletedProcess:
+def git(cwd: Path, *args: str, check=True, own=False, env: dict | None = None, **kw) -> subprocess.CompletedProcess:
     """Run git. `own=True` when it writes files into the user's own checkout."""
     options = _windows_options(cwd) if system.WINDOWS and not own else ()
     p = subprocess.run(["git", *options, *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-                       stdin=subprocess.DEVNULL, env={**os.environ, "GIT_EDITOR": "true"}, **kw)
+                       stdin=subprocess.DEVNULL, env={**os.environ, "GIT_EDITOR": "true", **(env or {})}, **kw)
     if check and p.returncode:
         raise GitError(f"git {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
     return p
@@ -259,6 +259,30 @@ def add_copy(root: Path, path: Path, commit: str) -> None:
     git(root, "worktree", "prune")
     path.parent.mkdir(parents=True, exist_ok=True)
     git(root, "worktree", "add", "--detach", str(path), commit)
+
+
+def put_at(wt: Path, commit: str) -> list[str]:
+    """Move a copy on to another commit. What was made in it meanwhile stays, unless it's in the way. Returns the files that are different now."""
+    was = out(wt, "rev-parse", "HEAD")
+    git(wt, "checkout", "-q", "-f", "--detach", commit)
+    return [f for f in git(wt, "diff", "--name-only", "-z", was, commit).stdout.split("\0") if f]
+
+
+def snapshot(wt: Path) -> str:
+    """A commit of everything in a worktree as it is right now. Nothing in there notices, and the same files always give the same commit."""
+    index = Path(out(wt, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    own = index.with_name("index.agentos")
+    if index.exists():
+        shutil.copy2(index, own)
+    else:
+        own.unlink(missing_ok=True)
+    env = {"GIT_INDEX_FILE": str(own), "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"}
+    try:
+        git(wt, "add", "-A", env=env)
+        tree, head = git(wt, "write-tree", env=env).stdout.strip(), out(wt, "rev-parse", "HEAD")
+        return head if tree == out(wt, "rev-parse", "HEAD^{tree}") else git(wt, "commit-tree", tree, "-p", head, "-m", "as it is", env=env).stdout.strip()
+    finally:
+        own.unlink(missing_ok=True)
 
 
 def contains(root: Path, ref: str, commit: str) -> bool:

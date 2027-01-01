@@ -7,45 +7,31 @@ import json
 import os
 import re
 import secrets
-import socketserver
 import ssl
-import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import config, files, hackathon, health, history, maintain, packs, pulls, qr, system
+from . import config, files, hackathon, health, history, maintain, packs, pins, pulls, qr, system
 from . import gitops as g
 from .booth import Booth
+from .front import Server
 from .memory import Record
 from .orchestrator import Store
 from .lend import LIMIT, Helpers
+from .live import Live
 from .machines import Machines
 from .push import Push
 from .share import People, Share
+from .sketch import Sketches
 
 UI = Path(__file__).with_name("ui.html")
-BOARD = {f"/{x}": (Path(__file__).with_name(x), kind) for x, kind in (("board.js", "text/javascript"), ("leads.js", "text/javascript"), ("stage.js", "text/javascript"), ("event.js", "text/javascript"), ("board.css", "text/css"))}
+BOARD = {f"/{x}": (Path(__file__).with_name(x), kind) for x, kind in (("board.js", "text/javascript"), ("leads.js", "text/javascript"), ("stage.js", "text/javascript"), ("product.js", "text/javascript"), ("event.js", "text/javascript"), ("board.css", "text/css"))}
 # The phone app: a page of its own (docs/, on GitHub Pages), so that no host ever serves the page where a teammate enters an API key.
 # It shows our page inside it, and works for us from there. No other site may do either.
 APP = os.environ.get("AGENTOS_APP", "https://radinkhalaj.github.io/agentOS/")
-
-
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-    allow_reuse_address = not system.WINDOWS  # there it would let two dashboards share one port
-
-    def server_bind(self):
-        """Without looking up this computer's name, which nothing needs and which can take half a minute on a Mac."""
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
-
-    def handle_error(self, request, client_address):
-        """Browsers hang up all the time, most of all on a certificate they don't know yet."""
-        if not isinstance(sys.exception(), OSError):
-            super().handle_error(request, client_address)
 
 
 class Sent:
@@ -63,7 +49,7 @@ class Sent:
 ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
-KINDS = {"message": "chat", "talk": "chat", "approve": "approve", "team": "team", "lead": "team", "only": "team", "effort": "team", "size": "team", "template": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
+KINDS = {"message": "chat", "talk": "chat", "pin": "chat", "approve": "approve", "team": "team", "lead": "team", "only": "team", "effort": "team", "size": "team", "template": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
 
 
 class Dashboard:
@@ -92,6 +78,8 @@ class Dashboard:
         self.machines: Machines | None = None
         self.root: Path | None = None  # the project, if it's here
         self.booth: Booth | None = None  # what helps at a hackathon, in the same project
+        self.live: Live | None = None  # the product itself
+        self.sketches: Sketches | None = None  # of what it could be
         self.config = lambda: config.load(self.root)  # how things are set right now, for that
         self.changed = lambda: None  # called when what can be used here has changed
         self.checking = ""  # what a look at the project is doing right now
@@ -111,7 +99,8 @@ class Dashboard:
 
     def at(self, root: Path) -> None:
         """This project is the one on the screen."""
-        self.root, self.booth = root, Booth(root, lambda: self.config(), self.helpers, self)
+        self.root, self.booth, self.live = root, Booth(root, lambda: self.config(), self.helpers, self), Live(root, lambda: self.config(), self)
+        self.sketches = Sketches(root, lambda: self.config(), self.live, self.helpers, lambda: self.send)
 
     # ---- for the autopilot ----
 
@@ -137,13 +126,16 @@ class Dashboard:
         if person.push:  # what they hear when they ask is that they are out
             self.push.wake(person)
 
-    def view(self, role: str, since: int, can=(), me: str = "") -> bytes:
+    def view(self, role: str, since: int, can=(), me: str = "", see: str | None = None) -> bytes:
+        """`see` is the version of the product that the page shows, if it shows one at all."""
         store = self.store
         event = hackathon.event(self.root) if self.root else hackathon.EMPTY
         extra = {"live": self.send is not None and role != WATCH, "role": role, "lends": me in self.helpers.summary(), "can": list(can), "me": me, "host": self.host, "lobby": self.lobby, "repo": self.root.name if self.root else "",
                  "people": self.people.here(), "now": time.time(), "events": store.events[since:since + 2000]}
         if event["ends"]:  # anyone may see how much time is left. Not how it's going: who watches can be on the jury
             extra["event"] = {"name": event["name"], "ends": event["ends"], "marks": [{k: m[k] for k in ("at", "title")} for m in hackathon.marks(event)]}
+        if see is not None and self.live and role in (HOST, TEAM):
+            extra["product"] = {**self.live.view(role == HOST, see), "sketches": self.sketches.view()}
         if role != HOST:
             extra["app"] = APP
         if role == HOST:
@@ -259,10 +251,11 @@ class Dashboard:
                 if url.path in BOARD:
                     path, kind = BOARD[url.path]
                     return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
-                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project", "/api/hackathon", "/api/shot", "/api/made"):
+                if url.path not in ("/api/state", "/api/news", "/api/past", "/api/search", "/api/library", "/api/project", "/api/hackathon", "/api/shot", "/api/made", "/api/picture"):
                     return self.reply(404, b"{}")
                 if not self.who():
                     return
+                q = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
                 if url.path == "/api/news":  # a notification woke the app
                     return self.json(self.person.news if self.person else {})
                 if url.path in ("/api/library", "/api/project"):
@@ -274,7 +267,6 @@ class Dashboard:
                 if url.path in ("/api/hackathon", "/api/shot", "/api/made"):
                     if self.role not in (HOST, TEAM) or not dash.booth:
                         return self.json({"error": "only the team can see that"}, 403)
-                    q = {k: v[0] for k, v in parse_qs(url.query).items()}
                     if url.path == "/api/hackathon":
                         return self.answer(lambda: dash.booth.view(self.role == HOST, "list" in q))
                     if url.path == "/api/made":
@@ -285,15 +277,22 @@ class Dashboard:
                         return self.reply(200, *made) if made else self.reply(404, b"{}")
                     shot = dash.booth.shot(q.get("id", ""), q.get("file", ""))
                     return self.reply(200, shot, "image/png") if shot else self.reply(404, b"{}")
+                if url.path == "/api/picture":
+                    if self.role not in (HOST, TEAM) or not dash.live:
+                        return self.json({"error": "only the team can see that"}, 403)
+                    if "map" in q:
+                        return self.json(dash.live.album.map(q.get("sha", ""), q["map"]))
+                    shot = dash.live.album.picture(q.get("sha", ""), q.get("size", ""))
+                    return self.reply(200, shot, "image/jpeg") if shot else self.reply(404, b"{}")
                 if self.headers.get("X-Name") is not None:  # a browser, not `agentos say`
                     dash.people.saw(self.name or dash.host, self.role)
                     if self.person and self.headers["X-Name"] != "-":  # "-": the page is open, but not on the screen
                         self.person.looking = time.time()
                 try:
-                    since = max(0, int(parse_qs(url.query).get("since", ["0"])[0]))
+                    since = max(0, int(q.get("since", "0")))
                 except ValueError:
                     since = 0
-                self.reply(200, dash.view(self.role, since, self.can, self.name))
+                self.reply(200, dash.view(self.role, since, self.can, self.name, q.get("see")))
 
             def do_POST(self):
                 size = self.headers.get("Content-Length") or "0"
@@ -328,6 +327,14 @@ class Dashboard:
                     if self.role not in (HOST, TEAM) or not dash.booth or KINDS["message"] not in self.can:
                         return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
                     return self.answer(lambda: dash.booth.do(d, self.role == HOST, self.name))
+                if kind == "sketch" and dash.sketches:
+                    if self.role not in (HOST, TEAM) or KINDS["message"] not in self.can:
+                        return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
+                    return self.answer(lambda: dash.sketches.do(d, self.name))
+                if kind == "product" and dash.live:
+                    if self.role != HOST:
+                        return self.json({"error": "only the host can do that, because it runs on their computer"}, 403)
+                    return self.answer(lambda: dash.live.do(d, self.role == HOST, self.name))
                 text = str(d.get("text", "")).strip()
                 if kind in ("share", "people") and dash.sharable:
                     if self.role != HOST:
@@ -353,6 +360,11 @@ class Dashboard:
                     if not text and not names:
                         return self.reply(400, b'{"error":"empty message"}')
                     text = files.attach(text, list(dict.fromkeys(names)), *(["Build what the attached files describe."] if dash.lobby else []))
+                if kind == "pin":
+                    try:
+                        pins.tidy(text)
+                    except ValueError as e:
+                        return self.json({"error": str(e)}, 400)
                 send(kind, text, self.name)
                 self.reply(200, b"{}")
 
@@ -509,6 +521,10 @@ class Dashboard:
         self.push.close()
         if self.booth:
             self.booth.close()
+        if self.sketches:
+            self.sketches.close()
+        if self.live:
+            self.live.close()
         if self.machines:
             self.machines.close()
             self.door.shutdown()

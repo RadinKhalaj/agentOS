@@ -3,17 +3,18 @@
   <img src="assets/logo-light.svg" alt="AgentOS" height="72">
 </picture>
 
-One orchestrator model running a team of coding agents on your project, in parallel. Built for hackathons.
+Type an idea, click through a few designs and pick one. A team of coding agents builds it while it runs in the middle of your window, and you
+point at whatever should change. Built for hackathons.
 
-You describe what you want. The orchestrator, which can be Claude, GPT, Gemini, Grok or anything else with a CLI, decides
+One orchestrator model leads the team. It can be Claude, GPT, Gemini, Grok or anything else with a CLI, and it decides
 how many agents the job needs and what each one is: its role, model, effort and instructions. They build at the same time,
-each in its own checkout. The orchestrator writes tests for everyone's work, runs them, reviews the result and merges only
-what passes. Then it lands in your branch as commits **by you**.
+each in its own checkout. The orchestrator writes tests for everyone's work, runs them, has the result opened in a browser, reviews it
+and merges only what passes. Then it lands in your branch as commits **by you**.
 
-**[The guide (PDF, 42 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
+**[The guide (PDF, 45 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
 the ten habits that save the most time. If this is your first hackathon, start with [Path](#at-a-hackathon), which has every step with a time.
 
-![A simulated run: the orchestrator at the centre, its team around it, and the chat where you talk to the orchestrator](assets/window.png)
+![A simulated run: the product runs in the middle of the window, a heading in it is pointed at, and the chat with the orchestrator is next to it](assets/window.png)
 
 ```
              goal ──► orchestrator ──► team + plan ──► you approve
@@ -22,7 +23,7 @@ the ten habits that save the most time. If this is your first hackathon, start w
      realtime backend     frontend & design     data import       demo & docs      one git worktree each
        on astra              on fable            on sonnet          on neon
            └───────────────────┴─────────┬─────────┴──────────────────┘
-          check ► orchestrator's edge-case tests ► its review ► merge ◄── sent back with feedback if it fails
+  check ► open it in a browser ► orchestrator's edge-case tests ► its review ► merge ◄── sent back with feedback if it fails
                                          │
                   test and review the whole ──► your branch ──► push (only what was approved)
 ```
@@ -105,7 +106,54 @@ This opens a window in your browser. Tell the orchestrator what you want. It loo
 changing anything, and comes back with a team and a plan. It sees your last commit, so commit new changes before you start,
 and name the files that matter most ("read `docs/spec.md` first").
 
-Nothing is built until you press **Start the team**. Then each agent's dial shows what it's doing right now, a dotted line
+Nothing is built until you press **Start the team**. Then you can watch it from two sides, and switch between them above the picture:
+**Product** is what is being built, running, and **Team** is who builds it.
+
+### See it before it's built
+
+Type your idea and press **Sketch it first**. Three models each make a page you can click through, and each goes another way: a clear one, a
+bold one and a simple one. That usually takes a few minutes. They stand next to each other, running, as on a computer or as on a phone.
+
+![Three sketches of one idea side by side, each by another model and in another style, with a button under each to build it](assets/sketches.png)
+
+- **Open one** and use it. Press **Point**, click on something in it and say what should be different, and whoever made it changes that.
+- **Build this one** gives it to the team, which builds the real thing to look and work like it.
+- **Sketch 3 more** if none is right yet. You can say what the next ones should be like.
+
+A sketch is one page with made-up contents. Nothing in your project changes until you have one built.
+
+### Watch it grow
+
+Press **Product**. From the first piece that opens in a browser, what is merged runs in the middle of the window, and after every merge the newest
+version is in its place. You can use it there, go to its other pages, or look at it the way a phone shows it.
+
+- **You don't have to set that up.** Plain pages just open. If a command starts the project, such as `npm run dev`, the plan names it and
+  you see it before you say yes, or AgentOS finds it in the project and asks you first. It runs on your computer, in a checkout of its own.
+- **It stays up.** If the newest version doesn't start, you go on with the one before it and see why. **Have it fixed** gives that to the team,
+  with the error.
+- **Look over someone's shoulder.** The menu above it also has what each agent is working on right now, before anybody has checked it.
+- **Every version is kept**, with its picture, under **Versions**. Click one and it runs as it was then. If that was better, go back to it: what came
+  after it is kept on a branch.
+- **Your teammates see it too**, as pictures that are taken after every merge, and can point at those.
+
+### Point at it
+
+Press **Point**, click on anything in the product, or drag over an area, and say what should change: "larger", "say what it does", "sort these by
+date". An agent gets that with everything it needs: what you pointed at, where it comes from in the source, and how it looks now.
+
+- **It doesn't wait for the plan.** While the team is busy, whoever built that part does it if they are free, or someone joins just for that.
+  After a run, no plan is needed at all. It's tested and checked like everything else, only in one go, so it usually takes minutes.
+- **Show me 3 ways** is for when you don't know what would be better. Three models do it, each in its own way, and you try them out in place. Only the
+  one you take is tested and merged, also with a change if you say one.
+- **A number** marks the place until it's done.
+
+![Three ways to do the same thing, by three models, each running in place, with a button under each to take it](assets/ways.png)
+
+### The team
+
+![The same run from the other side: the orchestrator in the middle and its team around it, each with what they are doing right now](assets/team.png)
+
+Each agent's dial shows what it's doing right now, a dotted line
 joins whoever is working to the orchestrator, and the line at the bottom fills in as tasks are merged. Click anyone to see
 their brief, tests and log. You chat with the orchestrator, and it directs everyone else.
 
@@ -211,7 +259,7 @@ phone with **Notify me**.
    time to rehearse, and you're told when to stop adding features, when to freeze the code and when to hand it in. If time gets short,
    the orchestrator drops what matters least.
 2. **Get ideas.** Models from different companies suggest projects, and the best ones for what is judged, and for the time you have, are picked.
-   **Build this** gives one to the team.
+   **Build this** gives one to the team, and **Sketch it first** shows you what it [could look like](#see-it-before-its-built).
 3. **Let judges look.** Models play the jury, and you say who is on it: how many there are, up to twelve, and what each of them knows
    best, such as two engineers, a doctor and an investor. If you don't know, an engineer, a designer and a sponsor look at it. Each scores
    the project from their own field on what your event judges, asks what they would ask, and says what to change first. **Have the team
@@ -394,7 +442,7 @@ Every orchestrator plans, tests and reviews with its own model calls, so more of
 
 Press **Share** in the window and send your teammates the link. It opens in any browser on Windows, macOS, Linux or a phone,
 with nothing to install. Everyone is in the same live session at the same time: they see the same agents and messages, talk
-to the orchestrator, change the team and approve the plan. Names show who said and changed what, and who is here now. If two
+to the orchestrator, change the team and approve the plan. They see [the product](#watch-it-grow) too, can point at it, and can have sketches made. Names show who said and changed what, and who is here now. If two
 people write at once, the orchestrator handles the messages one after the other, so it notices when they disagree.
 
 - **On the same Wi-Fi** works right away. The first time, Windows asks whether Python may use the network: allow it for the
@@ -621,7 +669,7 @@ terminal or the window to steer: "use Postgres instead", "add a landing page", "
 | `agentos app` | the desktop app, from a terminal |
 | `agentos graph` | the project's versions in the last run: what builds on what, and which passed their checks |
 | `agentos rollback` | take a run that hasn't landed back to an earlier version |
-| `agentos clean` | delete leftover branches and worktrees, and the copies of files you attached |
+| `agentos clean` | delete leftover branches and worktrees, the copies of files you attached, and sketches and pictures of the product |
 
 ### A pane per agent
 
@@ -659,6 +707,9 @@ from your last commit.
 - **Every task** gets edge-case tests written by the orchestrator, from what was asked for and not just from what was
   built. It tries them out while it writes them. Code without tests is never merged, and a failing test can't be overruled by a good
   review. The agents can't change these tests: the originals are put back before every run. They are committed with the work, so you keep them.
+- **It's opened in a browser** that nobody sees, on a computer and on a phone, before it's merged. Work that stops the product from opening, leaves it
+  empty or adds errors goes straight back with what went wrong, and so does work after which it no longer fits a phone. The orchestrator gets the
+  pictures for its review, and a "before" and "after" to compare. It needs Chrome or Edge. `browser = "off"` under `[checks]` switches it off.
 - **Tasks line up to be merged.** Whoever is first gets everyone else's finished work, and its checks run again on exactly that. So
   work that only breaks together with someone else's never gets in, and every version of the project was tested as it is.
 - **What works has to keep working.** Once the project's own check and its linters pass, work that breaks them is sent back.
@@ -733,6 +784,10 @@ max_handovers = 4                     # fresh starts for a task that keeps faili
 approve = "all"                       # show me every task before it's merged
 conflicts = "auto"                    # don't ask me about resolved merge conflicts
 spend = "low"                         # the cheapest model that can do each task. Or "balanced", "best"
+live = false                          # don't run the product in the window while it's being built
+
+[project]
+start = "npm run dev -- --port $PORT" # what starts the product, if the plan doesn't say it or gets it wrong
 
 [agents.sonnet]
 max_parallel = 4
@@ -762,7 +817,7 @@ auto mode and sandbox (on Linux the sandbox needs `bubblewrap`; without it Grok 
 commands and the orchestrator's tests itself. If Docker or Podman is running, it does so in a container that sees only the project's
 checkout: no other files, logins or git history. If not, they run directly on your computer, and AgentOS says so at the start. Set
 `containers = "always"` under `[sandbox]` to never allow that. The first run builds the image, which takes a few minutes. The agents'
-own CLIs don't run in the container. Neither does your project when you [rehearse](#at-a-hackathon), show or record it, or put it online, because that is
+own CLIs don't run in the container. [The product](#watch-it-grow) in the middle of the window does, if it needs a command. Your project doesn't when you [rehearse](#at-a-hackathon), show or record it, or put it online, because that is
 meant to be like the demo. You agree to its commands first. With `containers = "always"` none of that is possible, and the autopilot stops there.
 You see the setup and check commands before approving, but not the tests or any follow-up tasks, which come later.
 
@@ -771,6 +826,9 @@ You see the setup and check commands before approving, but not the tests or any 
 Every task costs at least three model calls (build, write tests, review), and one more unless it's easy (going over it again). Agents running in parallel use up plan limits quickly.
 QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), [rule out](#your-team-your-call) expensive ones, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
+
+A [sketch](#see-it-before-its-built) takes one call, one more if it opens with errors, and one for each change. What you [point at](#point-at-it) takes two: one to change it, and one to test and
+check it. Three ways take four.
 
 [At a hackathon](#at-a-hackathon), getting ideas takes four calls each time, asking the judges one for each of them and one more, and reading the event's page, writing the pitch, looking at the prizes, making the slides, deciding what the video shows and practising a question take one each.
 A rehearsal uses no model, except the first time, to find out how the project is started. The autopilot takes all of these steps, some of them more than
@@ -786,6 +844,12 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 
 | File | |
 |---|---|
+| `live.py`, `place.py`, `running.py` | the product in the middle of the window: when it runs, where, and the command that starts it |
+| `front.py`, `page.js` | what stands between the window and the product: one address that stays, and pointing at things in it |
+| `product.js` | the Product side of the window |
+| `pins.py` | what you point at becomes a task, and several ways to do it |
+| `sketch.py` | clickable sketches of an idea |
+| `eyes.py`, `sight.py` | opening every result in a browser, the pictures, and what goes back because of it |
 | `talks.py` | conversations between agents |
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
 | `lend.py` | teammates working with their own agents, accounts and GitHub logins |
@@ -800,7 +864,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `share.py` | teammates joining the session from their own computers |
 | `guide/` | the guide, as a PDF and the page it's printed from |
 | `packs.py`, `teams/` | saved teams, agents and settings, and the list in `community/` |
-| `simulate.py` | the pretend agents |
+| `simulate.py`, `pretend.py` | the pretend agents, and what they build |
 | `health.py`, `maintain.py` | how a project is doing, and having that fixed by itself |
 | `pulls.py` | pull requests |
 | `machines.py` | your other computers, over SSH |

@@ -21,6 +21,7 @@ from .talks import OPEN
 
 UNDONE = "undone: the project went back to an earlier version"
 SHOWN = 12_000  # characters of a resolved conflict that you get to see
+ASK = "ways"  # the kind of question about several ways to do the same thing
 WANTED = ("the user wants the conflict resolved differently", "the user wants it changed")  # reasons that don't count as failing
 
 
@@ -131,6 +132,8 @@ class Mainline:
                 self.set(t, "merging")
                 if not ok:
                     return "the orchestrator's tests fail together with work merged in the meantime", together + report
+            if problem := (await self.look_at(t, wt, onto, together=True))[0]:
+                return problem[0], together + problem[1]
             if problem := await self.stays_clean(t, wt, "lint"):
                 return problem
         left = self.minutes_left()
@@ -152,6 +155,7 @@ class Mainline:
         t["sha"] = sha
         t["exact"] = bool(t["tests"] and t["tests"]["paths"]) and self.tested(t) == g.out(self.integ_wt, "rev-parse", f"{sha}^{{tree}}")
         self.s["clean"].update(t.pop("clean", {}))
+        self.pictured(t, sha)
         self.share_mends(t)
         t.pop("clash", None)
         works = t.pop("works", None)
@@ -202,10 +206,10 @@ class Mainline:
                     self.clear(wt)
             return self.s["clean"][what]
 
-    async def copy(self, wt: Path) -> None:
-        """A fresh checkout of the merged project, with nothing left over from earlier work, set up like on a new computer."""
+    async def copy(self, wt: Path, at: str = "") -> None:
+        """A fresh checkout of the merged project, with nothing left over from earlier work, set up like on a new computer. `at` is for an earlier version of it."""
         self.clear(wt)
-        g.add_copy(self.root, wt, self.s["integ"])
+        g.add_copy(self.root, wt, at or self.s["integ"])
         g.copy_files(self.root, wt, self.cfg.project["copy"])
         await self.install(wt)
 
@@ -328,7 +332,7 @@ class Mainline:
         if not clash:
             return await self.permit(t, wt, base) if self.held(t) else None
         files = [*clash["files"]]
-        if self.cfg.run["conflicts"] == "auto" or self.auto_approve:
+        if self.cfg.run["conflicts"] == "auto" or self.auto_approve or t.get("pin"):  # what they want there, they have said
             self.log("review", f"conflict in {', '.join(files)} resolved, and it passes its tests and the review", tid, lead=True)
             t.pop("clash")
             return await self.permit(t, wt, base) if self.held(t) else None
@@ -336,7 +340,7 @@ class Mainline:
             was.splitlines(True), (system.read(wt / f) if (wt / f).is_file() else "").splitlines(True), f"{f} (both versions)", f"{f} (resolved)")) for f, was in clash["files"].items())
         if self.held(t):  # one question for both
             changes += "\n" + await asyncio.to_thread(self.shown, wt, base)
-        ok, text, by = await self.question(t, {"files": files, "with": clash["with"], "diff": changes}, f"changed the same lines of {', '.join(files)} as {' and '.join(clash['with']) or 'work merged before it'}. It's resolved, and passes its tests and "
+        ok, text, by = await self.question(t, {"files": files, "with": clash["with"], "diff": changes, "look": self.looks(t)}, f"changed the same lines of {', '.join(files)} as {' and '.join(clash['with']) or 'work merged before it'}. It's resolved, and passes its tests and "
                  "the review. Merge it?")
         self.log("review" if ok else "revise", f"{by or 'you'} {'approved how the conflict was resolved' if ok else 'want the conflict resolved differently'}"
                  + (f": {text}" if text else ""), tid, lead=True, by=by)
@@ -366,11 +370,16 @@ class Mainline:
             self.s["asks"].remove(ask)
             self.store.save()
 
+    @staticmethod
+    def looks(t: dict) -> dict:
+        """Which pictures show the product with this work, and without it."""
+        return {k: (t.get("look") or {}).get(k, "") for k in ("sha", "before")}
+
     async def permit(self, t: dict, wt: Path, base: str):
         """The user wanted to see this before it's merged. None if they agree."""
         files = await asyncio.to_thread(g.changed, wt, base)
         diff = await asyncio.to_thread(self.shown, wt, base)
-        ok, text, by = await self.question(t, {"files": files, "with": [], "diff": diff, "hold": True},
+        ok, text, by = await self.question(t, {"files": files, "with": [], "diff": diff, "hold": True, "look": self.looks(t)},
                                            f"is ready: it passes its tests and the review, and changes {len(files)} file{'s' * (len(files) != 1)}. Merge it?")
         self.log("review" if ok else "revise", f"{by or 'you'} {'approved it' if ok else 'want it changed'}" + (f": {text}" if text else ""), t["id"], lead=True, by=by)
         if ok:
@@ -383,6 +392,8 @@ class Mainline:
             d = json.loads(text)
             if a := next((a for a in requests(self.s) if a["id"] == d.get("id")), None):
                 return self.answer_request(a, d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by, str(d.get("model") or ""), effort=d.get("effort"))
+            if a := next((a for a in self.s["asks"] if a.get("kind") == ASK and a["id"] == d.get("id")), None):
+                return self.choose_way(a, d, by)
             asked = self.answers.get(str(d.get("id")))
             if asked and not asked.done():  # else someone was quicker
                 asked.set_result((d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by))

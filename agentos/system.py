@@ -204,15 +204,16 @@ class Group:
 
     notes: Path | None = None  # where to write down what is running, so a later start can clean up after a crash
 
-    def __init__(self, pid: int):
+    def __init__(self, pid: int, notes: Path | None = None):
         self.pid = pid
         self.job = None
         self.ending: list[int] = []  # on Windows, handles of what was told to end
         self.note = None
-        if Group.notes and not WINDOWS:  # Windows ends them by itself, see below
+        notes = notes or Group.notes
+        if notes and not WINDOWS:  # Windows ends them by itself, see below
             try:
-                Group.notes.mkdir(parents=True, exist_ok=True)
-                self.note = Group.notes / str(pid)
+                notes.mkdir(parents=True, exist_ok=True)
+                self.note = notes / str(pid)
                 write(self.note, _born(pid))
             except OSError:
                 pass
@@ -270,6 +271,15 @@ def _born(pid: int) -> str:
                               env={**os.environ, "LC_ALL": "C", "TZ": "UTC"}).stdout.strip()
     except OSError:
         return ""
+
+
+def reap_others(home: Path, own: Path) -> None:
+    """End what was left when AgentOS crashed. Each one notes what it has started in a folder "running-" and its own number. What belongs to one that's still there stays."""
+    for notes in home.glob("running-*"):
+        pid = notes.name[8:]
+        if notes != own and not (pid.isdigit() and _born(int(pid))):
+            reap(notes)
+            shutil.rmtree(notes, ignore_errors=True)
 
 
 def reap(notes: Path) -> int:

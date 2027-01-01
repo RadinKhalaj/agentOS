@@ -166,13 +166,14 @@ button.tick:hover { color: var(--ink); }
 .left b { flex: none; font-size: 24px; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--due); } .left b:empty { display: none; } .left span { text-wrap: balance; } .left i { position: absolute; left: 0; top: 0; height: 4px; background: var(--due); }
 :is(.left, .timer, #yours) { --due: var(--work); } :is(.left, .timer, #yours).soon { --due: var(--bad); } :is(.left, .timer, #yours).passed { --due: var(--check); }
 #yours { border: 0; border-radius: 99px; padding: 3px 13px; background: var(--due); color: var(--panel); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; } #yours b { font-weight: 750; }
-.another .acts { position: sticky; bottom: 0; margin: -8px -18px -12px; padding: 8px 18px 12px; background: linear-gradient(transparent, var(--raise) 8px); }  /* however long the rest is */ .diff { margin: 0 0 10px; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 0; font: 12px/1.55 var(--mono); } .diff div { padding: 0 10px; white-space: pre; width: max-content; min-width: 100%; }
+:is(.another, .settle) .acts { position: sticky; bottom: 0; margin: -8px -18px -12px; padding: 8px 18px 12px; background: linear-gradient(transparent, var(--raise) 8px); }  /* however long the rest is */ .diff { margin: 0 0 10px; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 0; font: 12px/1.55 var(--mono); } .diff div { padding: 0 10px; white-space: pre; width: max-content; min-width: 100%; }
 .diff .add { background: color-mix(in srgb, var(--good) 16%, transparent); } .diff .del { background: color-mix(in srgb, var(--bad) 14%, transparent); } .diff .at { color: var(--soft); }
 /* The project's versions, newest first. */
 #versions { width: min(760px, calc(100vw - 32px)); } #versions .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 #tree { position: relative; } #tree svg { position: absolute; left: 0; top: 0; } #tree path { fill: none; stroke: var(--line); stroke-width: 2; } #tree path.own { stroke: var(--soft); } #tree path.busy { stroke: var(--work); stroke-dasharray: 4 4; }
 #tree circle { fill: var(--panel); stroke: var(--soft); stroke-width: 2.4; } #tree circle.good { fill: var(--good); stroke: var(--good); } #tree circle.busy { stroke: var(--work); } #tree circle.warn { stroke: var(--work); } #tree circle.gone { stroke: var(--line); } #tree circle.base { fill: var(--ink); stroke: var(--ink); }
 .ver { height: 56px; display: flex; align-items: center; gap: 12px; } .ver > div { flex: 1; min-width: 0; } .ver b, .ver i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ver b { font-weight: 600; } .ver i { font-style: normal; font-size: 12.5px; color: var(--soft); } .ver code { font: 12px var(--mono); color: var(--soft); } .ver .btn { flex: none; padding: 4px 10px; font-size: 13px; }
+.was { flex: none; width: 74px; height: 46px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: none; color: var(--soft); font-size: 12px; } button.was { box-shadow: 0 0 0 1px var(--line); background: var(--raise); } button.was:hover { box-shadow: 0 0 0 2px var(--check); } .was img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .ver.gone b { text-decoration: line-through; color: var(--soft); }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: var(--onbad); font-weight: 600; }
 body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
@@ -183,7 +184,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
   /* The question is in view here, unless something covers it. */
   body:has(:is(#board, #look):not([hidden])) #yours { display: block; position: fixed; z-index: 10; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 11px 20px; box-shadow: 0 8px 28px rgb(0 0 0 / .35); }
   #wires > circle { display: none; } #welcome { top: 14px; transform: translate(-50%, 0); } #welcome .mark { height: 44px; } #welcome h2 { font-size: 22px; margin: 6px 0; }
-  #stage { flex: 0 1 45dvh; overflow: hidden; grid-template-rows: minmax(0, 1fr) auto auto; } #tools { position: static; flex-direction: row; padding: 0 10px 8px; background: var(--floor); } #tools:not(:has(button:not([hidden]))) { display: none; } #tools .btn { padding: 4px 10px; font-size: 13px; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .round:not(#lead) { width: 122px; } .round:not(#lead, .small) .now { display: none; } #lead small { max-width: 58px; } #look { position: fixed; z-index: 9; }
+  #stage { flex: 0 1 45dvh; overflow: hidden; grid-template-rows: minmax(0, 1fr) auto auto; } #tools { position: static; flex-direction: row; padding: 0 10px 8px; background: var(--floor); } #tools:not(:has(button:not([hidden]))) { display: none; } #tools .btn { flex: none; padding: 4px 10px; font-size: 13px; white-space: nowrap; } #talk { flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--line); } .round:not(#lead) { width: 122px; } .round:not(#lead, .small) .now { display: none; } #lead small { max-width: 58px; } #look { position: fixed; z-index: 9; }
 }
 @media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }  /* an iPhone zooms in on anything smaller */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
@@ -205,7 +206,15 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
     <div id="welcome" hidden><h2>What are we building?</h2><p>Tell the orchestrator. It decides who to hire, gives everyone their part, and checks all of their work before it reaches your project.</p></div>
     <p id="how" hidden></p>
     <div id="players"></div></div>
-  <div id="tools"><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="headsnow" aria-haspopup="dialog" hidden>Orchestrators</button><button class="btn" id="history" hidden>Versions</button><button class="btn" id="tidy" title="Put everyone back in their place" hidden>Tidy up</button></div>
+  <div id="tools"><div class="seg views" role="group" aria-label="What is in the middle of the window" hidden><button data-v="team" aria-pressed="true">Team</button><button data-v="product" aria-pressed="false">Product</button></div><button class="btn" id="add" hidden>Add an agent</button><button class="btn" id="headsnow" aria-haspopup="dialog" hidden>Orchestrators</button><button class="btn" id="history" hidden>Versions</button><button class="btn" id="tidy" title="Put everyone back in their place" hidden>Tidy up</button></div>
+  <section id="product" aria-label="The product" hidden>
+    <div id="prodbar"><div class="seg views" role="group" aria-label="What is in the middle of the window" hidden><button data-v="team" aria-pressed="true">Team</button><button data-v="product" aria-pressed="false">Product</button></div><select id="prodsee" aria-label="Which version" hidden></select><div class="seg" id="prodeach" role="group" aria-label="Which one" hidden></div><button class="icon" id="prodagain" aria-label="Load the page again" title="Load the page again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v4.5h-4.5"/></svg></button><input id="prodpath" aria-label="Page" spellcheck="false" autocomplete="off" value="/">
+      <span class="gap"></span><div class="seg" id="prodsize" role="group" aria-label="Size"><button data-size="desk" aria-pressed="true" aria-label="As on a computer" title="As on a computer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM9 20h6M12 16v4"/></svg></button><button id="prodphone" data-size="phone" aria-pressed="false" aria-label="As on a phone" title="As on a phone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18H7zM11 18h2"/></svg></button></div><button class="icon" id="prodtab" aria-label="Open it in a tab of its own" title="Open it in a tab of its own"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></button><button class="btn go" id="prodtake" hidden></button><button class="btn go" id="prodpoint" aria-pressed="false" title="Point at something in it, and say what should change">Point</button></div>
+    <div id="prodroom"><div id="prodscreen"><iframe id="prodframe" title="The product, running" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-presentation" allow="camera; microphone; geolocation; clipboard-read; clipboard-write; fullscreen; autoplay; accelerometer; gyroscope; web-share; midi; serial; bluetooth; usb; hid; xr-spatial-tracking"></iframe><img id="prodstill" alt="The product as it is now" hidden><div id="prodglass" hidden></div><div id="prodlight" hidden><span></span></div><div id="prodmarks"></div></div>
+      <div id="prodmany" hidden></div><div id="prodempty" hidden></div><div id="prodhint" hidden>Click what should change, or drag over an area. Esc ends it.</div>
+      <form id="prodcard" hidden><div class="top"><b id="prodwhat"></b><button type="button" id="prodwider">Take more around it</button></div><textarea id="prodtext" rows="2" maxlength="4000" aria-label="What should change" placeholder="What should change? For example: larger, and say what it does"></textarea>
+        <div class="acts"><button class="btn go" id="prodgo">Change it</button><button class="btn" type="button" id="prodways" title="Three models do it, each in its own way, and you pick the one you like">Show me 3 ways</button><button class="btn" type="button" id="prodcancel">Cancel</button></div></form></div>
+    <div id="prodsays" role="status" hidden></div></section>
   <div id="rail" hidden></div>
   <aside id="look" aria-labelledby="who" hidden><header><h2 id="who"></h2><button class="btn" id="close">Close</button><div class="sub" id="what"></div><div class="sub"><button class="btn" id="askabout">Ask the orchestrator about this</button> <button class="btn" id="introduce">Have them talk it over</button><button class="btn" id="uses" aria-haspopup="dialog">Which agents may be used</button></div></header>
     <form id="edit" hidden><fieldset class="wide chips" id="ewho" hidden><legend id="ewhosays"></legend><div></div><p id="ewhonote"></p></fieldset>
@@ -221,7 +230,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <section id="talk" aria-label="Conversation with the orchestrator">
   <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
   <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div><div id="asks" aria-live="polite"></div>
-  <form id="say"><div id="clips" class="clips" aria-live="polite"></div><div class="box"><button type="button" id="clip" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.6 8.6a5.6 5.6 0 0 1-7.9-7.9l8.9-8.9a3.7 3.7 0 0 1 5.3 5.3l-8.9 8.9a1.9 1.9 0 0 1-2.7-2.7l8-8"/></svg></button><input type="file" id="pick" multiple hidden><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button class="btn go" id="send">Send</button></div>
+  <form id="say"><div id="clips" class="clips" aria-live="polite"></div><div class="box"><button type="button" id="clip" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.6 8.6a5.6 5.6 0 0 1-7.9-7.9l8.9-8.9a3.7 3.7 0 0 1 5.3 5.3l-8.9 8.9a1.9 1.9 0 0 1-2.7-2.7l8-8"/></svg></button><input type="file" id="pick" multiple hidden><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button type="button" class="btn" id="sketch" title="A few models each make a clickable sketch of it. You pick the one the team builds" hidden>Sketch it first</button><button class="btn go" id="send">Send</button></div>
     <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="leadeffort" aria-label="How hard the first orchestrator thinks" hidden></select><button type="button" id="headsopen" aria-haspopup="dialog" title="How many orchestrators, and who leads the others" hidden></button><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="use" aria-haspopup="dialog" title="Which agents may be used" hidden></button><select id="crews" aria-label="Start with a saved team" hidden></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
 </section>
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
@@ -257,6 +266,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <script src="board.js"></script>
 <script src="leads.js"></script>
 <script src="stage.js"></script>
+<script src="product.js"></script>
 <script src="event.js"></script>
 <script>
 const $ = id => document.getElementById(id), invite = location.hash.slice(1)
@@ -308,13 +318,14 @@ const once = async (buttons, kind, text) => { for (const b of buttons) b.disable
 function rail() {
   $("rail").hidden = !S.tasks.length
   const stop = t => {
+    if (t.way && !t.way.picked) return prodStop(t)
     const tests = t.tests?.paths.length ? `, ${t.tests.cases.length} test${t.tests.cases.length === 1 ? "" : "s"}` : ""
     const b = el("button", "stop " + shade(t), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
     if (!S.ended && S.critical?.length > 1 && S.critical.includes(t.id)) { b.classList.add("crit"); b.title = "On the longest chain of work that depends on each other, so it decides when everything is done" }
     const i = b.lastChild; i.title = i.textContent; b.onclick = () => openOne(t.owner, t.id); return b
   }
-  const legs = several() ? lineup().map(id => [id, S.tasks.filter(t => bossOf(t) === id)]).filter(([, own]) => own.length) : []
-  $("rail").replaceChildren(...legs.length ? legs.map(([id, own]) => { const d = el("div", "leg", el("span", "", titled(id)), ...own.map(stop)); d.style.cssText = `flex: ${own.length} 0 ${own.length * 118}px; max-width: ${own.length * 220}px`; return d }) : S.tasks.map(stop), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")))
+  const legs = several() ? lineup().map(id => [id, inLine().filter(t => bossOf(t) === id)]).filter(([, own]) => own.length) : []
+  $("rail").replaceChildren(...legs.length ? legs.map(([id, own]) => { const d = el("div", "leg", el("span", "", titled(id)), ...own.map(stop)); d.style.cssText = `flex: ${own.length} 0 ${own.length * 118}px; max-width: ${own.length * 220}px`; return d }) : inLine().map(stop), el("div", "stop end " + (S.landed ? "good" : ""), el("b", "", S.base_branch), el("i", "", S.landed ? "landed" : "your branch")), prodMini() || "")
 }
 
 /* ---- a closer look ---- */
@@ -427,8 +438,10 @@ function showAll(on) {
 /* ---- the conversation ---- */
 const clips = names => names?.length ? el("div", "clips", ...names.map(n => el("span", "", el("b", "", n)))) : null
 // What the first message said, and what was attached to it. The rest of that line is for the agents.
-const goal = (from = S.goal) => { const [text, list] = from.split("\n\nLater request from the user:")[0].split(/\n\nAttached files\. Open them\.[^\n]*:\n(?=- \.agentos\/files\/)/); return { text, files: (list || "").split("\n").filter(Boolean).map(l => l.slice(l.lastIndexOf("/") + 1)) } }
-const spoke = (by, text, files) => { const d = said("you", text, clips(files)); if (!mine(by)) d.prepend(el("b", "", person(by))); return d }
+const goal = (from = S.goal) => { const [said_, list] = from.split(/\n\nLater request from the user[:,]/)[0].split(/\n\nAttached files\. Open them\.[^\n]*:\n(?=- \.agentos\/files\/)/), [text, sketch] = said_.split(/\n\nIt should look and work like the attached sketch(?= of |\. )/), about = / ?\n\n\(About (.+), in the running product\.\)$/.exec(text), names = (list || "").split("\n").filter(Boolean).map(l => l.slice(l.lastIndexOf("/") + 1)); return { text: about ? text.slice(0, about.index) : text, ...about && { pin: { about: about[1].replace(/^a /, "the ").replace(/"([^"]*)"/, "“$1”") } }, files: sketch ? [...names.filter(n => !/^sketch(-\d+)?\.(html|jpg)$/.test(n)), "the sketch you picked"] : names } }
+/** What a run is called. If it's only for something that was pointed at, that belongs to it. */
+const runName = () => { const g = goal(); return g.pin ? `${g.text.replace(/[.!]$/, "")}: ${g.pin.about}` : g.text }
+const spoke = (by, text, files, pin) => { const d = said("you", pin && el("i", "spot", "About " + (pin.about || prodAbout(pin))), text, clips(files)); if (!mine(by)) d.prepend(el("b", "", person(by))); return d }
 /** What was asked, said and done in an earlier run, for either list. */
 const past = r => [{ you: true, by: r.by || "", ...goal(r.goal), t: r.t }, ...r.chat.map(c => ({ ...c, you: c.who === "you", by: c.by || "", text: c.text.replace(ADDRESSED, "") })), ...r.result ? [{ text: r.result, name: r.name }] : []]
 const over_ = r => el("div", "past", capital(SAYS[r.status] || r.status) + (r.landed ? `, ${r.landed}` : ""))
@@ -443,7 +456,7 @@ function people() {
 }
 function plan() {
   const go = el("button", "btn go", "Start the team"); go.onclick = () => { once([go], "approve"); follow() }
-  return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)), several() && el("p", "", "Before the work starts, the orchestrators go through how their parts fit together."),
+  return said("orchestrator", S.plan.summary, el("ul", "team", ...people()), S.plan.start && role === "host" && el("p", "", "To show you the product while it grows, this runs on your computer after every merge: ", el("code", "", S.plan.start)), ...(S.plan.talks || []).map(k => el("p", "", `First, ${k.members.map(name).join(" and ")} settle: ${k.topic}`)), several() && el("p", "", "Before the work starts, the orchestrators go through how their parts fit together."),
     el("div", "ask", go, "or tell me what to change. " + (several() ? "Click anyone to change them, or drag an agent into another orchestrator's box." : "Click an agent to edit it."), holdAll()))
 }
 /** To the end, and from there on along with whatever comes. */
@@ -455,10 +468,10 @@ function says(t, text) {
 }
 function feed() {
   const box = $("feed"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, add = []
-  if (!greeted && S.goal) add.push(...(S.earlier || []).flatMap(r => [...past(r).map(x => { if (x.you) return spoke(x.by, x.text, x.files); const d = said("orchestrator", x.text); set(d.querySelector("b"), capital(x.name || LEAD)); return d }), over_(r)]), spoke(S.by || "", goal().text, goal().files))
+  if (!greeted && S.goal) add.push(...(S.earlier || []).flatMap(r => [...past(r).map(x => { if (x.you) return spoke(x.by, x.text, x.files, x.pin); const d = said("orchestrator", x.text); set(d.querySelector("b"), capital(x.name || LEAD)); return d }), over_(r)]), spoke(S.by || "", goal().text, goal().files, goal().pin))
   if (!greeted && lobby && !S.goal) add.push(said("orchestrator", `Hi. I'll lead the work in ${lobby.repo}. Describe what you want: what it does, who it's for, how long we have. I'll come back with a team and a plan before anything starts.`, contest()))
   for (const e of events.slice(fed)) {
-    if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(you ? spoke(e.by || "", named_(e.text.slice(5)).length ? `To ${listed(named_(e.text.slice(5)).map(i => several() && isLead(i) ? "the " + called(i) : name(i)))}: ${e.text.slice(5).replace(ADDRESSED, "")}` : e.text.slice(5), e.files) : said(e.boss || LEAD, e.text.slice(14))); waiting = you; if (you) asked = sentTo(e.text.slice(5)).flatMap(i => i === "all" ? heads() : i) }
+    if (e.kind === "chat") { const you = e.text.startsWith("you: "); add.push(you ? spoke(e.by || "", named_(e.text.slice(5)).length ? `To ${listed(named_(e.text.slice(5)).map(i => several() && isLead(i) ? "the " + called(i) : name(i)))}: ${e.text.slice(5).replace(ADDRESSED, "")}` : e.text.slice(5), e.files, e.pin) : said(e.boss || LEAD, e.text.slice(14))); waiting = you && !e.pin; if (waiting) asked = sentTo(e.text.slice(5)).flatMap(i => i === "all" ? heads() : i) }
     else if (e.kind === "msg") { if (e.to.includes("you")) { const d = said("orchestrator", e.text); set(d.querySelector("b"), name(e.sender)); add.push(d); waiting = false } }
     else if (e.kind === "plan" && S.plan) { add.push(plan()); waiting = false }
     else if (e.kind === "result") add.push(said(chair(), e.text))
@@ -506,7 +519,7 @@ function timers() {
     if (tag) { tag.className = "timer" + hurry(a); set(tag, who ? "" : ticking(a)) }
   }
   top.hidden = !first; if (first) { top.className = hurry(first).trim(); set(top.children[0], passed(first) ? "" : ticking(first)); set(top.children[1], passed(first) ? `The ${called(passed(first))} is deciding` : "to answer"); top.title = `The ${called(first.boss)} asks for another agent. Go to the question` }
-  const says = (first && !passed(first) ? ticking(first) + " " : "") + (S.status === "approval" || mine.length ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(goal().text, 60) : "AgentOS"); if (document.title !== says) document.title = says
+  const says = (first && !passed(first) ? ticking(first) + " " : "") + (S.status === "approval" || mine.length ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(runName(), 60) : "AgentOS"); if (document.title !== says) document.title = says
   if (handed !== whose) { handed = whose; stage() }  // it's somebody else's turn, which the cards show too
   makeRoom()
 }
@@ -532,33 +545,40 @@ function another(a) {
   return el("div", "another", left, el("b", "", `The ${called(a.boss)} asks for another agent`), el("div", "whom", el("b", "", m.role), on, hard), a.why && el("p", "", a.why), work, word, el("div", "acts", yes, no, el("small", "", "Everything else goes on meanwhile.")))
 }
 function asks() {
-  const box = $("asks"), list = toDecide(), key = list.map(a => a.id).join()
+  const box = $("asks"), list = toDecide(), key = list.map(a => a.id + (a.kind === "ways" ? S.tasks.map(t => t.way?.group === a.group ? +t.way.ready + t.status : "").join("") : "")).join()
   document.body.classList.toggle("asking", list.length > 0)
   if (box.dataset.for !== key) questions(box, list, key)  // only then, or it would undo what's being typed
 }
 function questions(box, list, key) {
   box.dataset.for = key
   box.replaceChildren(...list.map(a => {
-    const old = [...box.children].find(d => d.dataset.id === a.id); if (old) return old
-    if (a.kind === "agent") { const d = another(a); d.dataset.id = a.id; return d }
+    const old = [...box.children].find(d => d.dataset.id === a.id); if (old && a.kind !== "ways") return old
+    if (a.kind === "agent" || a.kind === "ways") { const d = a.kind === "ways" ? prodQuestion(a) : another(a); d.dataset.id = a.id; return d }
     const t = task(a.task), yes = el("button", "btn go", "Merge it"), no = el("button", "btn", a.hold ? "Ask for changes" : "Resolve it differently"), how = el("textarea"), send = el("button", "btn", "Send it back")
     const reply = (ok, text = "") => once([yes, no, send], "answer", JSON.stringify({ id: a.id, ok, text }))
     how.placeholder = a.hold ? "What should change?" : "What should it keep, and what should change?"; how.setAttribute("aria-label", how.placeholder); how.hidden = send.hidden = true
     yes.onclick = () => reply(true); send.onclick = () => reply(false, how.value); no.onclick = () => { no.hidden = true; how.hidden = send.hidden = false; how.focus() }
     const diff = el("details", "", el("summary", "", a.hold ? `What it changes: ${a.files.length} file${a.files.length === 1 ? "" : "s"}` : "How it was resolved"), el("div", "diff", ...a.diff.split("\n").filter(l => l && !/^(--- a\/|--- .*\(both|index |new file|deleted file|\\ No newline|\+\+\+ \/dev|--- \/dev|similarity|rename )/.test(l)).filter((l, i, all) => !l.startsWith("diff --git") || !all[i + 1]?.startsWith("+++ ")).map(l => /^(\+\+\+ |diff --git)/.test(l) ? el("div", "file", l.replace(/^\+\+\+ (b\/)?/, "").replace(/^diff --git a\/.* b\//, "")) : el("div", l[0] === "+" ? "add" : l[0] === "-" ? "del" : l[0] === "@" ? "at" : "", l))))
-    diff.open = innerWidth > 900
-    const d = el("div", "", el("b", "", a.hold ? `${t?.title || a.task} is ready` : "Two agents changed the same lines"), el("p", "", a.hold ? "It passes its tests and the orchestrator's review. You wanted to see it before it's merged." : `${t?.title || a.task} and ${a.with.join(" and ") || "earlier work"} both changed ${a.files.join(", ")}. The result passes its tests and the orchestrator's review.`), diff, how, yes, no, send)
+    diff.open = innerWidth > 900 && !a.look?.sha  // a picture says more
+    const d = el("div", "settle", el("b", "", a.hold ? `${t?.title || a.task} is ready` : "Two agents changed the same lines"), el("p", "", a.hold ? "It passes its tests and the orchestrator's review. You wanted to see it before it's merged." : `${t?.title || a.task} and ${a.with.join(" and ") || "earlier work"} both changed ${a.files.join(", ")}. The result passes its tests and the orchestrator's review.`), diff, how, el("div", "acts", yes, no, send))
+    if (t) prodBefore(d, a, t)
     d.dataset.id = a.id; return d
   }))
 }
 
 /* ---- the project's versions ---- */
 const ROW = 56, LANE = 18
+/** Can the project go back to this version? */
+const mayUndo = c => live && connected && may("approve") && S.status === "running" && !c.undone && c !== S.commits.findLast(x => !x.undone)
+/** It asks once more, because it undoes what came after. */
+function goBack(c, then) { const b = el("button", "btn", "Go back to this"); b.onclick = () => { if (b.dataset.sure) { post("rollback", c.sha); then() } else { b.dataset.sure = 1; set(b, "Undo what came after?"); setTimeout(() => { delete b.dataset.sure; set(b, "Go back to this") }, 5000) } }; return b }
+function openVersions() { $("tree").dataset.for = ""; $("versions").showModal(); versions() }
 function versions() {
   const all = S.commits || []; $("history").hidden = !all.length && !S.tasks.some(active)
   if (!$("versions").open) return
   const open_ = S.tasks.filter(t => active(t) && t.from), able = live && connected && may("approve") && S.status === "running"
-  const key = JSON.stringify([all, open_.map(t => [t.id, t.status, S.queue]), able, S.landed, S.ended]); if ($("tree").dataset.for === key) return
+  const pics = new Set(prod.d?.pictures?.map(p => p.sha)), runs = role === "host" && !!prod.d?.main?.sha, seen_ = all.some(c => runs || pics.has(c.sha))  // which of them can be looked at
+  const key = JSON.stringify([all, open_.map(t => [t.id, t.status, S.queue]), able, S.landed, S.ended, runs, all.map(c => pics.has(c.sha))]); if ($("tree").dataset.for === key) return
   $("tree").dataset.for = key
   // Newest on top: unfinished work, then each version, then where it all started.
   const rows = [...open_.map(t => ({ open: t, from: t.from, title: t.title, task: t.id })), ...all.slice().reverse(), { base: true, sha: S.base_sha, title: S.base_branch }]
@@ -577,13 +597,13 @@ function versions() {
     dots.push(svg("circle", { cx: x(lane), cy: y(i), r: 5.5, class: r.base ? "base" : r.open ? "busy" : r.undone ? "gone" : r.good ? "good" : r.good === null ? "" : "warn" }))
   })
   s.append(...dots); const w = x(most) + 14; s.setAttribute("width", w); s.setAttribute("height", rows.length * ROW)
-  const last = all.findLast(c => !c.undone)
   $("tree").replaceChildren(s, ...rows.map(r => {
     const needs = task(r.task)?.depends_on.map(d => task(d)?.title || d).join(", ")
     const note = r.base ? S.landed || "where this run started" : r.open ? doing(r.open) : r.undone ? "undone" : r.whole ? "everything passed" : r.good ? "its checks passed" : r.good === null ? "not checked by itself" : "the project's check doesn't pass here"
     const d = el("div", "ver" + (r.undone ? " gone" : ""), el("div", "", el("b", "", r.title), el("i", "", r.sha && el("code", "", r.sha.slice(0, 7) + " "), note + (needs ? `, builds on ${needs}` : ""))))
     d.style.paddingLeft = w + "px"
-    if (able && r.sha && !r.base && !r.undone && r !== last) { const b = el("button", "btn", "Go back to this"); b.onclick = () => { if (b.dataset.sure) { post("rollback", r.sha); $("versions").close() } else { b.dataset.sure = 1; set(b, "Undo what came after?"); setTimeout(() => { delete b.dataset.sure; set(b, "Go back to this") }, 5000) } }; d.append(b) }
+    if (r.sha && !r.base && mayUndo(r)) d.append(goBack(r, () => $("versions").close()))
+    if (seen_) { const has = r.sha && !r.base && (runs || pics.has(r.sha)), b = el(has ? "button" : "span", "was", has && (pics.has(r.sha) ? prodShot(r.sha, "small") : "Look at it")); if (has) { b.title = b.ariaLabel = `Look at the product after “${r.title}”`; b.onclick = () => { $("versions").close(); prodGo("at:" + r.sha) } }; d.append(b) }
     return d
   }))
   set($("verabout"), "Each version adds one task's work, tested on top of everything before it." + (able && all.filter(c => !c.undone).length > 1 ? " If you go back, the later work is kept on a branch and the orchestrator plans again what's still needed." : ""))
@@ -594,11 +614,11 @@ function draw() {
   if (lobby && S.status === "idle") Object.assign(S, { orchestrator: lobby.lead, team: lobby.team, lead: lobby.crew.lead, leads: lobby.crew.leads, head: lobby.crew.head, lines: lobby.crew.lines, efforts: lobby.efforts, thinks: lobby.thinks })
   asks(); versions(); boardDraw()
   $("alarm").hidden = connected; if (!connected) set($("alarm"), guest() ? `Lost contact with ${host}'s computer. It may be offline, and this page keeps trying. If sharing was stopped, ask for a new link.` : "Lost contact with AgentOS. This page reconnects by itself if it's still running in your terminal.")
-  set($("goal"), S.goal ? line(goal().text, 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = goal().text
+  set($("goal"), S.goal ? line(runName(), 300) : lobby ? lobby.repo : "AgentOS"); $("goal").title = runName()
   $("pretend").hidden = !(S.simulated || lobby?.simulated)
   const idle = S.status === "idle", listening = live && connected && may("chat") && (!S.ended || !!lobby)
   stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
-  stat("count", `${S.tasks.filter(t => t.status === "done").length}/${S.tasks.length}`, "merged")
+  stat("count", `${S.tasks.filter(t => t.status === "done").length}/${inLine().length}`, "merged")
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${amount(S.tokens)} tokens`)
   countdown(due); $("ends").disabled = role === "watch" || $("tab-hackathon").hidden
@@ -608,7 +628,7 @@ function draw() {
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
   $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; 
-  $("text").disabled = $("send").disabled = $("clip").disabled = !listening
+  $("text").disabled = $("send").disabled = $("clip").disabled = !listening; $("sketch").hidden = !lobby || !listening || role === "watch" || !prod.d; $("sketch").parentNode.classList.toggle("first", !$("sketch").hidden)
   $("text").placeholder = role === "watch" ? "You're watching" : !may("chat") ? `${host} hasn't given you permission to write` : !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
   set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? lobby.crew.many === 1 || !lobby.crew.leads.length && !lobby.crew.many ? "Led by" : "Planned by" : running() && several() ? "Goes to" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
   const from = $("from"), more = several(), first = more && headOf(), able = ["", ...more ? first ? ["all", ...heads().filter(i => i !== first)] : heads() : [], ...crew().map(m => m.id)], says = w => w === "all" || !w && more && !first ? "all orchestrators" : w && !isLead(w) ? name(w) : "the " + called(w || first || LEAD)
@@ -629,13 +649,14 @@ function draw() {
   feed(); mail()
   $("busy").hidden = !connected || !!S.ended || !(S.status === "planning" || waiting); set($("busy"), S.status === "planning" ? (several() ? "The first orchestrator" : "Orchestrator") + " is designing the team" : several() && asked.filter(isLead).length > 1 ? "The orchestrators are thinking" : (several() && isLead(asked[0]) ? titled(asked[0]) : "Orchestrator") + " is thinking")
   // Rebuilding replaces what's focused or scrolled, so only when something really changed.
-  const key = JSON.stringify([S.id, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.leads, S.head, S.lines, S.lead, S.orchestrator, !lobby, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), S.efforts, look, openTask, live, S.status, connected])
+  const key = JSON.stringify([S.id, prodShown()?.sha, prod.d?.on, S.tasks.map(t => [t.id, t.status, t.revisions, t.error, t.tests, t.hold]), S.team, S.leads, S.head, S.lines, S.lead, S.orchestrator, !lobby, S.landed, S.integration?.tests, S.critical, S.decisions, S.qa, S.hold, limit(), S.efforts, look, openTask, live, S.status, connected])
   if (key !== drawn) { drawn = key; const x = $("rail").scrollLeft; rail(); $("rail").scrollLeft = x; closer() }
-  stage(); log(); timers()
+  stage(); prodDraw(); log(); timers()
 }
 async function poll() {
   try {
-    const turn = shareturn, d = await api("/api/state?since=" + events.length)
+    const turn = shareturn, d = await api("/api/state?since=" + events.length + prodAsks())
+    if (!S && kept("local", "agentos-view:" + (d.repo || "")) === "product") prod.on = d.role !== "watch"; prod.d = d.product || null
     if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; asked = []; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return poll() }
     S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; repo = d.repo || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; draw()
     if (d.events.length === 2000) return poll()
@@ -700,7 +721,7 @@ for (const b of document.querySelectorAll("[data-copy]")) b.onclick = async () =
   b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500)
 }
 $("stop").onclick = () => confirm("Stop all agents? You can continue later with: agentos resume") && post("stop")
-$("history").onclick = () => { $("tree").dataset.for = ""; $("versions").showModal(); versions() }; $("verdone").onclick = () => $("versions").close()
+$("history").onclick = openVersions; $("verdone").onclick = () => $("versions").close()
 $("close").onclick = shut; addEventListener("keydown", e => { if (e.key !== "Escape" || document.querySelector("dialog[open]")) return; if (!$("bellbox").hidden) { ring(false); $("bell").focus() } else if (board.open) { boardShut(); $("dash").focus() } else if (look) shut() })
 $("askabout").onclick = () => { $("text").value = `About the ${$("who").textContent}: `; $("text").focus() }
 $("welcome").prepend(document.querySelector(".mark").cloneNode(true))
@@ -748,10 +769,14 @@ $("crews").onchange = e => { const v = e.target.value; e.target.value = ""; if (
 $("leads").onchange = e => post("lead", e.target.value)
 $("leadeffort").onchange = e => { post("team", JSON.stringify({ op: "change", id: LEAD, effort: e.target.value })); e.target.blur() }
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit() } }
-$("say").onsubmit = async e => { e.preventDefault(); const text = $("text").value.trim(), going = [...sending]; if (!text && !going.length || $("send").disabled) return
+$("sketch").onclick = () => { if ($("text").value.trim()) tellThem(true); else $("text").focus() }
+$("say").onsubmit = e => { e.preventDefault(); tellThem() }
+/** What is written there, for the orchestrator. Or to see it as `sketches` first. */
+const tellThem = async sketches => { const text = $("text").value.trim(), going = [...sending]; if (!text && !going.length || $("send").disabled) return
   const to = $("from").hidden ? "" : $("from").value
   $("send").disabled = true
   try { await Promise.all(going.map(f => f.done)); const files = going.filter(f => sending.includes(f)).map(f => f.name); if (!text && !files.length) return
+    if (sketches) { await prodSketch(text, files); sending = sending.filter(f => !going.includes(f)); tray(); $("text").value = ""; return }
     await api("/api/message", { text: to ? `@${to}: ${text || "Look at the attached files."}` : text, files }); sending = sending.filter(f => !going.includes(f)); tray(); follow(); $("text").value = ""; if (!several() || !isLead($("from").value) && $("from").value !== "all") $("from").value = ""; waiting = true } catch (err) { tell("Not sent: " + err.message) } finally { $("send").disabled = false; draw() } }
 
 /* ---- attaching files ---- */
@@ -810,7 +835,7 @@ const arrive = async () => {
   if (me) return enter()
   $("join").showModal(); $("join").onclose = () => { me = $("myname").value.trim().replace(/\s+/g, " ").slice(0, 40) || "A teammate"; kept("local", "agentos-name", me); enter() }
 }
-boardStart(); headsStart(); stageStart()
+boardStart(); headsStart(); stageStart(); prodStart()
 arrive()
 </script>
 </html>

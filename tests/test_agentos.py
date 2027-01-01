@@ -3,7 +3,10 @@ import asyncio
 import base64
 import contextlib
 import faulthandler
+import gzip
 import hashlib
+import html
+import http.client
 import http.server
 import io
 import itertools
@@ -34,7 +37,8 @@ from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
 from agentos import prompts as P
-from agentos import adapters, audit, booth, coach, faults, files, film, hackathon, health, hiring, history, leads, lend, machines, maintain, notices, packs, panes, pilot, pulls, push, qr, rehearse, sandbox, server, share, simulate, slides, system, viewer
+from agentos import (adapters, audit, booth, coach, eyes, faults, files, film, front, hackathon, health, hiring, history, leads, lend, live, machines, maintain, notices, packs, panes, pilot, pins, place,
+                     pretend, pulls, push, qr, rehearse, running, sandbox, server, share, sight, simulate, sketch, slides, system, viewer)
 from agentos.adapters import ADAPTERS, Turn, emptied, extract_json, run_agent, run_shell
 from agentos import cli
 from agentos.cli import minutes
@@ -52,6 +56,7 @@ OK = {"verdict": "approve", "feedback": "fine", "decisions": [], "talk_with": []
 DONE = {"found": [], "done": True, "summary": "built it", "decisions": [], "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
 STEER = {"reply": "ok", "allow": [], "efforts": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
+GLANCE = {"verdict": "approve", "feedback": "just what you said", **NO_TESTS}  # tests and a verdict in one go, for what the user has pointed at
 
 
 def within(work, seconds):
@@ -79,8 +84,8 @@ def staffed(tasks, team=None):
     return {"team": team, "tasks": [{k: v for k, v in t.items() if k != "_model"} for t in tasks]}
 
 
-def plan(*tasks, verify="", setup="", team=None, lint="", coverage="", allow=(), efforts=()):
-    return {"allow": [*allow], "efforts": [*efforts], "reply": "", "summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
+def plan(*tasks, verify="", setup="", team=None, lint="", coverage="", allow=(), efforts=(), start=""):
+    return {"allow": [*allow], "efforts": [*efforts], "reply": "", "summary": "s", "conventions": "c", "talks": [], "decisions": [], "setup": setup, "start": start, "verify": verify, "lint": lint, "coverage": coverage, **staffed(tasks, team)}
 
 
 class Base(unittest.TestCase):
@@ -125,8 +130,8 @@ class Base(unittest.TestCase):
         self.git("config", "--global", "init.defaultBranch", "main")
         self.git("init", "-q")
         (self.tmp / "config" / "agentos").mkdir(parents=True)  # SandboxTests is where containers are tested
-        (self.tmp / "config" / "agentos" / "config.toml").write_text('[orchestrator]\ncount = 1\n[sandbox]\ncontainers = "off"\n[run]\nqa = "off"\ndocs = "off"\nself_review = "off"\n')
-        self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER], check=[{"instead": "", "why": ""}])
+        (self.tmp / "config" / "agentos" / "config.toml").write_text('[orchestrator]\ncount = 1\n[sandbox]\ncontainers = "off"\n[run]\nqa = "off"\ndocs = "off"\nself_review = "off"\n[checks]\nbrowser = "off"\n')  # SightTests is where a browser is
+        self.replies(tests=[NO_TESTS], review=[OK], final=[DONE], steer=[STEER], check=[{"instead": "", "why": ""}], glance=[GLANCE])
 
     def install(self, bin_, cli):
         """Put a fake CLI on PATH, the way npm would on this system."""
@@ -156,6 +161,7 @@ class Base(unittest.TestCase):
         return [json.loads(text) for p in files if (text := p.read_text(encoding="utf-8"))]  # empty: cut off while starting
 
     def make(self, auto=True, minutes=None, goal="build a thing", last=None, **run):
+        self.assertEqual(os.environ.get("FAKE"), str(self.fake), "the stand-ins are gone, so this would start real agents")
         g.ensure_commit(self.root)
         g.add_excludes(self.root)
         cfg = config.load(self.root)
@@ -5054,6 +5060,33 @@ class SandboxTests(Base):
         self.assertEqual(left, "")
         box.drop(wt)
 
+    @unittest.skipUnless(IMAGE == "default" and sandbox.engine()[0], "needs a container engine and our own image")
+    def test_a_product_in_a_real_container(self):
+        """It can be seen from this computer, also if it only listens to the container itself, as many dev servers do."""
+        g.ensure_commit(self.root)
+        wt = self.tmp / "wt"
+        g.add_worktree(self.root, wt, "x", "HEAD")
+        (wt / "index.html").write_text(page("There"))
+        (wt / "serve.js").write_text("require('http').createServer((q, a) => a.end(require('fs').readFileSync('index.html'))).listen(process.env.PORT, 'localhost')")
+        box = sandbox.Sandbox({**self.settings, "image": ""}, "test-run")
+
+        async def go():
+            self.assertTrue(await box.ready())
+            for cmd in ("python3 -m http.server $PORT --bind 0.0.0.0", "python3 -m http.server $PORT --bind 127.0.0.1", "node serve.js"):
+                run = running.Running(cmd, wt, box)
+                try:
+                    self.assertTrue(await run.start(60), (cmd, run.said()))
+                    self.assertIn("<title>There</title>", (await asyncio.to_thread(fetch, run.address + "/"))[2].decode(), cmd)
+                finally:
+                    await run.stop()
+            run = running.Running("echo oh no; exit 3", wt, box)
+            self.assertFalse(await run.start(60))
+            self.assertIn("oh no", run.said())
+            await run.stop()
+        asyncio.run(go())
+        self.assertEqual(subprocess.run([box.exe, "ps", "-aq", "--filter", "label=agentos.run=test-run"], capture_output=True, text=True).stdout, "")
+        box.drop(wt)
+
 
 class RecoveryTests(Base):
     """Crashes, power cuts and other surprises."""
@@ -5314,15 +5347,53 @@ class MiscTests(Base):
 class SimulateTests(Base):
     """Pretend agents, real everything else."""
 
-    def simulated(self, goal="a todo app"):
-        root = simulate.project()
+    def simulated(self, goal="a todo app", browser="off"):
+        root, cfg = simulate.project(), simulate.settings()
+        cfg.checks["browser"] = browser
         g.ensure_commit(root)
         g.add_excludes(root)
         state = new_state(root, goal, None)
         state["simulated"] = True
         store = Store(runs_dir(root) / state["id"], state)
         self.stores.append(store)
-        return root, Orchestrator(root, simulate.settings(), store, auto_approve=True)
+        return root, Orchestrator(root, cfg, store, auto_approve=True)
+
+    def test_pointing_and_choosing(self):
+        """The pretend agents understand simple wishes, and show different ways."""
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
+            root, orch = self.simulated("Second Fridge\nA web app where neighbours post food")
+
+            async def run():
+                job = asyncio.create_task(orch.execute())
+                while self.by_id(orch.s).get("data", {}).get("status") != "done":
+                    await asyncio.sleep(0.02)
+                orch.submit(*pin('make it green and say "Take it"', kind="button", words="Pick it up", selector="#list > li:nth-of-type(2) > button", html="<button>Pick it up</button>"))
+                orch.submit(*pin("", 3, words="Too good to throw away", selector="body > main > section > h1", html="<h1>Too good to throw away</h1>", looks="800×66 px, text 66px/64px x weight 850, colour x"))
+                while not (a := next((a for a in orch.s["asks"] if a["kind"] == "ways" and a.get("all")), None)):
+                    await asyncio.sleep(0.02)
+                ways = [t for t in orch.s["tasks"] if t.get("way")]
+                styles = {system.read(orch.home / t["id"] / "style.css") for t in ways}
+                orch.submit("answer", json.dumps({"id": a["id"], "ok": True, "pick": ways[1]["id"], "text": "but in blue"}))
+                await job
+                return styles
+            styles = asyncio.run(within(run(), 60))
+        s = self.by_id(orch.s)
+        self.assertEqual((orch.s["status"], len(styles), [s[f"pin-2-{x}"]["status"] for x in "abc"]), ("done", 3, ["cancelled", "done", "cancelled"]), orch.s["error"])
+        self.assertIn('take: "Take it"', system.read(root / "data.js"))
+        style = system.read(root / "style.css")
+        self.assertTrue(pretend.COLOURS["green"] in style and pretend.COLOURS["blue"] in style, style[-900:])
+        self.assertEqual(self.calls(), [])
+
+    @unittest.skipUnless(BROWSER, "needs Chrome or Edge")
+    def test_the_pretend_product_opens(self):
+        if hasattr(os, "geteuid") and not os.geteuid():
+            os.environ["AGENTOS_BROWSER_FLAGS"] = "--no-sandbox"  # Chrome won't run as root without that
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}), mock.patch.object(desktop, "browser", return_value=BROWSER):
+            root, orch = self.simulated("Second Fridge\nA web app where neighbours post food", "auto")
+            s = self.go(orch)
+        self.assertEqual((s["status"], s["opens"]["says"], s["opens"]["errors"]), ("done", "", []), s["error"])
+        seen = eyes.Album(root).have[g.out(root, "rev-parse", "HEAD")]
+        self.assertEqual((seen["title"], seen["fits"], seen["wide"]), ("Second Fridge", True, 0))
 
     def test_a_whole_run_without_a_single_model(self):
         with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
@@ -5360,9 +5431,10 @@ class SimulateTests(Base):
             (root / f"{n}.txt").write_text("x")
         self.git("add", ".", cwd=root)
         self.git("commit", "-qm", "x", cwd=root)
+        code = "from agentos import app, cli\napp.browser = lambda: ''\ncli.main()"  # as on a computer without Chrome or Edge, which is quicker
         with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
             for args in (["maintain"], ["run", "--yes", "--no-open", "more"]):
-                p = subprocess.run([sys.executable, "-m", "agentos", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
+                p = subprocess.run([sys.executable, "-c", code, *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual([c for c in self.calls() if "--version" not in c["args"] and c["args"] != ["models"]], [])
         self.assertIsNotNone(maintain.waiting(root))
@@ -6378,7 +6450,7 @@ class BoothTests(Base):
         for link in (dash.url, bo, watcher):  # how much time is left is no secret
             e = self.call(link, "/api/state")["event"]
             self.assertEqual((e["name"], {*e}, {*e["marks"][0]}), ("HackX", {"name", "ends", "marks"}, {"at", "title"}))
-        for d in ({"op": "start", "start": {"start": "rm -rf ~"}}, {"op": "how"}, {"op": "online"}, {"op": "show"}, {"op": "film"}, {"op": "auto", "on": True}, {"op": "offline"}, {"op": "keepdeck", "deck": {}}, {"op": "grill", "question": "x"}, {"op": "forget"}, {"op": "rehearse"}, {"op": "nope"}, {"op": "read", "text": " "},
+        for d in ({"op": "start", "start": {"start": "touch never"}}, {"op": "how"}, {"op": "online"}, {"op": "show"}, {"op": "film"}, {"op": "auto", "on": True}, {"op": "offline"}, {"op": "keepdeck", "deck": {}}, {"op": "grill", "question": "x"}, {"op": "forget"}, {"op": "rehearse"}, {"op": "nope"}, {"op": "read", "text": " "},
                   {"op": "save", "event": {"ends": "never"}}, {"op": "keep", "kit": {"title": "x"}}):
             self.refused(400, bo, "/api/hackathon", body=d)
         self.assertIsNone(hackathon.load(self.root)["start"])
@@ -7003,6 +7075,1761 @@ sys.exit(subprocess.run(["sh", "-c", a[-1].split("||")[1]]).returncode)
             self.assertTrue(machines.valid(good), good)
         for bad in ("-oProxyCommand=evil", "a b", "me@box;ls", "", "$(x)"):
             self.assertFalse(machines.valid(bad), bad)
+
+
+# ---- the product itself: running, looked at, pointed at --------------------------------------------
+
+def page(title, more="", head="<meta name=viewport content='width=device-width'>"):
+    return f"<!doctype html><html><head><title>{title}</title>{head}</head><body><h1>{title}</h1><button>Go</button>{more}</body></html>"
+
+
+def commit_files(self, **files_):
+    """Commit these. Returns the name of the commit."""
+    g.add_excludes(self.root)
+    for name, text in files_.items():
+        path = self.root / name.replace("__", "/").replace("_DOT_", ".")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    self.git("add", "-A")
+    self.git("commit", "-qm", "x")
+    return self.git("rev-parse", "HEAD")
+
+
+def fetch(url, method="GET", body=None, **headers):
+    """(status, headers in small letters, body), without following anything."""
+    at = urllib.parse.urlsplit(url)
+    c = http.client.HTTPConnection(at.hostname, at.port, timeout=20)
+    try:
+        c.request(method, (at.path or "/") + (f"?{at.query}" if at.query else ""), body, {k.replace("_", "-"): v for k, v in headers.items()})
+        r = c.getresponse()
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
+    finally:
+        c.close()
+
+
+def glimpse(self, url, size="desk", pointing=False):
+    """Instead of a browser (Eyes.look): goes by what a page says about itself, such as <!-- error: nope is not defined -->. Also takes what anything else on it can't load for an error."""
+    none = {"title": "", "wide": 0, "fits": True, "blank": True, "status": 0, "errors": [], "hosts": [], "loaded": False, "over": "", "picture": b"", "small": b"", "map": []}
+    try:
+        status, _, body = fetch(url, Accept="text/html")
+    except OSError:
+        return {**none, "why": "net::ERR_CONNECTION_REFUSED"}
+    text = body.decode("utf-8", "replace")
+    says = lambda what: re.findall(rf"<!-- {what}: (.*?) -->", text)
+    title, wide = (re.findall(r"<title>(.*?)</title>", text) or [""])[0], "<!-- wide -->" in text and size == "phone"
+    return {**none, "why": "", "title": title, "status": status, "blank": "<!-- blank -->" in text, "errors": says("error"), "over": "".join(says("over")), "loaded": True, "wide": 510 if wide else 0,
+            "picture": f"{title} on {size}".encode(), "small": f"{title}, small".encode(), "map": [{"kind": "heading", "words": title, "selector": "body > h1", "box": [8, 20, 300, 40]}] if pointing else []}
+
+
+class RunningTests(Base):
+    """What starts a project, and one command from its start to its end."""
+
+    def files(self, **files):
+        for name, text in files.items():
+            path = self.root / name.replace("_DOT_", ".").replace("__", "/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text if isinstance(text, str) else json.dumps(text))
+
+    def test_where_the_first_page_is(self):
+        self.assertIsNone(running.site(self.root))
+        for bad in ("<div id=root></div><script type=module src=/src/main.tsx></script>", "<link href='%PUBLIC_URL%/x.css'>", "<app-root></app-root>", "{% extends 'base' %}"):
+            self.files(index_DOT_html=bad)
+            self.assertIsNone(running.site(self.root), bad)  # needs something that builds or serves it
+        self.files(public__index_DOT_html=page("Hi", "<script type=module src=app.js></script>"))
+        self.assertEqual(running.site(self.root), "public")
+        self.files(index_DOT_html=page("Hi"))
+        self.assertEqual(running.site(self.root), "")
+
+    def test_a_guess_how_it_starts(self):
+        guess = lambda: (running.guess(self.root) or {}).get("start")
+        self.assertIsNone(guess())
+        for scripts, start in (({"test": "vitest"}, None), ({"dev": ""}, None), ({"dev": "vite"}, "npm run dev -- --port $PORT"), ({"start": "node server.js"}, "npm run start"), ({"dev": "next dev", "start": "next start"}, "npm run dev"),
+                               ({"dev": "concurrently 'vite' 'node api.js'"}, "npm run dev"), ({"dev": "node api.js & vite"}, "npm run dev")):
+            self.files(package_DOT_json={"scripts": scripts})
+            self.assertEqual(guess(), start, scripts)
+        self.files(package_DOT_json={"scripts": {"dev": "astro dev"}}, pnpm_lock_DOT_yaml="")
+        (self.root / "pnpm_lock.yaml").rename(self.root / "pnpm-lock.yaml")
+        self.assertEqual(running.guess(self.root), {"setup": "pnpm install", "start": "pnpm run dev --port $PORT"})
+        for broken in ("[]", "{", '{"scripts": []}', '{"scripts": {"dev": 3}}'):
+            self.files(package_DOT_json=broken)
+            self.assertIsNone(guess(), broken)
+        self.files(frontend__package_DOT_json={"scripts": {"dev": "vite"}})
+        self.assertEqual(running.guess(self.root), {"setup": "cd frontend && npm install", "start": "cd frontend && npm run dev -- --port $PORT"})
+        shutil.rmtree(self.root / "frontend")
+        python = "python" if shutil.which("python") or system.WINDOWS else "python3"
+        for name, text, start in (("main.py", "from fastapi import FastAPI\napi = FastAPI(title='x')\n", "-m uvicorn main:api --port $PORT"), ("app.py", "from flask import Flask\napp = Flask(__name__)", "-m flask --app app run --port $PORT"),
+                                  ("src/main.py", "import streamlit as st\n", "-m streamlit run src/main.py --server.port $PORT --server.headless true"), ("manage.py", "", "manage.py runserver $PORT")):
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(text)
+            self.assertEqual(running.guess(self.root), {"setup": "", "start": f"{python} {start}"}, name)
+            (self.root / name).unlink()
+        self.files(app_DOT_py="import gradio as gr\n", requirements_DOT_txt="gradio\n")
+        self.assertEqual(running.guess(self.root), {"setup": f"{python} -m pip install -r requirements.txt", "start": f"GRADIO_SERVER_PORT=$PORT {python} app.py"})
+
+    def test_ports_are_free_and_nobody_else_gets_them(self):
+        a = running.take_ports()
+        with mock.patch.object(running.secrets, "randbelow", lambda n: (a - running.FIRST) // running.BLOCK):
+            b = running.take_ports()  # would have been the same
+            self.assertEqual(b, a + running.BLOCK)
+            running.give_back(a)
+            with socket.create_server(("127.0.0.1", a + 3)):
+                self.assertFalse(running.unused(a + 3))
+                self.assertEqual(running.take_ports(), a + 2 * running.BLOCK)  # one of the ten is taken
+        for port in (a, b, a + 2 * running.BLOCK):
+            running.give_back(port)
+
+    def go(self, cmd, then=None, wait=60, **more):
+        """Start it, and have `then` look at it. Afterwards nothing of it may be left."""
+        async def main():
+            run = running.Running(cmd, self.root, **more)
+            try:
+                came = await run.start(wait)
+                return came, run, run.at, [*run.near], run.over, await asyncio.to_thread(then, run) if then and came else run.said()
+            finally:
+                ports = [p for p in (run.port, run.at and run.at[1], *run.near) if p]
+                await run.stop()
+                for port in ports:
+                    silent(self, port)
+                self.assertFalse({*ports} & running._given)
+        return asyncio.run(within(main(), 90))
+
+    def test_from_its_start_to_its_end(self):
+        self.files(index_DOT_html=page("Hi"))
+        came, run, at, near, over, text = self.go(serving(self.tmp, "$PORT"), lambda run: fetch(run.address)[2].decode())
+        self.assertEqual((came, at[0], at[2], near, over), (True, "127.0.0.1", False, [], False))
+        self.assertIn("<title>Hi</title>", text)
+
+    def test_what_never_answers(self):
+        (self.root / ".env").write_text("API_KEY=sk-verysecret12345\n")
+        came, *_, over, said = self.go("cat .env; echo no such module; exit 3")
+        self.assertEqual((came, over, said.split("\n")), (False, True, ["API_KEY=[hidden]", "no such module"]))
+        came, *_, over, said = self.go("echo busy; sleep 60", wait=0.5)
+        self.assertEqual((came, over), (False, False))
+
+    def test_it_says_that_it_is_somewhere_else(self):
+        self.files(index_DOT_html=page("Hi"))
+        other = free_port()
+        with mock.patch.object(running, "STRAY", 0):
+            came, run, at, *_ = self.go(f"printf '\\033[32mLocal:\\033[39m http://localhost:\\033[1m{other}\\033[22m/\\n'; {serving(self.tmp, other)}")
+        self.assertEqual((came, at), (True, ("127.0.0.1", other, False)))
+
+    def test_pages_count_more_than_an_api(self):
+        """Two servers, and the one with the port it was given only has answers for programs."""
+        self.files(web__index_DOT_html=page("Hi"))
+        (self.tmp / "api.py").write_text("import http.server, os, socketserver\nclass Api(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(404)\n        self.send_header('Content-Type', 'application/json')\n"
+                                         "        self.end_headers()\n        self.wfile.write(b'{}')\nsocketserver.ThreadingTCPServer.allow_reuse_address = os.name != 'nt'\nsocketserver.ThreadingTCPServer(('127.0.0.1', int(os.environ['PORT'])), Api).serve_forever()\n")
+        other = free_port()
+        with mock.patch.object(running, "STRAY", 1):
+            came, run, at, near, *_ = self.go(f'cd web; "{Path(sys.executable).as_posix()}" "{(self.tmp / "api.py").as_posix()}" & cd web; echo "web: http://127.0.0.1:{other}"; {serving(self.tmp, other)}'.replace("cd web; \"", "\"", 1))
+        self.assertEqual((came, at[1], len(near)), (True, other, 1))  # the API is near, and the pages may ask it
+
+    def test_in_a_container(self):
+        seen = {}
+
+        class Box:
+            exe, run_id = "docker", "r1"
+
+            def argv(self, cmd, wt, name, env, ports):
+                seen.update(cmd=cmd, name=name, env=env, ports=[*ports])
+                return [sys.executable, "-c", "print('no such image')"]
+
+            def _quietly(self, *args):
+                seen["after"] = args
+        came, run, *_, said = self.go("npm start", box=Box())
+        self.assertEqual((came, said, len(seen["ports"]), seen["ports"][0]), (False, "no such image", running.BLOCK, int(seen["env"]["PORT"])))
+        self.assertEqual((seen["env"]["HOST"], seen["after"]), ("0.0.0.0", ("rm", "-f", seen["name"])))
+        self.assertTrue(seen["cmd"].endswith("& fi\nnpm start"))
+
+    def test_a_container_only_has_the_ports_it_was_given(self):
+        """At any other port that it names, there is something else of this computer, and that is none of its business."""
+        self.files(index_DOT_html=page("Hi"))
+        host = http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+        threading.Thread(target=host.serve_forever, daemon=True).start()
+        self.addCleanup(host.server_close)
+        self.addCleanup(host.shutdown)
+
+        class Box:
+            exe, run_id = "docker", "r1"
+
+            def argv(self, cmd, wt, name, env, ports):
+                return [*system.shell(), cmd.split("& fi\n")[1]]
+
+            def _quietly(self, *args):
+                pass
+        says = f"echo web: http://localhost:{host.server_address[1]}/"
+        with mock.patch.object(running, "STRAY", 0), mock.patch.object(http.server.SimpleHTTPRequestHandler, "log_message"):
+            came, run, at, near, *_ = self.go(f"{says}; {serving(self.tmp, '$PORT')}", box=Box())
+            self.assertEqual((came, at[1] in range(running.FIRST, running.LAST), near), (True, True, []))
+            self.assertFalse(self.go(f"{says}; sleep 60", wait=3, box=Box())[0])
+
+    @unittest.skipUnless(NODE and sys.platform == "linux", "needs Node, and a system like in the containers")
+    def test_a_container_lets_in_what_only_listens_inside(self):
+        ip = next((x for x in subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split() if ":" not in x), "")
+        if not ip:
+            self.skipTest("this computer has no address of its own")
+        self.files(index_DOT_html=page("Hi"))
+        inside, outside = running.take_ports(), running.take_ports()
+        env = {**os.environ, "PATH": f"{os.environ['PATH']}:{Path(NODE).parent}"}
+        jobs = [subprocess.Popen(["sh", "-c", f"{running.PASS_ON} {inside} {outside} & fi; {serving(self.tmp, inside)}"], cwd=self.root, env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+        try:
+            until = time.time() + 30
+            while time.time() < until:
+                try:
+                    status, _, body = fetch(f"http://{ip}:{inside}/")
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            self.assertEqual((status, b"<title>Hi</title>" in body), (200, True))
+        finally:
+            for job in jobs:
+                os.killpg(job.pid, signal.SIGKILL)
+                job.wait()
+            running.give_back(inside)
+            running.give_back(outside)
+
+
+class FrontTests(Base):
+    """What stands between the product and the window that shows it."""
+
+    def setUp(self):
+        super().setUp()
+        self.front = front.Front("http://127.0.0.1:7777")
+        self.addCleanup(self.front.close)
+        self.folder = self.tmp / "site"
+        self.folder.mkdir()
+
+    def get(self, path="/", method="GET", body=None, page=True, **headers):
+        return fetch(self.front.url + path, method, body, **({"Sec_Fetch_Dest": "iframe"} if page else {}), **headers)
+
+    def test_our_script_comes_first_and_nothing_gets_lost(self):
+        tag = b"<script>1</script>"
+        for text, at in ((b"<!doctype html><html><head><title>x</title>", "<head>"), (b"<HTML><HEAD lang='a'><script>0</script>", "<HEAD lang='a'>"), (b"<!-- <head> is next --><html lang=en><body>x", None), (b"<!doctype html><p>x", "<!doctype html>"),
+                         (b"<title>x</title>", ""), (b"x", ""), (b"", ""), (b"<!doctype html>\n<html>\n" + b" " * 70000 + b"<body>", "<html>")):
+            whole = front.Adder(tag).feed(text, last=True)
+            self.assertEqual(whole.replace(tag, b""), text)
+            if at is not None:
+                self.assertTrue(whole.startswith(at.encode() + tag) or at.encode() + tag in whole, whole[:80])
+            bit = front.Adder(tag)
+            self.assertEqual(b"".join([*(bit.feed(text[i:i + 1]) for i in range(len(text))), bit.feed(b"", last=True)]).replace(tag, b""), text)  # however it comes in
+        for piece, added in ((b"<li>one</li>", False), (b"  <!doctype html><html><head></head>", True), (b"<!-- hi --><html><head></head>", True), (b"{}", False)):  # asked for by a script: only if it's a whole page
+            self.assertEqual(tag in front.Adder(tag, sure=False).feed(piece, last=True), added, piece)
+
+    def test_a_folder(self):
+        (self.folder / "sub").mkdir()
+        for name, text in (("index.html", page("Hi")), ("about.html", page("About")), ("sub/index.html", page("Sub")), ("style.css", "h1{}"), (".env", "KEY=1"), ("clip.mp4", "0123456789"), ("piece.html", "<li>one</li>")):
+            (self.folder / name).write_text(text)
+        (self.folder / ".git").mkdir()
+        (self.folder / ".git" / "config").write_text("x")
+        self.front.show(folder=self.folder)
+        status, head, body = self.get()
+        self.assertEqual((status, head["content-type"], head["cache-control"]), (200, "text/html; charset=utf-8", "no-store"))
+        self.assertIn(f'<head><script src="/__agentos/page.js" data-own="http://127.0.0.1:7777" data-n="1" data-near=""></script>'.encode(), body)
+        self.assertEqual([self.get(p)[0] for p in ("/about", "/about.html", "/sub/", "/style.css?v=2", "/nothing")], [200, 200, 200, 200, 404])
+        self.assertEqual((self.get("/sub?a=1")[0], self.get("/sub?a=1")[1]["location"]), (301, "/sub/?a=1"))
+        self.assertEqual(self.get("/style.css")[1]["content-type"], "text/css; charset=utf-8")
+        self.assertEqual(self.get("/piece.html", page=False)[2], b"<li>one</li>")  # something in a page asks for it
+        for bad in ("/.env", "/.git/config", "/%2e%2e/repo", "/..%2f..%2fetc", "/sub/%2e%2e/.env", "/..%5cfake", "/%00", "/c:/x", "//etc/passwd"):
+            self.assertEqual(self.get(bad)[0], 404, bad)
+        if not system.WINDOWS:
+            (self.folder / "way-out").symlink_to(self.tmp / "gitconfig")
+            (self.folder / "home.txt").symlink_to(self.folder / ".env")
+            self.assertEqual([self.get(p)[0] for p in ("/way-out", "/home.txt")], [404, 404])
+        self.assertEqual((self.get(method="POST", body=b"x")[0], self.get(method="HEAD")[2]), (405, b""))
+        (self.folder / "404.html").write_text(page("Lost"))
+        status, _, body = self.get("/nothing")
+        self.assertEqual((status, b"<title>Lost</title>" in body, self.get("/nothing.js", page=False)[2]), (404, True, b"There is no /nothing.js"))
+
+    def test_parts_of_a_file(self):
+        (self.folder / "clip.mp4").write_text("0123456789")
+        self.front.show(folder=self.folder)
+        for asked, status, got, where in (("bytes=2-4", 206, b"234", "bytes 2-4/10"), ("bytes=7-", 206, b"789", "bytes 7-9/10"), ("bytes=-3", 206, b"789", "bytes 7-9/10"), ("bytes=5-999", 206, b"56789", "bytes 5-9/10"), ("bytes=-999", 200, b"0123456789", None),
+                                          ("bytes=10-", 416, b"", "bytes */10"), ("bytes=0-1,4-5", 200, b"0123456789", None), ("lines=1-2", 200, b"0123456789", None)):
+            code, head, body = self.get("/clip.mp4", Range=asked)
+            self.assertEqual((code, body, head.get("content-range")), (status, got, where), asked)
+
+    def test_only_this_computer_and_only_our_window(self):
+        (self.folder / "index.html").write_text(page("Hi"))
+        self.front.show(folder=self.folder)
+        for host, code in (("evil.example", 403), (f"evil.example:{self.front.port}", 403), ("127.0.0.1", 403), (f"localhost:{self.front.port}", 200), (f"LOCALHOST:{self.front.port}", 200)):
+            self.assertEqual(self.get(Host=host)[0], code, host)
+        self.assertEqual(self.get()[1]["content-security-policy"], "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*")
+
+    def test_while_a_new_version_is_put_in_place(self):
+        self.assertEqual(self.front.n, 0)
+        self.front.nothing("There is nothing to see yet.")
+        status, _, body = self.get()
+        self.assertEqual((status, b"There is nothing to see yet." in body), (503, True))
+        (self.folder / "index.html").write_text(page("New"))
+        self.front.hold("One moment")
+        now = lambda: json.loads(self.get("/__agentos/now")[2])
+        self.assertEqual(now(), {"n": 0, "ready": False, "style": False, "hot": False})
+        with ThreadPoolExecutor(1) as pool:
+            waits = pool.submit(self.get)
+            time.sleep(0.1)
+            self.assertFalse(waits.done())
+            self.front.show(folder=self.folder, style=True)
+            self.assertIn(b"<title>New</title>", waits.result(20)[2])  # nobody saw it fail
+        self.assertEqual(now(), {"n": 1, "ready": True, "style": True, "hot": False})
+        self.front.hold("It takes longer")
+        with mock.patch.object(front, "HOLD", 0.05):
+            status, _, body = self.get()
+            self.assertEqual((status, b"It takes longer" in body, b'http-equiv="refresh"' in body), (503, True, True))
+
+    def product(self, **answers):
+        """A server with these answers: {path: (status, headers, body or pieces)}. Returns its port. What it was asked ends up in self.asked."""
+        self.asked, test = [], self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                test.asked.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, sent))
+                status, head, body = answers.get(self.path.strip("/").split("?")[0] or "index", (404, {}, b"none"))
+                self.send_response(status)
+                for k, v in head.items():
+                    self.send_header(k.replace("_", "-"), v)
+                if isinstance(body, bytes):
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(body)
+                    return
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                for part in body():
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+                self.wfile.write(b"0\r\n\r\n")
+            do_POST = do_HEAD = do_PUT = do_GET
+        server = front.Server(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def test_passed_on_to_a_command(self):
+        html_ = {"Content_Type": "text/html"}
+        port = self.product(index=(200, {**html_, "Content_Security_Policy": "default-src 'none'", "X_Frame_Options": "DENY", "ETag": "a"}, page("Real").encode()), zip=(200, {**html_, "Content_Encoding": "gzip"}, gzip.compress(page("Zipped").encode())),
+                            data=(200, {"Content_Type": "application/json", "ETag": "b"}, b'{"a": 1}'), login=(302, {"Location": "http://localhost:PORT/home?x=1", "Set_Cookie": "a=b; Domain=localhost; Path=/; HttpOnly"}, b""), away=(302, {"Location": "https://accounts.example/login"}, b""))
+        its = f"http://localhost:{port}"
+        self.front.show(to=("127.0.0.1", port, False), its=its)
+        status, head, body = self.get()
+        self.assertEqual((status, body.count(b"/__agentos/page.js"), b"<title>Real</title>" in body), (200, 1, True))
+        self.assertEqual(({"x-frame-options", "etag"} & head.keys(), head["content-security-policy"]), (set(), "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*"))  # or our window couldn't show it
+        self.assertEqual(self.asked[-1][2]["host"], f"localhost:{port}")
+        self.assertIn(b"<title>Zipped</title>", self.get("/zip")[2])
+        status, head, body = self.get("/data", page=False, Origin=self.front.url, Referer=self.front.url + "/x")
+        self.assertEqual((status, body, head["etag"]), (200, b'{"a": 1}', "b"))  # not touched
+        self.assertEqual((self.asked[-1][2]["origin"], self.asked[-1][2]["referer"]), (its, its + "/x"))
+        status, head, _ = self.get("/login")
+        self.assertEqual(head["set-cookie"], "a=b; Path=/; HttpOnly")
+        self.assertEqual(self.get("/away")[1]["location"], "https://accounts.example/login")
+        sent = b"y" * 300_000
+        self.assertEqual(self.get("/data", "POST", sent, page=False)[0], 200)
+        self.assertEqual((self.asked[-1][0], self.asked[-1][3] == sent), ("POST", True))
+        self.assertEqual((self.get("/data", "HEAD", page=False)[2], self.get("/nothing")[0]), (b"", 404))
+        with mock.patch.object(front, "MOST", 10):
+            self.assertEqual(self.get("/data", "POST", b"z" * 11, page=False)[0], 413)
+
+    def test_an_address_in_an_answer_is_ours(self):
+        port = free_port()
+        for given, ours in ((f"http://localhost:{port}/home", "{at}/home"), (f"http://127.0.0.1:{port}", "{at}"), (f"http://localhost:{port}0/x", f"http://localhost:{port}0/x"), ("/home", "/home"), ("//evil.example/x", "//evil.example/x"), ("home", "home")):
+            its = f"http://localhost:{port}"
+            real = self.product(index=(302, {"Location": given}, b""))
+            self.front.show(to=("127.0.0.1", real, False), its=its)
+            self.assertEqual(self.get()[1]["location"], ours.format(at=self.front.url), given)
+
+    def test_what_is_streamed_comes_as_it_is_made(self):
+        more = threading.Event()
+
+        def parts():
+            yield b"data: 1\n\n"
+            more.wait(20)
+            yield b"data: 2\n\n"
+        port = self.product(events=(200, {"Content_Type": "text/event-stream"}, parts))
+        self.front.show(to=("127.0.0.1", port, False), its=f"http://localhost:{port}")
+        c = http.client.HTTPConnection("127.0.0.1", self.front.port, timeout=20)
+        c.request("GET", "/events")
+        r = c.getresponse()
+        self.assertEqual(r.read1(100), b"data: 1\n\n")  # before the rest is there
+        more.set()
+        self.assertEqual(r.read(), b"data: 2\n\n")
+        c.close()
+
+    def test_other_parts_of_the_product(self):
+        """A page that asks an API at a port of its own: the answer has to let our address in, and nothing else may be reached that way."""
+        pages = self.product(index=(200, {"Content_Type": "text/html"}, page("Pages").encode()))
+        api = self.product(data=(200, {"Access_Control_Allow_Origin": f"http://localhost:{pages}", "Content_Type": "application/json"}, b"[1]"))
+        stranger = self.product(data=(200, {}, b"secret"))
+        its, gone = f"http://localhost:{pages}", free_port()
+        self.front.show(to=("127.0.0.1", pages, False), its=its, near=[api, gone])
+        self.assertIn(f'data-near="{pages},{api},{gone}"'.encode(), self.get()[2])
+        status, head, body = self.get(f"/__agentos/to/{api}/data?x=1", page=False, Origin=self.front.url)
+        self.assertEqual((status, body, head["access-control-allow-origin"]), (200, b"[1]", self.front.url))
+        self.assertEqual([self.get(f"/__agentos/to/{p}/data", page=False)[0] for p in (stranger, gone, "x", "")], [404, 502, 404, 404])
+
+    def test_a_line_that_stays_open(self):
+        """WebSockets: how dev servers put changes into the page."""
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            listener.settimeout(20)
+            port = listener.getsockname()[1]
+            self.front.show(to=("127.0.0.1", port, False), its=f"http://localhost:{port}")
+            with socket.create_connection(("127.0.0.1", self.front.port), 20) as here:
+                here.sendall(f"GET /hmr?token=1 HTTP/1.1\r\nHost: 127.0.0.1:{self.front.port}\r\nOrigin: {self.front.url}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: abc\r\n\r\n".encode())
+                there, _ = listener.accept()
+                there.settimeout(20)
+                asked = there.recv(4000).decode()
+                self.assertTrue(asked.startswith("GET /hmr?token=1 HTTP/1.1\r\n"), asked)
+                for line in (f"Host: localhost:{port}", f"Origin: http://localhost:{port}", "Upgrade: websocket", "Sec-WebSocket-Key: abc"):
+                    self.assertIn(line + "\r\n", asked)
+                there.sendall(b"HTTP/1.1 101 Switching Protocols\r\n\r\nhello")
+                got = b""
+                while b"hello" not in got:
+                    got += here.recv(4000)
+                here.sendall(b"hi there")
+                self.assertEqual(there.recv(100), b"hi there")
+                there.close()
+                self.assertEqual(here.recv(100), b"")  # one leaves, and the other notices
+
+    def test_when_the_product_is_gone(self):
+        port = free_port()
+        self.front.show(to=("127.0.0.1", port, False), its=f"http://localhost:{port}")
+        status, _, body = self.get()
+        self.assertEqual((status, "The product doesn't answer" in html.unescape(body.decode()), b"/__agentos/page.js" in body), (502, True, True))
+        self.assertEqual(self.get("/data", page=False)[0], 502)
+
+    def test_the_same_address_again(self):
+        """What a product stores in the browser belongs to its address, so it keeps that if it can."""
+        port = free_port()
+        a = front.Front("", port)
+        b = front.Front("", port)
+        self.assertEqual((a.port, b.port != port), (port, True))
+        a.close()
+        b.close()
+        c = front.Front("", port)
+        self.assertEqual(c.port, port)
+        c.close()
+
+
+class PlaceTests(Base):
+    """A checkout of its own in which the product runs, and who says what starts it."""
+    commit = commit_files
+
+    def setUp(self):
+        super().setUp()
+        self.wt = self.tmp / "live" / "main"
+        self.place = place.Place(self.root, self.wt, self.tmp / "notes")
+
+    def test_what_starts_it(self):
+        how = lambda **project: place.how(self.root, {**config.load(self.root).project, **project}, self.root)
+        ok = lambda start, setup="", ok=True: {"start": start, "setup": setup, "ok": ok}
+        self.assertEqual(how(), ok(""))  # its files are all there is to it
+        (self.root / "package.json").write_text('{"scripts": {"dev": "next dev"}}')
+        self.assertEqual(how(), ok("npm run dev", "npm install", False))  # only a guess, so someone has to agree
+        hackathon.update(self.root, start={"start": "make demo", "setup": "make", "address": "http://localhost:3000", "ok": False})
+        self.assertEqual(how(), ok("make demo", "make", False))  # a model has found that out
+        (self.root / "index.html").write_text(page("Hi"))
+        self.assertEqual(how(), ok(""))
+        hackathon.update(self.root, start={"start": "make demo", "setup": "make", "address": "http://localhost:3000", "ok": True})
+        self.assertEqual(how(), ok("make demo", "make"))
+        place.agreed(self.root, {"start": "", "setup": "x"})  # a plan that doesn't say
+        self.assertEqual(how(), ok("make demo", "make"))
+        place.agreed(self.root, {"start": "npm run dev", "setup": "npm ci"})
+        self.assertEqual(how(), ok("npm run dev", "npm ci"))
+        place.know(self.root, start="", setup="", t=time.time())
+        self.assertEqual(how(), ok(""))  # the host said that no command is needed
+        self.assertEqual(how(start="bin/up", setup="bin/setup"), ok("bin/up", "bin/setup"))  # the settings count most
+        for damaged in ("{", "[]", "3"):
+            (self.root / ".agentos" / "product.json").write_text(damaged)
+            self.assertEqual(place.known(self.root), {})
+
+    def test_one_version_after_the_other(self):
+        a = self.commit(index_DOT_html=page("One"), style_DOT_css="h1{}", _DOT_gitignore=".env\nmade/\n")
+        (self.root / ".env").write_text("KEY=1")
+        (self.root / "style.css").write_text("not committed")
+        self.assertIsNone(self.place.put(a, [".env", "style.css", "nothing"]))
+        self.assertEqual(((self.wt / ".env").read_text(), (self.wt / "style.css").read_text(), (self.wt / "nothing").exists()), ("KEY=1", "h1{}", False))
+        (self.wt / "made").mkdir()
+        (self.wt / "made" / "x").write_text("installed")
+        (self.wt / "index.html").write_text("changed by a build")
+        self.git("checkout", "-q", "style.css")
+        b = self.commit(index_DOT_html=page("Two"), more__new_DOT_js="1")
+        self.assertEqual(sorted(self.place.put(b)), ["index.html", "more/new.js"])
+        self.assertEqual(((self.wt / "index.html").read_text(), (self.wt / "made" / "x").exists()), (page("Two"), True))
+        self.assertEqual((self.place.put(b), self.place.put(a) and (self.wt / "more" / "new.js").exists()), ([], False))
+        (self.wt / ".git").write_text("gitdir: /nowhere")  # the folder is damaged
+        self.assertIsNone(self.place.put(b))
+        self.assertEqual((self.wt / "index.html").read_text(), page("Two"))
+        self.place.gone()
+        self.assertEqual((self.wt.exists(), len(self.git("worktree", "list").splitlines()), self.git("status", "--porcelain")), (False, 1, ""))
+
+    def serve(self, start="", setup="", box=None, then=None, **more):
+        async def main():
+            shown = front.Front()
+            try:
+                why = await self.place.serve({"start": start, "setup": setup, "ok": True}, shown, box or types.SimpleNamespace(exe="", network=True, image="", run=run_shell), **more)
+                return why, await asyncio.to_thread(fetch, shown.url + "/") if not why else None
+            finally:
+                await self.place.stop()
+                shown.close()
+        return asyncio.run(within(main(), 60))
+
+    def test_served_by_its_files_or_by_a_command(self):
+        count, up = self.tmp / "count", serving(self.tmp, "$PORT")
+        self.place.put(self.commit(a_DOT_txt="1", package_DOT_json="{}"))
+        self.assertEqual(self.serve()[0], "There is nothing in it yet that opens in a browser.")
+        self.place.put(self.commit(web__index_DOT_html=page("Hi")))
+        self.assertIn(b"<title>Hi</title>", self.serve()[1][2])
+        setup = f"echo x >> '{count.as_posix()}'"
+        for _ in range(2):
+            self.assertEqual(self.serve(f"cd web && {up}", setup)[1][0], 200)
+        self.assertEqual(count.read_text().split(), ["x"])  # once is enough
+        self.place.put(self.commit(package_DOT_json='{"name": "x"}'))
+        self.serve(f"cd web && {up}", setup)
+        self.assertEqual(count.read_text().split(), ["x", "x"])  # what it needs has changed
+        self.serve(f"cd web && {up}", setup, ready=True)
+        self.assertEqual(count.read_text().split(), ["x", "x"])
+        (self.wt / ".env").write_text("TOKEN=abcdefgh12345678\n")
+        why, _ = self.serve(up, "cat .env; echo no such package; exit 1")
+        self.assertEqual((why, self.place.log.split()[:1], "no such package" in self.place.log), ("`cat .env; echo no such package; exit 1` doesn't work", ["TOKEN=[hidden]"], True))
+        why, _ = self.serve("echo Boom; exit 1")
+        self.assertEqual((why, self.place.log), ("`echo Boom; exit 1` ends right away", "Boom"))
+        self.assertRegex(self.serve("echo here; sleep 60", wait=0.5)[0], r"^`echo here; sleep 60` runs, but nothing answers at the port it was given \(\d+, in \$PORT\)$")
+        self.assertIn("without a network", self.serve("npm start", box=types.SimpleNamespace(exe="docker", network=False, image="x"))[0])
+
+    def test_tools_that_update_the_page_themselves(self):
+        self.place.put(self.commit(package_DOT_json='{"scripts": {"dev": "vite --host", "api": "node api.js", "start": "node server.js"}}'))
+        for start, hot in (("npm run dev -- --port $PORT", True), ("npm run start", False), ("npx next dev", True), ("python -m http.server $PORT", False), ("npm run api & npm run dev", True)):
+            self.assertEqual(bool(place.HOT.search(self.place.tools(start))), hot, start)
+        for name, seen in (("README.md", False), ("docs/license", False), ("tests/a.test.js", False), ("src/a.test.tsx", False), ("test_app.py", False), (".github/x.yml", False), ("src/app.tsx", True), ("index.html", True), ("src/contest.js", True), ("latest/a.js", True)):
+            self.assertEqual(not place.UNSEEN.search(name), seen, name)
+
+
+class AlbumTests(Base):
+    """Pictures of the product's versions."""
+
+    def setUp(self):
+        super().setUp()
+        self.album = eyes.Album(self.root)
+
+    def looks(self, title="Hi", **phone):
+        desk = {"why": "", "title": title, "errors": [], "status": 200, "blank": False, "wide": 0, "fits": True, "picture": title.encode(), "small": b"s" + title.encode(), "map": [{"kind": "heading"}]}
+        return {"desk": desk, "phone": {**desk, "picture": b"p" + title.encode(), **phone}}
+
+    def test_what_is_wrong_with_a_page(self):
+        fine = {"why": "", "status": 200, "blank": False}
+        for r, says in (({}, ""), ({"why": "net::ERR_EMPTY_RESPONSE"}, "can't be opened: the answer is empty"), ({"why": "net::ERR_X"}, "can't be opened: net::ERR_X"), ({"status": 500}, "answers with HTTP 500"), ({"blank": True}, "stays empty"),
+                        ({"status": 500, "over": "Expected ';'"}, "shows an error instead: Expected ';'"), ({"status": 0}, "")):
+            self.assertEqual(eyes.wrong({**fine, **r}), says)
+        self.assertEqual(eyes.about(self.looks(blank=True, errors=["a"], wide=500, fits=False)), {"t": mock.ANY, "says": "stays empty on a phone", "title": "Hi", "errors": ["a"], "wide": 500, "fits": False})
+
+    def test_kept_by_version(self):
+        a, b, c = ("a" * 40, "b" * 40, "c" * 40)
+        self.album.keep(a, self.looks("One"))
+        self.album.keep(b, self.looks("Two", errors=["x"]), only="task")
+        other = eyes.Album(self.root)  # the window and a run both have one
+        self.assertEqual({k[0]: (v["title"], v["errors"], v.get("only")) for k, v in other.have.items()}, {"a": ("One", [], None), "b": ("Two", ["x"], "task")})
+        self.assertEqual([other.picture(a, s) for s in ("desk", "phone", "small")], [b"One", b"pOne", b"sOne"])
+        self.assertEqual((other.map(b, "phone"), other.picture(c, "desk"), other.map(c, "desk")), ([{"kind": "heading"}], None, []))
+        self.assertTrue(other.same(b, c))  # the task was merged, and looks the same
+        self.assertEqual((self.album.picture(c, "desk"), self.album.have[c].get("only")), (b"Two", None))
+        self.assertEqual((other.same("d" * 40, "e" * 40), other.same(a, a)), (False, True))
+        self.assertEqual((other.same("d" * 40, b), self.album.have[b]["only"]), (False, "task"))  # not merged, as far as anybody knows
+        self.assertTrue(other.same(b, b))  # merged just as it was
+        self.assertEqual((self.album.have[b].get("only"), self.album.picture(b, "desk"), other.same("d" * 40, b)), (None, b"Two", True))
+        for sha, size in ((a, "huge"), (a, "../x"), ("../../" + "a" * 20, "desk"), ("", "desk"), (a[:11], "desk"), (a + "/../x", "desk")):
+            self.assertEqual((self.album.picture(sha, size), self.album.map(sha, size)), (None, []), (sha, size))
+
+    def test_the_oldest_go(self):
+        with mock.patch.object(eyes, "KEPT", 3):
+            for i in range(5):
+                self.album.keep(f"{i}" * 40, self.looks(str(i)))
+            self.album.keep("2" * 40, self.looks("2 again"))  # the newest now
+            self.album.keep("5" * 40, self.looks("5"))
+        self.assertEqual([k[0] for k in self.album.have], ["4", "2", "5"])
+        self.assertEqual({p.name[0] for p in self.album.place.glob("*-desk.jpg")}, {"4", "2", "5"})
+        self.assertEqual(self.album.picture("2" * 40, "desk"), b"2 again")
+
+    def test_a_damaged_list(self):
+        self.album.keep("a" * 40, self.looks())
+        for text in ("{", "[]", '{"x": 1, "y": {"t": 1}}'):
+            (self.album.place / "pictures.json").write_text(text)
+            os.utime(self.album.place / "pictures.json", (1, len(text)))
+            self.assertEqual(self.album.have, {})
+        self.album.keep("b" * 40, self.looks())
+        self.assertEqual([*self.album.have], ["b" * 40])
+
+
+@unittest.skipUnless(BROWSER, "needs Chrome or Edge")
+class EyesTests(Base):
+    """What a visitor sees, in a real browser, and what our script knows about the page."""
+
+    def setUp(self):
+        super().setUp()
+        if hasattr(os, "geteuid") and not os.geteuid():
+            os.environ["AGENTOS_BROWSER_FLAGS"] = "--no-sandbox"  # Chrome won't run as root without that
+        found = mock.patch.object(desktop, "browser", return_value=BROWSER)
+        found.start()
+        self.addCleanup(found.stop)
+        self.eyes, self.front, self.folder = eyes.Eyes(), front.Front("http://127.0.0.1:7777"), self.tmp / "site"
+        self.folder.mkdir()
+        self.addCleanup(self.front.close)
+        self.addCleanup(self.eyes.close)
+        self.front.show(folder=self.folder)
+
+    def look(self, text, size="desk", path="/"):
+        (self.folder / "index.html").write_text(text, encoding="utf-8")
+        return self.eyes.look(self.front.url + path, size, True)
+
+    def ask(self, what):
+        return self.eyes.viewer.ask("Runtime.evaluate", expression=what, returnByValue=True, awaitPromise=True)["result"].get("value")
+
+    def test_what_a_visitor_sees(self):
+        r = self.look(page("Second Fridge", "<p style='opacity:0;animation:a 9s forwards'>later</p><style>@keyframes a{to{opacity:1}}</style>"))
+        self.assertEqual((eyes.wrong(r), r["title"], r["errors"], r["over"]), ("", "Second Fridge", [], ""))
+        self.assertTrue(r["picture"].startswith(b"\xff\xd8") and len(r["small"]) < len(r["picture"]))
+        self.assertEqual([(w["kind"], w["words"], w["selector"]) for w in r["map"]], [("heading", "Second Fridge", "body > h1"), ("button", "Go", "body > button"), ("text", "later", "body > p")])
+        r = self.look(page("Late", "<script>document.body.innerHTML = ''; setTimeout(() => { document.body.innerHTML = '<h1>Here</h1>' }, 1500)</script>"))
+        self.assertEqual((eyes.wrong(r), [w["words"] for w in r["map"]]), ("", ["Here"]))  # it was still fetching something
+        with mock.patch.object(eyes, "LATER", 0.5):
+            self.assertEqual(eyes.wrong(self.look("<!doctype html><title>x</title><div id=root></div>")), "stays empty")
+        r = self.look(page("Bad", "<script>nope()</script><img src=/gone.png><div style='width:900px;background:#abc'>wide</div>"), "phone")
+        self.assertEqual((r["fits"], r["wide"] > 500, len(r["errors"])), (True, True, 2), r["errors"])
+        self.assertRegex(eyes.small(r), r"^is \d+ pixels wider than the screen$")
+        self.assertIn("nope is not defined", " ".join(r["errors"]))
+        self.assertEqual([eyes.small(self.look(page("x", head=head), "phone")) for head in ("", "<meta name=viewport content='width=device-width'>")], ["isn't made for phones, so everything is tiny", ""])
+        self.assertEqual(eyes.wrong(self.eyes.look(self.front.url + "/nothing", "desk")), "answers with HTTP 404")
+        self.assertEqual(eyes.wrong(self.eyes.look(f"http://127.0.0.1:{free_port()}/", "desk")), "can't be opened: nothing answers there any more")
+
+    def test_what_our_script_knows(self):
+        """Where something is, what it's called, and which part of the source it comes from."""
+        r = self.look(page("Shop", """<main id=app><ul><li>one</li><li data-testid=two>two</li><li><span>three</span></li></ul><form><input placeholder="Your name"><input type=submit value=Send><label>Yes <input type=checkbox></label></form>
+            <a href=/x aria-label="Help me"><svg width=20 height=20><path d="M0 0h20v20z"/></svg></a><div id=radix-12>made up</div><p hidden>not there</p><p style="visibility:hidden">nor this</p></main>
+            <script>
+              const li = document.querySelectorAll('li'), owner = { type: function Basket() {}, _debugOwner: { type: function App() {} } }
+              li[0].__reactFiber$abc = { _debugOwner: owner, _debugStack: { stack: 'Error: react-stack-top-frame\\n    at jsxDEV (http://localhost:5173/node_modules/.vite/deps/react.js?v=1:2:3)\\n    at Basket (http://localhost:5173/src/Basket.tsx?t=17:54:65)\\n    at App (http://localhost:5173/src/App.tsx:1:1)' } }
+              li[1].__reactFiber$abc = { _debugSource: { fileName: '/home/x/src/Two.jsx', lineNumber: 7 } }
+              li[2].__vueParentComponent = { type: { __file: '/home/x/src/Three.vue', __name: 'Three' } }
+            </script>"""))
+        by = {w["selector"]: w for w in r["map"]}
+        self.assertEqual({k: (w["kind"], w["words"]) for k, w in by.items() if "form" in k or "> a" in k}, {
+            "#app > form": ("form", mock.ANY), "#app > form > input:nth-of-type(1)": ("field", "Your name"), "#app > form > input:nth-of-type(2)": ("button", "Send"), "#app > form > label": ("label", "Yes"),
+            "#app > form > label > input": ("checkbox", "Yes"), "#app > a": ("link", "Help me"), "#app > a > svg": ("icon", "")})
+        self.assertIn("[data-testid=\"two\"]", by)
+        self.assertIn("#app > div", by)  # an id that changes each time is no good for finding it again
+        self.assertFalse({"not there", "nor this"} & {w["words"] for w in r["map"]})
+        self.assertEqual([(w["file"], w["component"]) for w in (by["#app > ul > li:nth-of-type(1)"], by["[data-testid=\"two\"]"])], [("src/Basket.tsx", "Basket in App"), ("/home/x/src/Two.jsx:7", "")])
+        self.assertEqual({(w["file"], w["component"]) for w in r["map"] if w["words"] == "three"}, {("/home/x/src/Three.vue", "Three")})  # also what is in it
+
+    def test_what_a_dev_server_puts_over_the_page(self):
+        vite = """<script>const o = document.createElement('vite-error-overlay'); o.attachShadow({ mode: 'open' }).innerHTML = '<style>.message-body{color:red}</style><pre><span class=message-body></span></pre><pre class=file>/home/x/src/App.tsx:3:4</pre>'
+            o.shadowRoot.querySelector('.message-body').textContent = "Transform failed with 2 errors:\\n\\n[PARSE_ERROR] Expected `}` but found `EOF`\\n   \\u256d\\u2500[ src/App.tsx:122:20 ]\\n   \\u2502\\n 122 \\u2502 export default App"; document.body.append(o)</script>"""
+        self.assertEqual(eyes.wrong(self.look(page("x", vite))), "shows an error instead: Expected `}` but found `EOF` (src/App.tsx:122:20)")
+        next_ = """<script>const o = document.createElement('nextjs-portal'); o.attachShadow({ mode: 'open' }).innerHTML = 'BADGE'; document.body.append(o)
+            if (MORE) o.shadowRoot.innerHTML = '<div data-nextjs-dialog=true><div id=nextjs__container_errors_desc>x is not defined</div></div>'</script>"""
+        self.assertEqual([eyes.wrong(self.look(page("x", next_.replace("MORE", more)))) for more in ("0", "1")], ["", "shows an error instead: x is not defined"])  # its badge is always there
+
+    def test_a_new_version_gets_into_the_page(self):
+        """On its own, without the window: loaded again, but never while someone is typing, and not if the tool that serves it does that itself."""
+        self.look(page("One", "<input value=''>"))
+        (self.folder / "index.html").write_text(page("Two", "<input value=''>"))
+        self.ask("document.querySelector('input').value = 'half a sentence'; window.was = 1")
+        self.front.show(folder=self.folder)
+        time.sleep(2.5)
+        self.assertEqual(self.ask("[document.title, window.was]"), ["One", 1])
+        self.ask("document.querySelector('input').value = ''")
+        until = time.time() + 20
+        while self.ask("document.title") != "Two" and time.time() < until:
+            time.sleep(0.1)
+        self.assertEqual(self.ask("[document.title, window.was || 0]"), ["Two", 0])
+
+    def test_one_browser_for_all_and_none_afterwards(self):
+        self.look(page("One"))
+        first = self.eyes.viewer
+        self.look(page("Two"))
+        self.assertIs(self.eyes.viewer, first)
+        self.eyes.rest()
+        self.assertIs(self.eyes.viewer, first)
+        first.proc.kill()  # it crashes
+        self.assertEqual(self.look(page("Three"))["title"], "Three")
+        self.eyes.rest(0)
+        self.assertIsNone(self.eyes.viewer)
+        self.eyes.close()
+        with self.assertRaises(viewer.NoPicture):
+            self.look(page("Four"))
+
+
+class NoEyesTests(Base):
+    def test_without_a_browser(self):
+        with mock.patch.object(desktop, "browser", return_value=""), self.assertRaisesRegex(viewer.NoPicture, "no Chrome or Edge"):
+            eyes.Eyes().look("http://127.0.0.1:1/")
+
+
+class LiveTests(Base):
+    """The product next to the team: the newest version always runs, and others can be looked at too."""
+    commit = commit_files
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = config.load(self.root)
+        self.state = {"id": "r1", "created": 1.0, "approved": False, "plan": None, "tasks": [], "commits": []}
+        self.dash = types.SimpleNamespace(base="http://127.0.0.1:7777", store=types.SimpleNamespace(snapshot=json.dumps(self.state)))
+        self.live = live.Live(self.root, lambda: self.cfg, self.dash)
+        for what in (mock.patch.object(live, "ASK", 0), mock.patch.object(live, "BEAT", 0.05), mock.patch.object(live, "NOTICED", 0), mock.patch.object(eyes.Eyes, "look", glimpse)):
+            what.start()
+            self.addCleanup(what.stop)
+        self.addCleanup(self.live.close)
+
+    def until(self, done, see="", wait=40):
+        """What the host's window gets to see, as soon as that is so."""
+        end = time.time() + wait
+        while True:
+            d = self.live.view(True, see)
+            if d["main"] and done(d):
+                return d
+            self.assertLess(time.time(), end, d)
+            time.sleep(0.02)
+
+    def shows(self, sha, state="on"):
+        return lambda d: (d["main"]["sha"], d["main"]["state"]) == (sha, state)
+
+    def text(self, view, path="/"):
+        return fetch(view["url"] + path, Sec_Fetch_Dest="iframe")[2].decode()
+
+    def test_it_grows_with_every_commit(self):
+        self.commit(README_DOT_md="# hi")
+        d = self.until(lambda d: d["main"]["state"] == "none")
+        self.assertEqual((d["on"], d["main"]["says"], d["pictures"]), (True, "There is nothing in it yet that opens in a browser.", []))
+        a = self.commit(index_DOT_html=page("One"), style_DOT_css="h1{color:red}")
+        d = self.until(lambda d: self.shows(a)(d) and d["pictures"])
+        self.assertEqual((d["main"]["n"], d["main"]["behind"], d["pictures"][0]["sha"], d["pictures"][0]["title"]), (1, None, a, "One"))
+        self.assertIn("<title>One</title>", self.text(d["main"]))
+        b = self.commit(style_DOT_css="h1{color:blue}")
+        d = self.until(self.shows(b))
+        self.assertEqual((d["main"]["n"], d["main"]["style"], self.text(d["main"], "/style.css")), (2, True, "h1{color:blue}"))  # the page can stay as it is
+        c = self.commit(tests__a_DOT_test_DOT_js="1", README_DOT_md="# more")
+        d = self.until(lambda d: self.shows(c)(d) and len(d["pictures"]) == 3)
+        self.assertEqual((d["main"]["n"], [p["sha"] for p in d["pictures"]], d["main"]["url"]), (2, [a, b, c], self.live.views["main"].front.url))  # nothing that one could see
+        (self.root / "index.html").write_text("what the user is in the middle of")
+        self.assertIn("<title>One</title>", self.text(self.until(self.shows(c))["main"]))
+
+    def test_closed_while_it_already_stops(self):
+        """Nothing may be left running, and nobody wants to see an error after they have quit."""
+        a = self.commit(index_DOT_html=page("One"))
+        self.until(self.shows(a))
+        began, errors, shut, gone = threading.Event(), [], live.Live._shut, []
+
+        async def slowly(me, v):
+            began.set()
+            await asyncio.sleep(0.3)
+            await shut(me, v)
+            gone.append(v.key)
+
+        with mock.patch.object(live.Live, "_shut", slowly), mock.patch.object(threading, "excepthook", errors.append):
+            self.live.over = True
+            self.assertTrue(began.wait(20))
+            self.live.close()
+        self.assertEqual((errors, gone, self.live.views, self.live.thread.is_alive()), ([], ["main"], {}, False))
+
+    def test_a_picture_from_before_it_was_merged(self):
+        a = self.commit(index_DOT_html=page("One"))
+        look = {"why": "", "title": "As a task", "errors": [], "status": 200, "blank": False, "wide": 0, "fits": True, "picture": b"1", "small": b"2", "map": []}
+        self.live.album.keep(a, {"desk": look, "phone": look}, only="task")
+        d = self.until(lambda d: self.shows(a)(d) and d["pictures"])
+        self.assertEqual([(p["sha"], p["title"]) for p in d["pictures"]], [(a, "As a task")])
+
+    def test_a_command_that_stops_working(self):
+        """Whoever shows it to someone has the version before, and is told."""
+        up = serving(self.tmp, "$PORT").replace((self.tmp / "serve.py").as_posix(), "server.py")
+        a = self.commit(index_DOT_html=page("One"), server_DOT_py=SERVE)
+        self.until(self.shows(a))
+        self.live.do({"op": "how", "start": up + "\n", "setup": ""}, True, "Ana")
+        self.assertEqual(place.known(self.root)["start"], up)
+        d = self.until(lambda d: self.shows(a)(d) and d["main"]["how"]["start"])
+        self.assertIn("<title>One</title>", self.text(d["main"]))
+        b = self.commit(server_DOT_py="print('Boom: port is taken')\nraise SystemExit(1)\n", index_DOT_html=page("Two"))
+        d = self.until(lambda d: d["main"]["behind"])
+        self.assertEqual((d["main"]["sha"], d["main"]["behind"]["sha"], d["main"]["behind"]["log"]), (a, b, "Boom: port is taken"))
+        self.assertRegex(d["main"]["behind"]["says"], "ends right away$")
+        self.assertIn("<title>One</title>", self.text(d["main"]))
+        c = self.commit(server_DOT_py=SERVE)
+        d = self.until(lambda d: self.shows(c)(d) and not d["main"]["behind"])
+        self.assertIn("<title>Two</title>", self.text(d["main"]))
+        port = self.live.views["main"].place.run.at[1]
+        self.live.close()
+        silent(self, port)
+        self.assertEqual(self.live.views, {})
+
+    def test_one_that_never_worked(self):
+        self.commit(package_DOT_json='{"scripts": {"dev": "node no-such-file.js"}}')
+        d = self.until(lambda d: d["main"]["state"] == "ask")
+        self.assertEqual((d["main"]["sha"], d["main"]["how"]), ("", {"setup": "npm install", "start": "npm run dev", "ok": False}))  # nothing runs before the host has agreed
+        self.live.do({"op": "how", "start": "echo nothing here; exit 1"}, True)
+        d = self.until(lambda d: d["main"]["state"] == "broken")
+        self.assertEqual((d["main"]["says"], d["main"]["log"], d["main"]["behind"]), ("`echo nothing here; exit 1` ends right away", "nothing here", None))
+        self.assertEqual(fetch(d["main"]["url"] + "/")[0], 503)
+        count = self.tmp / "count"
+        self.live.do({"op": "how", "start": f"echo x >> '{count.as_posix()}'; exit 1"}, True)
+        self.until(lambda d: count.exists() and d["main"]["state"] == "broken")
+        time.sleep(0.5)
+        self.assertEqual(count.read_text().split(), ["x"])  # it isn't tried again and again
+        self.live.do({"op": "again"}, True)
+        self.until(lambda d: len(count.read_text().split()) == 2)
+
+    def test_it_stops_by_itself(self):
+        a = self.commit(index_DOT_html=page("One"))
+        place.know(self.root, start=serving(self.tmp, "$PORT", 1.5), setup="", t=time.time())
+        self.until(self.shows(a))
+        d = self.until(lambda d: d["main"]["state"] == "broken")
+        self.assertRegex(d["main"]["says"], "stopped by itself$")
+
+    def test_switched_off_and_when_nobody_looks(self):
+        a = self.commit(index_DOT_html=page("One"))
+        d = self.until(self.shows(a))
+        self.live.do({"op": "off"}, True)
+        off = self.until(lambda d: d["main"]["state"] == "none")
+        self.assertEqual((off["on"], fetch(d["main"]["url"] + "/")[0]), (False, 503))
+        self.assertTrue(self.live.do({"op": "on"}, True)["on"])
+        self.until(self.shows(a))
+        self.cfg.run["live"] = False
+        self.assertFalse(self.until(lambda d: d["main"]["state"] == "none")["on"])
+        self.cfg.run["live"] = True
+        self.until(self.shows(a))
+        with mock.patch.object(live, "AWAY", 0.2):
+            time.sleep(0.5)
+            b = self.commit(index_DOT_html=page("Two"))
+            time.sleep(0.6)
+            self.assertEqual(self.live.views["main"].sha, a)  # nobody has the window open
+            self.until(self.shows(b))
+
+    def test_what_someone_is_in_the_middle_of_and_earlier_versions(self):
+        a = self.commit(index_DOT_html=page("One"))
+        b = self.commit(index_DOT_html=page("Two"))
+        wt = g.worktree_home(self.root, "r1") / "t1"
+        g.add_copy(self.root, wt, b)
+        (wt / "index.html").write_text(page("Three, not committed"))
+        self.state.update(tasks=[{"id": "t1"}], commits=[{"sha": a}])
+        self.dash.store.snapshot = json.dumps(self.state)
+        see = f"task:t1,at:{a},at:{b},task:nope,task:../../x,sketch:../x/1,main,,junk"
+        d = self.until(lambda d: len(d["views"]) == 2 and all(v["state"] == "on" for v in d["views"].values()), see)
+        self.assertEqual({k: re.findall("<title>(.*?)</title>", self.text(v))[0] for k, v in d["views"].items()}, {"task:t1": "Three, not committed", f"at:{a}": "One"})  # the second one isn't a version of the product
+        self.assertEqual(len({v["url"] for v in d["views"].values()} | {d["main"]["url"]}), 3)
+        (wt / "index.html").write_text(page("Four"))
+        self.until(lambda d: "Four" in self.text(d["views"]["task:t1"]), "task:t1")
+        g.remove_worktree(self.root, wt)  # merged, and someone is still looking at it
+        time.sleep(0.4)
+        self.assertIn("Four", self.text(self.live.view(True, "task:t1")["views"]["task:t1"]))
+        self.assertEqual(self.live.view(True, "")["views"], {})
+        folders = lambda: [w for w in self.git("worktree", "list").splitlines() if "peek-" in w]
+        with mock.patch.multiple(live, PEEK=0.2, SPARE=1):
+            self.until(lambda d: [*self.live.views] == ["main"] and len(folders()) == 1)  # someone may look at it again
+        self.live.close()
+        self.assertEqual((self.git("status", "--porcelain"), folders(), [*self.live.home.glob("peek-*")]), ("", [], []))
+
+    def test_who_sees_what(self):
+        a = self.commit(index_DOT_html=page("One"))
+        self.until(lambda d: self.shows(a)(d) and d["pictures"])
+        self.state["commits"] = [{"sha": a}]
+        self.dash.store.snapshot = json.dumps(self.state)
+        d = self.live.view(False, f"at:{a}")
+        self.assertEqual(({"url", "log", "how"} & d["main"].keys(), d["main"]["sha"], d["pictures"][0]["sha"]), (set(), a, a))
+        time.sleep(0.3)
+        self.assertEqual([*self.live.views], ["main"])  # nobody else can open one, so it isn't started for them
+        for op in ("how", "find", "again", "on", "off"):
+            with self.assertRaisesRegex(ValueError, "only the host"):
+                self.live.do({"op": op, "start": "touch never"}, False, "Bo")
+        self.assertEqual(place.known(self.root), {})
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            self.live.do({"op": "x"}, True)
+
+    def test_what_is_merged_counts_before_it_has_landed(self):
+        """The window shows what the team has merged so far, and the user's branch before and after that."""
+        self.commit(index_DOT_html=page("One"))
+        orch = self.make()
+        orch.s.update(status="running", tasks=[{"id": "t1", "status": "done"}])
+        self.git("branch", orch.s["integ"])
+        wt = self.tmp / "integ"
+        self.git("worktree", "add", "-q", str(wt), orch.s["integ"])
+        (wt / "index.html").write_text(page("Merged"))
+        g.git(wt, "commit", "-qam", "x")
+        orch.store.save()
+        d = self.until(lambda d: d["main"]["sha"] == g.out(wt, "rev-parse", "HEAD"))
+        self.assertIn("<title>Merged</title>", self.text(d["main"]))
+
+    def test_tools_that_do_it_themselves_are_left_running(self):
+        """A dev server notices changed files. Starting it again would lose what someone has typed into the page."""
+        a = self.commit(app_DOT_jsx="1", index_DOT_html=page("One"), package_DOT_json='{"scripts": {"dev": "vite"}}')
+        place.know(self.root, start=f"{serving(self.tmp, '$PORT')} # vite", setup="", t=time.time())
+        self.until(self.shows(a))
+        run = self.live.views["main"].place.run
+        b = self.commit(app_DOT_jsx="2")
+        d = self.until(self.shows(b))
+        self.assertEqual((d["main"]["n"], d["main"]["hot"], self.live.views["main"].place.run is run), (2, True, True))
+        c = self.commit(package_DOT_json='{"scripts": {"dev": "vite"}, "dependencies": {}}')
+        d = self.until(self.shows(c))
+        self.assertEqual((d["main"]["hot"], self.live.views["main"].place.run is run), (False, False))  # it may need something new
+
+
+class LeftoverTests(Base):
+    @unittest.skipIf(system.WINDOWS, "there, they end together with AgentOS")
+    def test_what_a_crash_left_running(self):
+        """It ends at the next start. What another window of the same project has started goes on."""
+        home, started = self.tmp / "live", []
+        for whose in ("99999999", str(os.getpid())):
+            p = subprocess.Popen(["sleep", "60"], **system.Group.SPAWN)
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+            started.append(p)
+            system.Group(p.pid, home / f"running-{whose}")
+        (home / "main").mkdir()
+        system.reap_others(home, home / "running-1")
+        self.assertEqual(started[0].wait(10), -signal.SIGKILL)
+        self.assertIsNone(started[1].poll())
+        self.assertEqual({p.name for p in home.iterdir()}, {"main", f"running-{os.getpid()}"})
+        system.reap_others(home, home / f"running-{os.getpid()}")  # nor its own
+        self.assertIsNone(started[1].poll())
+
+
+class SightTests(Base):
+    """Before something is merged, it's opened like a visitor would."""
+
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "pages").mkdir()
+        self.glimpse = mock.patch.object(eyes.Eyes, "look", glimpse)
+        self.glimpse.start()
+        self.addCleanup(self.glimpse.stop)
+
+    def writes(self, text, name="index.html"):
+        """A line for a prompt that has an agent write this file."""
+        path = self.tmp / "pages" / str(len([*(self.tmp / "pages").iterdir()]))
+        path.write_text(text)
+        return f"mkdir -p $(dirname {name}) && cp '{path.as_posix()}' {name}"
+
+    def work(self, *tasks, browser="auto", fixes=(), start="", **run):
+        """Each task is the page it makes, or a command. `fixes` are what agents do when something comes back."""
+        todo = [task("abcdef"[i], "SH: " + (t if not t.startswith("<") else self.writes(t)), "sonnet", ["abcdef"[i - 1]] if i else []) for i, t in enumerate(tasks)]
+        self.replies(plan=[plan(*todo, start=start)], work=[*fixes, "true"])
+        orch = self.make(**run)
+        orch.cfg.checks["browser"] = browser
+        return self.go(orch), orch
+
+    def said(self, orch):
+        return [(e["task"], e["text"]) for e in orch.store.events if e["kind"] == "verify" and ("browser" in e["text"] or "phone" in e["text"])]
+
+    def sent_back(self):
+        return [c["prompt"] for c in self.calls() if "isn't merged yet" in c["prompt"]]
+
+    def reviews(self):
+        return [c["prompt"] for c in self.calls() if "reviewing one agent" in c["prompt"]]
+
+    FINE = "opens in a browser, on a computer and on a phone"
+
+    def test_what_no_longer_opens_goes_back(self):
+        s, orch = self.work(page("One"), page("Two", "<!-- blank -->"), fixes=[self.writes(page("Three"))], max_revisions=1)
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], "Three" in (self.root / "index.html").read_text()), ("done", ["done", "done"], True), s["error"])
+        self.assertEqual(self.said(orch), [("a", self.FINE), ("b", "FAILED: it opened in a browser before this work, and doesn't any more: stays empty"), ("b", self.FINE), ("", f"the combined result {self.FINE}")])
+        self.assertIn("it opened in a browser before this work, and doesn't any more", self.sent_back()[0])
+        self.assertIn("It doesn't work: stays empty.", self.sent_back()[0])
+        self.assertEqual((s["opens"]["says"], s["tasks"][1]["look"]["says"], s["tasks"][1]["unsightly"]), ("", "", {"broken": 1}))
+
+    def test_after_that_the_orchestrator_decides(self):
+        """An agent that can't get it right isn't asked for ever. Whoever reviews it is told, and decides."""
+        s, orch = self.work(page("One"), page("Two", "<!-- error: nope is not defined -->"), max_revisions=3)
+        self.assertEqual((s["status"], s["tasks"][1]["unsightly"]), ("done", {"errors": 2}), s["error"])
+        self.assertEqual([t for _, t in self.said(orch)][1:3], ["FAILED: it has errors in a browser that weren't there before this work: nope is not defined"] * 2)
+        self.assertIn("Errors in the browser that were not there before:\n- nope is not defined", self.reviews()[-1])
+        self.assertTrue([c for c in self.calls() if "nope is not defined" in c["prompt"] and "reviewing one agent" not in c["prompt"] and "isn't merged yet" not in c["prompt"]])  # and so is the last review
+
+    def test_every_version_has_its_picture(self):
+        """What several did at the same time is opened again once it's together, and merged just like that. So that picture is the one of the version, for the window and for teammates."""
+        commit_files(self, index_DOT_html=page("Hi"))
+        self.replies(plan=[plan(*(task(x, "SH: " + self.writes(page(x), f"{x}.html"), "sonnet") for x in "abc"))], work=["true"])
+        orch = self.make()
+        orch.cfg.checks["browser"] = "auto"
+        s, have = self.go(orch), eyes.Album(self.root).have
+        mine = [c["sha"] for c in s["commits"] if c["task"]]
+        self.assertEqual([(have[sha]["title"], have[sha].get("only")) for sha in mine], [("Hi", None)] * 3, s["error"])
+        self.assertIn(mine[1], [t["look"]["sha"] for t in s["tasks"]])
+
+    def test_nobody_is_blamed_for_what_was_there(self):
+        commit_files(self, index_DOT_html=page("Old", "<!-- error: old one at http://127.0.0.1:1234/app.js?v=3:14:2 -->"))
+        s, orch = self.work(page("New", "<!-- error: old one at http://127.0.0.1:5678/app.js?v=4:15:2 -->"))
+        self.assertEqual((s["status"], s["tasks"][0].get("unsightly"), self.said(orch)[0][1]), ("done", None, self.FINE), s["error"])
+
+    def test_the_first_page_may_still_be_empty(self):
+        s, orch = self.work(page("One", "<!-- blank -->"), page("Two"))
+        self.assertEqual((s["status"], [t for _, t in self.said(orch)][:2]), ("done", ["doesn't open in a browser yet: stays empty", self.FINE]), s["error"])
+
+    def test_it_has_to_go_on_fitting_a_phone(self):
+        s, orch = self.work(page("One"), page("Two", "<!-- wide -->"), fixes=[self.writes(page("Three", "<!-- wide -->"))])
+        self.assertEqual((s["status"], s["tasks"][1]["unsightly"]), ("done", {"phone": 2}), s["error"])
+        self.assertEqual([t for _, t in self.said(orch)][1:3], ["FAILED: it fitted on a phone before this work, and now it is 510 pixels wider than the screen"] * 2)
+        self.assertEqual(len(self.sent_back()), 1)  # once is enough for that
+
+    def test_what_others_are_still_working_on(self):
+        """A page may ask for something that another agent is making right now."""
+        commit_files(self, index_DOT_html=page("Zero"))
+        gate = self.tmp / "gate"
+        self.replies(plan=[plan(task("a", "SH: " + self.writes(page("One", "<!-- error: img can't load /b.png -->"))), task("b", f"SH: while ! test -e '{gate.as_posix()}'; do sleep 0.05; done; echo 1 > b.png", "astra"))])
+        orch = self.make()
+        orch.cfg.checks["browser"] = "auto"
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not job.done():
+                if any(t["id"] == "a" and t["status"] == "done" for t in orch.s["tasks"]) and not gate.exists():
+                    gate.touch()
+                await asyncio.sleep(0.02)
+            await job
+        asyncio.run(within(run(), 60))
+        self.assertEqual((orch.s["status"], orch.s["tasks"][0].get("unsightly")), ("done", None), orch.s["error"])
+
+    def test_who_reviews_it_gets_pictures(self):
+        """In the folder they look at, for as long as they do, and never in the project."""
+        listed = (self.tmp / "listed").as_posix()
+        self.replies(review=[{**OK, "SH": f"ls _screenshots >> '{listed}'; cat _screenshots/now-phone.jpg >> '{listed}'; echo >> '{listed}'"}])
+        s, orch = self.work(page("One"), page("Two"))
+        self.assertEqual(s["status"], "done", s["error"])
+        self.assertEqual((self.tmp / "listed").read_text().split("\n"), ["now-computer.jpg", "now-phone.jpg", "One on phone", "before-computer.jpg", "now-computer.jpg", "now-phone.jpg", "Two on phone", ""])
+        self.assertIn("- _screenshots/before-computer.jpg: how it was without this work, on a computer", self.reviews()[-1])
+        self.assertNotIn("_screenshots", self.git("log", "--name-only", "--format="))
+        album = eyes.Album(self.root)
+        self.assertEqual(album.picture(self.git("rev-parse", "HEAD"), "desk"), b"Two on desk")  # the window has them too
+
+    def test_pages_they_want_looked_at(self):
+        """An agent can name pages in its note."""
+        (self.tmp / "fake" / "note.txt").write_text("Done.\nLook at: `/about.html`\n")
+        s, orch = self.work(f"{self.writes(page('One'))}; {self.writes(page('About', '<!-- error: about is broken -->'), 'about.html')}")
+        self.assertEqual((s["status"], s["tasks"][0]["look"]["errors"]), ("done", ["/about.html: about is broken"]), s["error"])
+
+    def test_started_with_a_command(self):
+        good, bad = (self.tmp / "serve.py").as_posix(), self.tmp / "bad.py"
+        start = serving(self.tmp, "$PORT").replace(good, "server.py")
+        bad.write_text("print('no DATABASE_URL')\nraise SystemExit(1)\n")
+        self.replies(tests=[tests("tests/a.sh", "true", "sh tests/a.sh")])
+        s, orch = self.work(f"cp '{good}' server.py; {self.writes(page('One'))}", f"cp '{bad.as_posix()}' server.py", fixes=[f"cp '{good}' server.py; echo 1 > b.txt"], start=start)
+        self.assertEqual((s["status"], s["plan"]["start"]), ("done", start), s["error"])
+        self.assertRegex(self.said(orch)[1][1], "doesn't any more: .* ends right away$")
+        self.assertIn("no DATABASE_URL", self.sent_back()[0])
+
+    def test_when_nobody_can_look(self):
+        with mock.patch.object(eyes.Eyes, "look", side_effect=viewer.NoPicture("there is no Chrome or Edge on this computer")):
+            s, orch = self.work(page("One"), page("Two"))
+        self.assertEqual((s["status"], [e["text"] for e in orch.store.events if e["kind"] == "warn"]), ("done", ["what is built can't be looked at before it's merged, because there is no Chrome or Edge on this computer. Everything else is checked as usual"]), s["error"])
+
+    def test_switched_off(self):
+        with mock.patch.object(eyes.Eyes, "look", side_effect=AssertionError):
+            s, orch = self.work(page("One"), browser="off")
+        self.assertEqual((s["status"], self.said(orch), s["tasks"][0].get("look")), ("done", [], None), s["error"])
+
+    def test_only_what_can_be_seen(self):
+        s, orch = self.work(page("One"), "echo '# hi' > README.md; mkdir tests; echo 1 > tests/a.test.js")
+        self.assertEqual((s["status"], [t for t, _ in self.said(orch)]), ("done", ["a", ""]), s["error"])
+        same = [sight.plain(f"ReferenceError at {at}") for at in ("https://a.b:1/x/app-3f9a8b7c6d.js?x=1:10:20 (abcdef1234567)", "http://127.0.0.1:2/x/app-ffffffffff.js?x=2:11:3 (1234567abcdef)")]
+        self.assertEqual(same[0], same[1])
+        self.assertNotEqual(same[0], sight.plain("TypeError at https://a.b:1/x/app.js"))
+
+    @unittest.skipUnless(BROWSER, "needs Chrome or Edge")
+    def test_in_a_real_browser(self):
+        self.glimpse.stop()
+        if hasattr(os, "geteuid") and not os.geteuid():
+            os.environ["AGENTOS_BROWSER_FLAGS"] = "--no-sandbox"  # Chrome won't run as root without that
+        with mock.patch.object(desktop, "browser", return_value=BROWSER):
+            s, orch = self.work(page("One"), page("Two", "<script>nope()</script>"), fixes=[self.writes(page("Three"))])
+        self.assertEqual((s["status"], s["tasks"][1]["unsightly"], s["opens"]["says"]), ("done", {"errors": 1}, ""), s["error"])
+        self.assertIn("weren't there before this work: ReferenceError: nope is not defined", self.said(orch)[1][1])
+        self.assertTrue(eyes.Album(self.root).picture(self.git("rev-parse", "HEAD"), "phone").startswith(b"\xff\xd8"))
+
+
+def pin(text, ways=1, **kw):
+    """What the window sends when someone has pointed at something."""
+    at = {"kind": "heading", "words": "One", "page": "/", "selector": "body > h1", "html": "<h1>One</h1>", "looks": "font 32px", "box": [8, 20, 300, 40], "view": [1280, 800], "size": "desk"}
+    return "pin", json.dumps({"text": text, "ways": ways, "pin": {**at, **kw}})
+
+
+class PinTests(Base):
+    """Pointing at something in the running product and saying what should change."""
+    WISH = "SH: grep -q changed index.html || echo changed >> index.html"  # a prompt can say it more than once
+
+    def first(self, *tasks, **kw):
+        """A plan whose first task makes a page."""
+        made = self.tmp / "made.html"
+        made.write_text(page("One"))
+        return plan(task("a", f"SH: cp '{made.as_posix()}' index.html"), *tasks, **kw)
+
+    def after(self, last, what, by=""):
+        """A run that is only for this, after one that is over."""
+        cfg = config.load(self.root)
+        state = new_state(self.root, "", None)
+        O.point_at(self.root, state, what[1], cfg, by)
+        O.go_on(state, last)
+        self.store = Store(runs_dir(self.root) / state["id"], state)
+        self.stores.append(self.store)
+        return Orchestrator(self.root, cfg, self.store)
+
+    def says(self, kind):
+        return [e["text"] for e in self.store.events if e["kind"] == kind]
+
+    def glances(self):
+        return [c for c in self.calls() if "has pointed at something" in c["prompt"]]
+
+    def test_what_arrives(self):
+        d = pins.tidy(pin("  make it\n bigger\x07 ", kind="button\x00", words="Go " * 200, page="javascript:alert(1)", html="x" * 5000, box=[1.4, "2", 3, 4], view="x", size="watch", extra="y")[1])
+        self.assertEqual((d["text"], d["kind"], len(d["words"]), d["page"], len(d["html"]), d["box"], d["view"], d["size"], d["ways"]), ("make it bigger\x07", "button", 200, "/", 1200, [1, 2, 3, 4], [], "desk", 1))
+        self.assertNotIn("extra", d)
+        self.assertEqual(pins.tidy(json.dumps({"ways": 3}))["ways"], 3)  # something better is enough
+        for bad, why in (("", "can't be read"), ("[]", "can't be read"), ("3", "can't be read"), ('{"pin": 3, "text": "x"}', "can't be read"), ('{"pin": {"box": ["a", 2, 3, 4]}, "text": "x"}', "can't be read"), ('{"pin": {"box": [1e999, 2, 3, 4]}, "text": "x"}', "can't be read"),
+                         (pin("")[1], "what should change"), (pin("", 7)[1], "what should change"), (pin("", True)[1], "what should change"), ('{"text": "  "}', "what should change")):
+            with self.assertRaisesRegex(ValueError, why):
+                pins.tidy(bad)
+        say = lambda **kw: pins.what(pins.tidy(pin("x", **kw)[1]))
+        self.assertEqual([say(), say(kind="icon", words=""), say(kind="page"), say(selector="", page="/a"), say(kind="", page="/a")], ['the heading "One"', "an icon", "the page", "the page on /a", 'the part "One" on /a'])
+
+    def test_where_it_may_come_from(self):
+        commit_files(self, src__Basket_DOT_tsx="export function Basket() {\n  return <h1 className='basket-title'>One</h1>\n}\n", src__App_DOT_tsx="const App = () => <Basket/>\n", src__words_DOT_js="export const title = 'One moment'\n",
+                     tests__a_DOT_test_DOT_js="One", package_lock_DOT_json="One", dist__app_DOT_js="One", app_DOT_min_DOT_js="One", other_DOT_css=".x{}")
+        orch = self.make()
+        self.git("branch", orch.s["integ"])
+        traces = lambda **kw: orch.traces(pins.tidy(pin("x", **kw)[1]))
+        self.assertEqual([f for f, _ in traces()], ["src/Basket.tsx", "src/words.js"])
+        self.assertEqual(traces()[0][1], "src/Basket.tsx:2: return <h1 className='basket-title'>One</h1>")
+        self.assertEqual([f for f, _ in traces(html='<h1 class="flex p-4 basket-title">One</h1>')], ["src/Basket.tsx", "src/words.js"])
+        self.assertEqual([f for f, _ in traces(words="", component="Basket in App")], ["src/Basket.tsx", "src/App.tsx"])
+        self.assertEqual(traces(words="", file="/home/x/project/src/App.tsx:12:3")[0], ("src/App.tsx", "src/App.tsx:12"))  # the framework knows, but from where it runs
+        self.assertEqual(traces(words="", file="C:\\x\\src\\App.tsx")[0][0], "src/App.tsx")
+        self.assertEqual((traces(words="nowhere"), traces(words="", html="")), ([], []))
+        self.assertEqual(traces(words="[.*", component="(", file="../../etc/passwd"), [])
+
+    def test_while_the_team_works(self):
+        self.replies(plan=[self.first(task("b", "SH: while ! test -e \"$FAKE/go\"; do sleep 0.05; done; echo 1 > other.txt", "astra", ["a"]))])
+        orch = self.make()
+        done = lambda s, i: any(t["id"] == i and t["status"] == "done" for t in s["tasks"])
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not done(orch.s, "a"):
+                await asyncio.sleep(0.02)
+            orch.submit(*pin(self.WISH), "Bo")
+            while not done(orch.s, "pin-1"):  # it isn't held up by the others
+                await asyncio.sleep(0.02)
+            (self.fake / "go").touch()
+            await within(job, 40)
+        asyncio.run(run())
+        s, t = orch.s, self.by_id(orch.s)["pin-1"]
+        self.assertEqual((s["status"], t["owner"], t["agent"], t["by"], t["pin"]["words"], [(m["id"]) for m in s["team"]]), ("done", "a-dev", "sonnet", "Bo", "One", ["a-dev", "b-dev"]), s["error"])  # who built that page is free
+        self.assertTrue((self.root / "index.html").read_text().endswith("changed\n"))
+        self.assertIn(f'Later request from the user, about the heading "One": Bo, a teammate of the user, says: {self.WISH}', s["goal"])
+        prompt = next(c["prompt"] for c in self.calls() if "says what should change" in c["prompt"])
+        for part in ("- Where it is in the page: `body > h1`, at 8, 20", "- Page: /, in a window of 1280 by 800 pixels", "- It may come from index.html:1:"):
+            self.assertIn(part, prompt)
+        self.assertEqual(len(self.glances()), 1)  # tested and reviewed in one go
+        self.assertEqual([e["pin"]["n"] for e in self.store.events if e["kind"] == "chat" and "pin" in e], [1])
+
+    def test_before_the_work_has_started(self):
+        self.replies(plan=[self.first()])
+        orch = self.make(auto=False)
+        s = self.go_and(orch, pin(self.WISH), ("approve", "", ""), when=lambda s: s["status"] == "approval")
+        self.assertEqual((s["status"], [t["id"] for t in s["tasks"]], s["pins"]), ("done", ["a", "pin-1"], []), s["error"])
+        self.assertIn("I'll have that done as soon as the work starts.", " ".join(self.says("chat")))
+
+    def test_while_everything_is_checked_once_more(self):
+        """The last checks are for nothing if something changes, so they stop, and come after it."""
+        self.replies(plan=[self.first()], final=[{**DONE, "SH": "sleep 20"}, DONE])
+        orch = self.make()
+        began = time.time()
+        s = self.go_and(orch, pin(self.WISH), when=lambda s: (self.fake / "final.0").exists())
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], (self.root / "index.html").read_text().count("changed")), ("done", ["done", "done"], 1), s["error"])
+        self.assertLess(time.time() - began, 19)
+
+    def test_when_everyone_is_busy(self):
+        """Nobody waits for that: one more joins, who only does such things, and with a fixed team whoever has the least to do."""
+        commit_files(self, index_DOT_html=page("One"))
+        hold = "SH: while ! test -e \"$FAKE/go\"; do sleep 0.05; done; echo 1 >> {}.txt"
+
+        def have(size):
+            self.replies(plan=[plan(task("b", hold.format("b"), "astra"), task("c", hold.format("c"), "sonnet"))])
+            (self.fake / "go").unlink(missing_ok=True)
+            orch = self.make(max_parallel=2)
+            orch.s["size"] = size
+
+            async def run():
+                job = asyncio.create_task(orch.execute())
+                while len(orch.jobs) < 2:
+                    await asyncio.sleep(0.02)
+                orch.submit(*pin(self.WISH))
+                while not (t := self.by_id(orch.s).get("pin-1")) or not size and t["status"] != "done":
+                    await asyncio.sleep(0.02)
+                (self.fake / "go").touch()
+                await within(job, 40)
+            asyncio.run(run())
+            return orch.s
+        s = have(0)
+        self.assertEqual((s["status"], self.by_id(s)["pin-1"]["owner"], s["team"][-1]["role"]), ("done", "touch-up", "Touch-up"), s["error"])
+        self.git("reset", "-q", "--hard", "HEAD~1")  # without the change
+        s = have(2)
+        self.assertEqual((s["status"], self.by_id(s)["pin-1"]["owner"] in ("b-dev", "c-dev"), len(s["team"])), ("done", True, 2), s["error"])
+
+    def test_after_a_run(self):
+        """No plan, no new team: whoever built that is back, does it, and it lands."""
+        self.replies(plan=[self.first(verify="test -f index.html")])
+        last = self.go(self.make())
+        before = len(self.calls())
+        orch = self.after(last, pin(self.WISH), "Bo")
+        self.assertEqual((orch.s["status"], orch.s["approved"]), ("running", True))
+        s = self.go(orch)
+        self.assertEqual((s["status"], [(t["id"], t["owner"], t["agent"]) for t in s["tasks"]], s["verify_runs"][-1]["ok"] if s.get("verify_runs") else True), ("done", [("pin-1", "a-dev", "sonnet")], True), s["error"])
+        self.assertEqual((len(self.calls()) - before, s["result"]), (2, f'Changed what you pointed at:\n- The heading "One": {self.WISH}'))
+        self.assertEqual((bool(s["landed"]), (self.root / "index.html").read_text().count("changed")), (True, 1))
+        self.assertIn("passed on the combined result: test -f index.html", " ".join(self.says("verify")))
+
+    def test_it_is_checked_like_everything_else(self):
+        glance = {**GLANCE, "verdict": "revise", "feedback": "SH: grep -q phone index.html || echo 'on a phone, too' >> index.html"}
+        self.replies(plan=[self.first()], glance=[glance, GLANCE])
+        last = self.go(self.make())
+        s = self.go(self.after(last, pin(self.WISH)))
+        self.assertEqual((s["status"], s["tasks"][0]["revisions"], (self.root / "index.html").read_text().split("</html>")[1]), ("done", 1, "changed\non a phone, too\n"), s["error"])
+        self.assertIn("review asked for changes", " ".join(self.says("revise")))
+        self.replies(glance=[{**GLANCE, **tests("tests/a.sh", "grep -q never index.html")}])
+        s = self.go(self.after(s, pin("SH: echo 2 > two.txt")))
+        self.assertEqual(s["tasks"][0]["status"], "failed")  # its tests count
+        self.assertEqual((s["status"], "This didn't work out:" in s["result"] or bool(s["error"])), ("failed", True))
+
+    def test_what_makes_no_sense(self):
+        self.replies(plan=[self.first(task("b", "SH: sleep 0.5; echo 1 > b.txt", deps=["a"]))])
+        orch = self.make()
+        s = self.go_and(orch, ("pin", "{"), ("pin", json.dumps({"text": ""})), when=lambda s: any(t["status"] == "done" for t in s["tasks"]))
+        self.assertEqual((s["status"], len(s["tasks"]), sum("nothing was changed" in x for x in self.says("warn"))), ("done", 2, 2), s["error"])
+
+
+class WaysTests(PinTests):
+    """Several models do the same thing in different ways, and the user picks one."""
+    WISH = 'SH: grep -q pin- index.html || basename "$PWD" >> index.html'
+    for name in [n for n in vars(PinTests) if n.startswith("test_")]:
+        locals()[name] = None  # those have run
+    del name
+
+    def choose(self, orch, *answers, all_=True):
+        """Run it, and give these answers as soon as there is something to choose from."""
+        asked = []
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            for answer in answers:
+                while not (a := next((a for a in orch.s.get("asks", ()) if a.get("kind") == "ways" and a.get("all") in (all_, True)), None)):
+                    self.assertFalse(job.done(), orch.s["error"])
+                    await asyncio.sleep(0.02)
+                asked.append((dict(a), [(t["id"], t["way"]["ready"], t["status"]) for t in orch.s["tasks"] if t.get("way")]))
+                orch.submit("answer", json.dumps({"id": a["id"], **answer}), "Bo")
+                while a["id"] in [x["id"] for x in orch.s["asks"]] and answer.get("last", True):
+                    await asyncio.sleep(0.02)
+            await within(job, 40)
+        asyncio.run(run())
+        return orch.s, asked
+
+    def start(self, ways=3, text=None):
+        self.replies(plan=[self.first()])
+        return self.after(self.go(self.make()), pin(self.WISH if text is None else text, ways))
+
+    def ends(self):
+        return (self.root / "index.html").read_text().split("</html>")[1].split()
+
+    def test_one_is_picked(self):
+        s, asked = self.choose(self.start(), {"ok": True, "pick": "pin-1-b"})
+        self.assertEqual(asked[0][1], [(f"pin-1-{x}", True, "deciding") for x in "abc"])
+        self.assertEqual((s["status"], self.ends(), [t["status"] for t in s["tasks"]]), ("done", ["pin-1-b"], ["cancelled", "done", "cancelled"]), s["error"])
+        self.assertEqual(len({t["agent"] for t in s["tasks"]}), 3)  # different models, because they see things differently
+        self.assertEqual((s["tasks"][0]["owner"], s["team"][-1]["role"], s["asks"]), ("designer", "Designer", []))
+        self.assertEqual([x for x in self.says("review")][:1], ["Bo picked way 2 of 3, by " + s["tasks"][1]["agent"]])
+        self.assertEqual(self.git("log", "-1", "--format=%s"), self.WISH)  # the history says nothing about ways
+        self.assertEqual([b.rpartition("/")[2] for b in self.git("branch", "--format=%(refname:short)").split() if "pin" in b], ["pin-1-a", "pin-1-c"])  # like anything that hasn't been merged
+        prompts = [c["prompt"] for c in self.calls() if "says what should change" in c["prompt"] and "You have your own checkout" in c["prompt"]]
+        self.assertEqual((len(prompts), len(set(prompts))), (3, 3))  # each is told to go another way
+        self.assertEqual(len(self.glances()), 1)  # only what was picked is tested and reviewed
+
+    def test_picked_but_with_a_change(self):
+        orch = self.start(2)
+        self.replies(work=["echo shorter >> index.html"])
+        s, _ = self.choose(orch, {"ok": True, "pick": "pin-1-a", "text": "a bit\nshorter"})
+        self.assertEqual((s["status"], self.ends(), s["tasks"][0]["revisions"]), ("done", ["pin-1-a", "shorter"], 0), s["error"])  # a wish isn't a failed attempt
+        self.assertIn("The user has picked your way out of several, and says: a bit shorter", self.calls()[-2]["prompt"])
+
+    def test_none_of_them(self):
+        s, _ = self.choose(self.start(2), {"ok": False})
+        self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], self.ends(), s["asks"]), ("done", ["cancelled"] * 2, [], []), s["error"])
+
+    def test_none_of_them_but_something_else(self):
+        s, _ = self.choose(self.start(2), {"ok": False, "text": "simpler"}, {"ok": True, "pick": "pin-2-b"})
+        self.assertEqual((s["status"], self.ends(), [t["id"] for t in s["tasks"] if t["status"] == "done"]), ("done", ["pin-2-b"], ["pin-2-b"]), s["error"])
+        self.assertIn("I have seen 2 ways to do this and liked none of them: simpler", self.by_id(s)["pin-2-a"]["pin"]["text"])
+
+    def test_something_better_without_a_word(self):
+        orch = self.start(2, "")
+        self.replies(work=["echo better >> index.html"])
+        s, _ = self.choose(orch, {"ok": True, "pick": "pin-1-a"})
+        self.assertEqual((s["status"], self.ends(), s["goal"].split("\n")[0], self.by_id(s)["pin-1-a"]["title"]), ("done", ["better"], "Show me something better.", "A better heading"), s["error"])
+
+    def test_what_cannot_be_picked(self):
+        """Only what is ready, and nothing happens twice."""
+        orch = self.start(2)
+        s, asked = self.choose(orch, {"ok": True, "pick": "pin-9", "last": False}, {"ok": True, "pick": "pin-1-b"})
+        self.assertEqual((s["status"], self.ends()), ("done", ["pin-1-b"]), s["error"])
+
+    def test_one_of_them_does_not_work_out(self):
+        """Then there are fewer to choose from, and the question comes all the same."""
+        s, asked = self.choose(self.start(2, f'SH: case "$PWD" in *-b) {self.WISH[4:]};; esac'), {"ok": True, "pick": "pin-1-b"})
+        self.assertEqual((s["status"], self.ends(), [x[2] for x in asked[0][1]]), ("done", ["pin-1-b"], ["failed", "deciding"]), s["error"])
+        self.assertIn("Pick the one you like: 1 way to do it is ready to be tried out", self.says("ask"))
+
+    def test_time_runs_out_before_one_is_picked(self):
+        orch = self.start(2)
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not any(a.get("all") for a in orch.s["asks"]):
+                self.assertFalse(job.done(), orch.s["error"])
+                await asyncio.sleep(0.02)
+            orch.s["deadline"] = time.time()
+            await within(job, 40)
+        asyncio.run(run())
+        self.assertEqual((orch.s["asks"], [(t["status"], t["error"]) for t in orch.s["tasks"]], self.ends()), ([], [("cancelled", "out of time")] * 2, []), orch.s["error"])
+
+    def test_nobody_waits_for_a_choice(self):
+        """Whoever needs the others' work to get on can't wait until the user has picked something."""
+        orch = self.make()
+        way = lambda picked: {"way": {"group": "pin-1", "n": 1, "of": 2, "ready": True, "picked": picked}}
+        orch.s["tasks"] = [new_task("a", "A", "", owner="x", agent="opus"), new_task("b", "B", "", owner="x", agent="opus"), new_task("pin-1-a", "P", "", owner="x", agent="opus", **way(False)), new_task("pin-1-b", "P", "", owner="x", agent="opus", **way(True))]
+        self.assertEqual(orch.others_open(orch.s["tasks"][0]), ["b", "pin-1-b"])
+
+
+class SketchTests(Base):
+    """Clickable drafts of an idea by different models, before anything is built."""
+
+    def setUp(self):
+        super().setUp()
+        g.ensure_commit(self.root)
+        g.add_excludes(self.root)
+        self.cfg = config.load(self.root)
+        self.cfg.checks["browser"] = "auto"
+        self.store = Store(runs_dir(self.root) / "x", new_state(self.root, "", None))
+        self.stores.append(self.store)
+        self.said, self.drawn = [], 0
+        self.dash = Dashboard(self.store, 0, lambda *a: self.said.append(a))
+        self.dash.at(self.root)
+        self.dash.config = lambda: self.cfg
+        self.addCleanup(self.dash.close)
+        look = mock.patch.object(eyes.Eyes, "look", glimpse)
+        look.start()
+        self.addCleanup(look.stop)
+
+    def draws(self, text):
+        """A command for an agent that draws this page."""
+        self.drawn += 1
+        (self.tmp / f"drawn-{self.drawn}").write_text(text)
+        return f"cp '{(self.tmp / f'drawn-{self.drawn}').as_posix()}' sketch.html"
+
+    def work(self, *commands):
+        for p in self.fake.glob("work.*"):
+            p.unlink()
+        self.replies(work=[*commands])
+
+    def do(self, op, **kw):
+        return self.dash.sketches.do({"op": op, **kw}, "Ana")
+
+    def until(self, done=lambda s: all(i["state"] != "busy" for i in s["items"]), wait=40):
+        """The newest set, as soon as that is so. By default that is when all of them are finished."""
+        end = time.time() + wait
+        while True:
+            seen = self.dash.sketches.view()
+            if seen and done(seen[0]):
+                return seen[0]
+            self.assertLess(time.time(), end, seen)
+            time.sleep(0.02)
+
+    def clean(self):
+        while self.dash.sketches.jobs:  # a sketch is there a moment before everything around it is tidied up
+            time.sleep(0.02)
+        return self.git("status", "--porcelain"), len(self.git("worktree", "list").splitlines()), self.git("branch", "--format=%(refname:short)")
+
+    def test_three_that_differ(self):
+        before = self.git("rev-parse", "HEAD")
+        self.work(self.draws(page("Shift swap")))
+        self.do("new", text="  Nurses   swap shifts\n with one tap ")
+        s = self.until()
+        self.assertEqual((s["text"], s["by"], [(i["n"], i["as"], i["state"], i["title"], i["errors"], i["error"]) for i in s["items"]]), ("Nurses swap shifts\nwith one tap", "Ana", [(n, name, "ready", "Shift swap", [], "") for n, name in ((1, "Clear"), (2, "Bold"), (3, "Simple"))]))
+        calls = [c["prompt"] for c in self.calls()]
+        self.assertEqual((len({i["agent"] for i in s["items"]}), len(calls), len(set(calls))), (3, 3, 3))  # three models, each with a direction of its own
+        self.assertTrue(all("Nurses swap shifts" in p for p in calls))
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.clean()), (before, ("", 1, "main")))  # the project is as it was
+        self.assertEqual(eyes.Album(self.root).picture(s["items"][0]["sha"], "phone"), b"Shift swap on phone")
+        self.assertEqual(self.dash.live.view(True)["pictures"], [])  # those aren't versions of the product
+        see = ",".join(f"sketch:{s['id']}/{n}" for n in (1, 2, 3, 4))
+        end = time.time() + 30
+        while len(v := self.dash.live.view(True, see)["views"]) < 3 or any(x["state"] != "on" for x in v.values()):
+            self.assertLess(time.time(), end, v)
+            time.sleep(0.02)
+        self.assertEqual([b"<title>Shift swap</title>" in fetch(x["url"] + "/")[2] for x in v.values()], [True] * 3)
+
+    def test_one_with_errors_is_sent_back_once(self):
+        self.work(self.draws(page("Swapper", "<!-- error: nope is not defined -->")), self.draws(page("Swapper 2")), self.draws(page("Swapper 3", "<!-- blank -->")))
+        self.do("new", text="Nurses", many=1)
+        s = self.until()
+        self.assertEqual((s["items"][0]["title"], s["items"][0]["errors"], s["items"][0]["wrong"], len(self.calls())), ("Swapper 2", [], "", 2))
+        self.assertIn("nope is not defined", self.calls()[1]["prompt"])
+        self.do("more", id=s["id"], many=1, text="darker")
+        item = self.until(lambda s: len(s["items"]) == 2 and s["items"][1]["state"] != "busy")["items"][1]
+        self.assertEqual((item["n"], item["as"], item["state"], item["asked"], "stays empty" in item["wrong"], len(self.calls())), (2, "Bold", "ready", ["darker"], True, 4))  # the user decides what it's worth
+        self.assertIn("darker", self.calls()[2]["prompt"])
+
+    def test_change_one(self):
+        self.work(self.draws(page("One")))
+        self.do("new", text="Nurses", many=2)
+        s = self.until()
+        was = s["items"]
+        self.work("echo '<p>larger</p>' >> sketch.html")
+        self.do("change", id=s["id"], n=1, text="make it larger", pin={"kind": "button", "words": "Go", "selector": "body > button", "html": "<button>Go</button>", "page": "/"})
+        with self.assertRaisesRegex(ValueError, "already"):
+            self.do("change", id=s["id"], n=1, text="and green")
+        s = self.until()
+        self.assertEqual((s["items"][0]["state"], s["items"][0]["sha"] != was[0]["sha"], s["items"][1], s["items"][0]["asked"]), ("ready", True, was[1], ["make it larger"]))
+        self.assertTrue((self.root / ".agentos" / "sketches" / s["id"] / "1" / "index.html").read_text().endswith("<p>larger</p>\n"))
+        prompt = self.calls()[-1]["prompt"]
+        for part in ('the button "Go"', "make it larger", "`body > button`"):
+            self.assertIn(part, prompt)
+        self.work("true")
+        self.do("change", id=s["id"], n=1, text="green")
+        s = self.until()
+        self.assertEqual((s["items"][0]["state"], s["items"][0]["error"].partition(": ")[2]), ("ready", "it made no page"))  # it stays as it was
+
+    def test_change_one_while_the_others_are_still_being_made(self):
+        self.work(f'test "$(basename "$PWD")" = sketch-1 || while ! test -e "$FAKE/go"; do sleep 0.05; done; {self.draws(page("One"))}')
+        sid = self.do("new", text="Nurses", many=2)[0]["id"]
+        self.until(lambda s: s["items"][0]["state"] == "ready")
+        self.work('while ! test -e "$FAKE/go-2"; do sleep 0.05; done; echo "<p>larger</p>" >> sketch.html')
+        self.do("change", id=sid, n=1, text="larger")
+        (self.fake / "go").touch()
+        self.until(lambda s: s["items"][1]["state"] == "ready")
+        while len(self.dash.sketches.jobs) > 1:
+            time.sleep(0.02)
+        self.assertEqual(self.dash.sketches.view()[0]["items"][0]["state"], "busy")  # that job is over, and this one goes on
+        (self.fake / "go-2").touch()
+        s = self.until()
+        self.assertEqual([(i["state"], i["error"]) for i in s["items"]], [("ready", "")] * 2)
+        self.assertIn("larger", (self.root / ".agentos" / "sketches" / sid / "1" / "index.html").read_text())
+
+    def test_take_one(self):
+        """The team builds it, with the page to look at and a picture of it."""
+        (self.root / files.PLACE).mkdir(parents=True)
+        (self.root / files.PLACE / "logo.png").write_bytes(b"png")
+        self.work(self.draws(page("Shift swap")))
+        self.do("new", text="Nurses swap shifts", many=1, files=["logo.png", "../config.toml", "gone.png", 3])
+        s = self.until()
+        self.assertEqual(s["files"], ["logo.png"])
+        self.do("take", id=s["id"], n=1)
+        (kind, text, by), = self.said
+        text, names = files.split(text)
+        self.assertEqual((kind, by, names, self.dash.sketches.view()[0]["taken"]), ("message", "Ana", ["sketch.html", "sketch.jpg", "logo.png"], 1))
+        self.assertEqual(((self.root / files.PLACE / "sketch.html").read_text(), (self.root / files.PLACE / "sketch.jpg").read_bytes()), (page("Shift swap"), b"Shift swap on desk"))
+        for part in ("Nurses swap shifts", "sketch.html", "Shift swap"):
+            self.assertIn(part, text)
+
+    def test_what_is_refused(self):
+        self.work("sleep 30")
+        for d, why in (({"op": "new", "text": " \n "}, "say what"), ({"op": "take", "id": "x", "n": 1}, "no such sketch"), ({"op": "dance"}, "no such sketch"), ({}, "no such sketch")):
+            with self.assertRaisesRegex(ValueError, why):
+                self.dash.sketches.do(d)
+        sid = self.do("new", text="Nurses", many=99)[0]["id"]
+        self.assertEqual(len(self.dash.sketches.view()[0]["items"]), sketch.MOST)
+        for d, why in (({"op": "take", "n": 1}, "isn't ready"), ({"op": "take", "n": 9}, "no such sketch"), ({"op": "change", "n": 1, "text": "x"}, "already"), ({"op": "change", "n": "1", "text": "x"}, "no such sketch"), ({"op": "dance", "n": 1}, "unknown")):
+            with self.assertRaisesRegex(ValueError, why):
+                self.dash.sketches.do({"id": sid, **d})
+        self.do("more", id=sid, many=4)
+        self.do("more", id=sid, many=4)
+        with self.assertRaisesRegex(ValueError, "enough for one idea"):
+            self.do("more", id=sid, many=1)
+        began = time.time()
+        self.do("stop", id=sid)
+        s = self.until()
+        self.assertLess(time.time() - began, 15)
+        self.assertEqual({(i["state"], i["error"]) for i in s["items"]}, {("failed", "it was stopped")})
+        with self.assertRaisesRegex(ValueError, "what should change"):
+            self.do("change", id=sid, n=1, text=" ")
+        self.do("drop", id=sid)
+        self.assertEqual((self.dash.sketches.view(), [*(self.root / ".agentos" / "sketches").iterdir()]), ([], []))
+
+    def test_when_nothing_came_of_it(self):
+        """Another model has a go, and if nobody can, it says so, and it can be tried again."""
+        (self.fake / "claude.fail").write_text("out of order")
+        self.work("true")
+        self.do("new", text="Nurses", many=1)
+        s = self.until()
+        self.assertEqual((s["items"][0]["state"], s["items"][0]["sha"]), ("failed", ""))
+        self.assertRegex(s["items"][0]["error"], r"^\w+: ")
+        self.assertGreater(len({c["cli"] for c in self.calls()}), 1)
+        self.work(self.draws(page("There")))
+        self.do("again", id=s["id"], n=1)
+        self.assertEqual([self.until()["items"][0][k] for k in ("title", "error")], ["There", ""])
+        self.assertEqual(self.clean(), ("", 1, "main"))
+
+    def test_kept_for_next_time(self):
+        self.work(self.draws(page("One")))
+        with mock.patch.object(sketch, "KEPT", 2):
+            ids = [self.do("new", text=f"Idea {n}", many=1)[0]["id"] for n in range(3)]
+            self.until()
+            self.clean()
+        home = self.root / ".agentos" / "sketches"
+        self.assertEqual({p.name for p in home.iterdir()}, {*ids[1:]})  # the oldest is gone
+        path = home / ids[2] / "sketch.json"
+        s = json.loads(path.read_text())
+        s["items"] += [{**s["items"][0], "n": 2, "state": "busy"}, {**s["items"][0], "n": 3, "state": "busy", "sha": ""}]  # AgentOS was closed in the middle of it
+        path.write_text(json.dumps(s))
+        (home / "broken").mkdir()
+        (home / "broken" / "sketch.json").write_text("{")
+        again = sketch.Sketches(self.root, self.dash.config).view()
+        self.assertEqual(({x["id"] for x in again}, [(i["state"], i["error"]) for x in again if x["id"] == ids[2] for i in x["items"]]), ({*ids[1:]}, [("ready", ""), ("ready", ""), ("failed", "it was stopped")]))
+
+
+class ProductAccessTests(ShareTests):
+    """Who may see the product and the sketches, and who may say what should change."""
+    for name in [n for n in vars(ShareTests) if n.startswith("test_")]:
+        locals()[name] = None  # those have run
+    del name
+
+    def setUp(self):
+        super().setUp()
+        self.sent, self.sha = [], commit_files(self, index_DOT_html=page("One"))
+        for what in (mock.patch.object(eyes.Eyes, "look", glimpse), mock.patch.object(live, "BEAT", 0.05)):
+            what.start()
+            self.addCleanup(what.stop)
+        self.dash = self.dashboard(self.sent)
+        self.dash.at(self.root)
+        self.dash.share._open_tunnel = lambda port: f"http://127.0.0.1:{port}"
+        self.dash.share.start("internet")
+        self.bo, self.jury = (self.enter(self.dash.share.state[k], n) for k, n in (("team", "Bo"), ("watch", "Jury")))
+
+    def picture(self, link, **q):
+        base, token = link.split("/#")
+        status, head, body = fetch(f"{base}/api/picture?{urllib.parse.urlencode(q)}", X_Token=token)
+        return status, head["content-type"].split(";")[0], body
+
+    def test_who_sees_it(self):
+        until = time.time() + 30
+        while not (d := self.call(self.dash.url, "/api/state?since=0&see=")["product"])["pictures"]:
+            self.assertLess(time.time(), until, d)
+            time.sleep(0.02)
+        self.assertEqual((d["main"]["state"], d["main"]["sha"], d["main"]["url"].startswith("http://127.0.0.1:"), d["sketches"]), ("on", self.sha, True, []))
+        self.assertNotIn("product", self.call(self.dash.url, "/api/state?since=0"))  # only a page that shows it asks for it
+        guest = self.call(self.bo, f"/api/state?since=0&see=at:{self.sha}")["product"]
+        self.assertEqual(({"url", "log", "how"} & {*guest["main"]}, guest["views"], guest["pictures"]), (set(), {}, d["pictures"]))  # it only runs on the host's computer, so they get pictures
+        self.assertNotIn("product", self.call(self.jury, "/api/state?since=0&see="))
+        for link in (self.dash.url, self.bo):
+            self.assertEqual(self.picture(link, sha=self.sha, size="desk"), (200, "image/jpeg", b"One on desk"))
+            self.assertEqual(json.loads(self.picture(link, sha=self.sha, map="phone")[2])[0]["words"], "One")
+            self.assertEqual([self.picture(link, **q)[0] for q in ({}, {"sha": self.sha}, {"sha": "../../config", "size": "desk"}, {"sha": "0" * 40, "size": "desk"})], [404] * 4)
+        self.assertEqual(self.picture(self.jury, sha=self.sha, size="desk")[0], 403)
+        self.assertEqual(self.picture(self.jury.split("#")[0] + "#nope", sha=self.sha, size="desk")[0], 403)
+
+    def test_who_may_change_it(self):
+        what = pin("  make it bigger  ", 3, file="src/App.tsx:3", component="App")[1]
+        self.call(self.bo, "/api/pin", text=what, name="Bo")
+        kind, text, by = self.sent[-1]
+        self.assertEqual((kind, by, pins.tidy(text) == pins.tidy(what), pins.tidy(text)["file"]), ("pin", "Bo", True, "src/App.tsx:3"))  # it arrives complete
+        self.call(self.dash.url, "/api/pin", text=what)
+        self.assertEqual(self.sent[-1][2], "")
+        for bad in ("{", "", json.dumps({"text": ""})):
+            self.refused(400, self.bo, "/api/pin", text=bad)
+        for path, body in (("/api/pin", {"text": what}), ("/api/sketch", {"op": "new", "text": "x"}), ("/api/product", {"op": "off"})):
+            self.refused(403, self.jury, path, body=body)
+        for op in ("how", "find", "again", "on", "off"):
+            self.refused(403, self.bo, "/api/product", body={"op": op, "start": "touch never"})
+        self.assertEqual(place.known(self.root), {})
+        self.assertEqual(self.call(self.dash.url, "/api/product", body={"op": "off"})["on"], False)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_teammates_sketch_too(self):
+        (self.tmp / "drawn").write_text(page("Shift swap"))
+        self.replies(work=[f"cp '{(self.tmp / 'drawn').as_posix()}' sketch.html"])
+        sid = self.call(self.bo, "/api/sketch", name="Bo", body={"op": "new", "text": "Nurses swap shifts", "many": 1})[0]["id"]
+        until = time.time() + 30
+        while (s := self.call(self.bo, "/api/state?since=0&see=")["product"]["sketches"][0])["items"][0]["state"] == "busy":
+            self.assertLess(time.time(), until, s)
+            time.sleep(0.05)
+        self.assertEqual((s["by"], s["items"][0]["title"]), ("Bo", "Shift swap"))
+        self.refused(400, self.bo, "/api/sketch", body={"op": "take", "id": sid, "n": 7})
+        self.call(self.bo, "/api/sketch", name="Bo", body={"op": "take", "id": sid, "n": 1})
+        self.assertEqual((self.sent[-1][0], self.sent[-1][2], files.split(self.sent[-1][1])[1][0]), ("message", "Bo", "sketch.html"))
+        person = next(p for p in self.dash.share.guests.values() if p.name == "Bo")
+        self.dash.share.allow(person.id, ["approve"])  # the host decides what each may do
+        for path, body in (("/api/sketch", {"op": "drop", "id": sid}), ("/api/pin", {"text": pin("x")[1]})):
+            self.refused(403, self.bo, path, body=body)
+        self.assertEqual(len(self.dash.sketches.view()), 1)
+
+
+class PretendTests(unittest.TestCase):
+    """The product that the simulation builds. Nobody should be able to break it with what they type."""
+    BRIEFS = ("Second Fridge\nA web app where neighbours post food they won't eat", "habit tracker", "An app for nurses to swap shifts quickly, please", "x", "", "<script>alert(1)</script> & \"quotes\" 'here'", "食べ物を分ける", "a" * 500, "\n\n  \n", "Make me a really great thing that does `rm` and ${this}\\n")
+
+    def test_a_name_from_whatever_they_say(self):
+        names = [pretend.name_of(b) for b in self.BRIEFS]
+        self.assertEqual(names[0], "Second Fridge")
+        for name in names:
+            self.assertTrue(name and len(name) <= 40 and "\n" not in name, repr(name))
+
+    def test_every_look_of_every_idea(self):
+        for brief in self.BRIEFS:
+            pages = [pretend.sketch(brief, n) for n in range(4)]
+            self.assertEqual(len(set(pages)), 4)
+            for text in pages:
+                self.assertTrue(text.startswith("<!doctype html>"), text[:60])
+                self.assertEqual((text.count("<script>"), text.count("</script>"), "<script>alert(1)" in text), (text.count("</script>"), text.count("<script>"), False))
+                self.assertIn("viewport", text)
+
+    def test_what_they_ask_for_is_done(self):
+        """Colours, sizes and other words it knows. For anything else it makes something up, which is said."""
+        for said, known in (("make it green", True), ("bigger please", True), ('say "Take it"', True), ("rethink the whole economy", False)):
+            self.assertEqual(bool(pretend.understood(said)), known, said)
+        for way in (0, 1, 2, None):  # a headline still fits on a phone, and small words stay as large as they are
+            large, small = (pretend.wish("much larger", kind, f"1000×190 px, text {px}px", way, 1040)[0] for kind, px in (("heading", 109), ("text", 17)))
+            self.assertTrue(all("px, " in c and "vw" in c for c in large if "font-size" in c), large)
+            self.assertFalse([c for c in small if "vw" in c], small)
+
+
+class CleanTests(Base):
+    def test_sketches_and_pictures_go_too(self):
+        g.ensure_commit(self.root)
+        g.add_excludes(self.root)
+        eyes.Album(self.root).keep("a" * 40, {"desk": glimpse(None, "http://127.0.0.1:1/"), "phone": glimpse(None, "http://127.0.0.1:1/", "phone")})
+        sketched = self.root / ".agentos" / "sketches" / "x" / "1"
+        sketched.mkdir(parents=True)
+        (sketched / "index.html").write_text("x")
+        place.know(self.root, start="npm run dev", setup="", t=1)
+        home = g.worktree_home(self.root, "live")
+        g.add_copy(self.root, home / "main", "HEAD")
+        (home / "running-1").mkdir()
+        clean = lambda: subprocess.run([sys.executable, "-m", "agentos", "clean", "--yes"], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60).stdout
+        out = clean()
+        self.assertIn("and sketches and pictures of the product:", out)
+        self.assertNotIn("running-1", out)  # nothing to ask about
+        self.assertEqual(([p.exists() for p in (sketched, self.root / ".agentos" / "product", home)], place.known(self.root)["start"], len(self.git("worktree", "list").splitlines())), ([False] * 3, "npm run dev", 1))
+        self.assertEqual(clean().strip(), "nothing to clean")
+
+
+@unittest.skipUnless(BROWSER, "needs Chrome or Edge")
+class PointingTests(ShareTests):
+    """In the window itself, in a real browser: the product runs in the middle, and the user says what should change by pointing at it."""
+    for name in [n for n in vars(ShareTests) if n.startswith("test_")]:
+        locals()[name] = None  # those have run
+    del name
+
+    HTML = page("Second Fridge", '<button style="position:absolute; left:100px; top:300px; width:220px; height:80px">{}</button>').replace("<button>Go</button>", "")
+
+    def setUp(self):
+        super().setUp()
+        if hasattr(os, "geteuid") and not os.geteuid():
+            os.environ["AGENTOS_BROWSER_FLAGS"] = "--no-sandbox"  # Chrome won't run as root without that
+        found = mock.patch.object(desktop, "browser", return_value=BROWSER)
+        found.start()
+        self.addCleanup(found.stop)
+        self.sent, self.sha = [], commit_files(self, index_DOT_html=self.HTML.format("Go"))
+        self.dash = self.dashboard(self.sent)
+        self.cfg = config.load(self.root)
+        self.dash.config = lambda: self.cfg
+        self.v = viewer.Viewer(BROWSER)
+        self.addCleanup(self.v.close)
+        self.v.start()
+        self.v.ask("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+
+    def js(self, what):
+        r = self.v.ask("Runtime.evaluate", expression=what, returnByValue=True, awaitPromise=True)
+        self.assertNotIn("exceptionDetails", r, what)
+        return r["result"].get("value")
+
+    def until(self, what, wait=60):
+        end = time.time() + wait
+        while not (r := self.js(f"(() => {{ try {{ return {what} }} catch {{ return null }} }})()")):
+            self.assertLess(time.time(), end, (what, self.js("document.body.innerText")[:1500]))
+            time.sleep(0.05)
+        return r
+
+    def point(self, x, y):
+        """Click there in the product, wherever that is in the window. Returns what the window says it is."""
+        left, top, scale = self.js("(() => { const r = $('prodscreen').getBoundingClientRect(); return [r.left, r.top, prod.scale] })()")
+        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+            self.v.ask("Input.dispatchMouseEvent", type=kind, x=left + x * scale, y=top + y * scale, button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+        return self.until("!$('prodcard').hidden && $('prodwhat').textContent")
+
+    def test_the_host_points_at_the_running_product(self):
+        self.dash.at(self.root)
+        self.v.ask("Page.navigate", url=self.dash.url)
+        self.until("S && prod.d && !!document.querySelector('.views')")
+        self.js("document.querySelector('.views button[data-v=product]').click()")
+        self.until(f"prodView().sha === '{self.sha}' && prod.heard && !$('prodframe').hidden")
+        self.js("$('prodpoint').click()")
+        self.assertEqual(self.point(200, 340), "Button “Go”")
+        self.v.ask("Input.insertText", text='say "Take it"')
+        self.js("$('prodgo').click()")
+        self.until("$('prodcard').hidden")
+        (kind, text, by), = self.sent
+        d = pins.tidy(text)
+        self.assertEqual((kind, by, d["text"], d["ways"], d["kind"], d["words"], d["page"], d["selector"]), ("pin", "", 'say "Take it"', 1, "button", "Go", "/", "body > button"))
+        commit_files(self, index_DOT_html=self.HTML.format("Take it"))  # somebody has done it
+        end = time.time() + 60
+        while self.point(200, 340) != "Button “Take it”":  # it's in the page by itself
+            self.assertLess(time.time(), end)
+            self.js("prodDrop()")
+            time.sleep(0.3)
+        self.js("$('prodways').click()")
+        self.until("$('prodcard').hidden")
+        self.assertEqual((pins.tidy(self.sent[1][1])["ways"], pins.tidy(self.sent[1][1])["text"]), (3, ""))
+        self.assertEqual(self.v.seen["errors"], [])
+
+    def test_a_teammate_points_at_a_picture_of_it(self):
+        self.cfg.checks["browser"] = "auto"
+        self.dash.at(self.root)
+        self.dash.share._open_tunnel = lambda port: f"http://guest.localhost:{port}"
+        self.dash.share.start("internet")
+        base, token = self.dash.share.state["team"].split("/#")
+        self.v.ask("Page.navigate", url=f"{base}/#{token}")
+        self.until("$('join').open")
+        self.js("$('myname').value = 'Bo'; $('join').querySelector('form').requestSubmit()")
+        self.until("S && prod.d && !!document.querySelector('.views')")
+        self.js("document.querySelector('.views button[data-v=product]').click()")
+        self.until(f"prod.pic === '{self.sha}' && prod.map && prod.map.length")
+        self.js("$('prodpoint').click()")
+        self.assertEqual(self.point(200, 340), "Button “Go”")
+        self.v.ask("Input.insertText", text="make it green")
+        self.js("$('prodgo').click()")
+        self.until("$('prodcard').hidden")
+        (kind, text, by), = self.sent
+        d = pins.tidy(text)
+        self.assertEqual((kind, by, d["text"], d["kind"], d["words"], d["selector"]), ("pin", "Bo", "make it green", "button", "Go", "body > button"))
+
+    def test_earlier_versions(self):
+        """Each is there with its picture. One of them can be opened, and taken back."""
+        new = commit_files(self, index_DOT_html=self.HTML.format("Second"))
+        one = {"parent": "", "from": "", "t": 1.0, "good": True, "whole": False, "undone": False}
+        self.store.state.update(status="running", commits=[{**one, "sha": self.sha, "title": "Skeleton", "task": "a"}, {**one, "sha": new, "title": "Words", "task": "b"}])
+        self.store.save()
+        self.dash.at(self.root)
+        self.v.ask("Page.navigate", url=self.dash.url)
+        self.until(f"S && prod.d && prod.d.main?.sha === '{new}' && prod.d.pictures.some(p => p.sha === '{new}')")
+        self.js("$('history').click()")
+        self.assertEqual(self.until("$('versions').open && [...document.querySelectorAll('.ver')].map(v => [v.querySelector('b').textContent, v.querySelector('.was')?.tagName, [...v.querySelectorAll('.btn')].map(b => b.textContent).join()])")[:2],
+                         [["Words", "BUTTON", ""], ["Skeleton", "BUTTON", "Go back to this"]])
+        self.until("!!document.querySelector('.ver .was img')?.src")
+        self.js("[...document.querySelectorAll('button.was')].at(-1).click()")
+        self.until(f"prod.on && prodView()?.sha === '{self.sha}' && prod.heard")
+        self.assertEqual(self.js("[$('versions').open, $('prodpoint').hidden, $('prodsee').selectedOptions[0].textContent]"), [False, True, "Earlier: Skeleton"])
+        self.assertIn("How it was after “Skeleton”. 1 version has been merged since.", self.js("$('prodsays').textContent"))
+        self.js("[...$('prodsays').querySelectorAll('button')].find(b => b.textContent === 'Go back to this').click()")
+        self.assertEqual(self.sent, [])  # it asks once more
+        self.js("[...$('prodsays').querySelectorAll('button')].find(b => b.textContent === 'Undo what came after?').click()")
+        self.until("prod.see === 'main'")
+        self.assertEqual(self.sent, [("rollback", self.sha, "")])
+        self.assertEqual(self.v.seen["errors"], [])
 
 
 if __name__ == "__main__":

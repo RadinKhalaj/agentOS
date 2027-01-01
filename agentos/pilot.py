@@ -24,7 +24,7 @@ def path(d: dict, sha: str, there: bool, now: float | None = None) -> list[dict]
     video = any("video" in s.lower() for s in e["submit"])
     wanted = e["submit"]
     rows = [("event", "event", "Say what the event asks for", "Paste the address of its page, and everything is planned around that.", H.told(e), None, False),
-            ("idea", "ideas", "Choose what to build", "Get ideas that fit what is judged and the time you have, or bring your own.", there or bool(d["ideas"]), early(0.08), False),
+            ("idea", "ideas", "Choose what to build", "Get ideas that fit what is judged and the time you have, or bring your own. You can see one as a sketch before it's built.", there or bool(d["ideas"]), early(0.08), False),
             ("build", "ideas", "Have something to show", "A first version of the one thing people should remember, working from start to finish.", there, early(0.45), False),
             ("judges", "judges", "Let judges look, and do what they say", f"{judged['total']:g} of 100 so far. Two or three rounds are worth it." if judged else "They say what costs you the most points while you can still change it.", bool(judged) and not (judged.get("sha") == sha and judged.get("todo")), by.get("features"), False)]
     if e["prizes"] or e["rules"]:

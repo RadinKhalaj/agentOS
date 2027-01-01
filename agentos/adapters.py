@@ -485,9 +485,9 @@ def emptied(data, schema: dict, about: str = ""):
     return data
 
 
-async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
+async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dict | None = None, notes: Path | None = None) -> tuple[int | None, str]:
     """Run a process in its own group. Returns (exit code or None on timeout, stderr tail). Without `stdin` its input
-    stays open with nothing in it: many dev servers end when that closes.
+    stays open with nothing in it: many dev servers end when that closes. `notes` is for what isn't part of a run, see system.Group.
 
     The whole group is killed at the end, so dev servers an agent left behind can't hold ports or
     keep our pipes open.
@@ -496,7 +496,7 @@ async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dic
               stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024, env={**os.environ, **(env or {})}, **system.Group.SPAWN)
     system.hold_shell()
     proc = await asyncio.create_subprocess_exec(*system.resolve(argv), **kw)
-    group = system.Group(proc.pid)
+    group = system.Group(proc.pid, notes)
     err: list[str] = []
 
     async def exited() -> int:

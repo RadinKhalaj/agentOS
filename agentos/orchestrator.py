@@ -26,7 +26,11 @@ from .hiring import Hiring, requests
 from .leads import AUTO, MOST, NOBODY, Leads, Note, active, called, check_edit, edit_lead, edit_leads, head, listed, named, on_model, own_effort, set_effort
 from .mainline import WANTED, Mainline, enter, listing
 from .memory import Memory, Record, learned, merge, tidy
+from .pins import EXTRA, Pins, Pointed, choice
+from .pins import tidy as pin_of, what as pinpoint
+from .place import agreed
 from .sandbox import Sandbox, SandboxError, sweep
+from .sight import WHOLE, Sight
 from .talks import ALL, LEAD, OPEN, YOU, Talks
 
 NOTHING = "no files changed"
@@ -108,6 +112,26 @@ def latest_run(root: Path) -> Path | None:
         except (OSError, ValueError, KeyError, TypeError):
             return 0.0, path.name  # unreadable, so only if there is nothing better
     return max((p for p in runs_dir(root).glob("*") if (p / "state.json").exists()), key=started, default=None)
+
+
+def usual(root: Path, cfg: Config) -> dict:
+    """How this project is set up, started and checked, going by the last plan for it and the settings. For work that needs no plan of its own."""
+    plan = {"conventions": "", "setup": "", "start": "", "verify": "", "lint": "", "coverage": ""}
+    for path in sorted((p for p in runs_dir(root).glob("*") if (p / "state.json").exists()), reverse=True)[:20]:
+        try:
+            if known := Store.peek(path).get("plan"):
+                plan |= {k: known.get(k, "") for k in plan}
+                break
+        except (OSError, ValueError, AttributeError):
+            continue
+    plan |= {k: cfg.project[k] for k in plan if cfg.project.get(k)}
+    return {**plan, "lint": ""} if cfg.checks["lint"] == "off" else plan
+
+
+def point_at(root: Path, s: dict, text: str, cfg: Config, by: str = "") -> None:
+    """A run that is only for something the user has pointed at: it needs no plan and nobody's OK. Raises ValueError."""
+    pin = {**pin_of(text), "n": 1, "by": by}
+    s.update(goal=f"{pin['text'] or 'Show me something better.'}\n\n(About {pinpoint(pin)}, in the running product.)", plan={**usual(root, cfg), "summary": "", "talks": []}, pins=[pin], quick=True, status="running", approved=True)
 
 
 def new_run_id() -> str:
@@ -268,7 +292,7 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-") or "task"
 
 
-class Orchestrator(Leads, Hiring, Mainline):
+class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
     def __init__(self, root: Path, cfg: Config, store: Store, on_event=lambda ev: None, auto_approve=False, helpers=None):
         self.helpers = helpers  # teammates' computers, if the session is shared
         self.root, self.cfg, self.store = root, cfg, store
@@ -312,6 +336,8 @@ class Orchestrator(Leads, Hiring, Mainline):
         for name in [self.s["lead"]["agent"], self.s["orchestrator"], *(x[k] for x in self.s["leads"] for k in ("agent", "on")), *(n for x in [self.s["lead"], *self.s["leads"]] for n in x.get("only") or ()), *(m["agent"] for m in self.s["team"]), *self.s["only"]]:
             self.use(name)
         self.talks = Talks(self)
+        self.watch()
+        self.ready_to_point()
         self.patient = True  # wait for a rate-limited orchestrator instead of giving up
         self.main: asyncio.Task | None = None
 
@@ -550,6 +576,8 @@ class Orchestrator(Leads, Hiring, Mainline):
             return  # done on the spot, so it also works while the orchestrator is thinking
         if kind == "message":
             self.s["files"] += [n for n in files.split(text)[1] if n not in self.s["files"]]
+        if kind == "pin":
+            self.pointed.set()
         self.inbox.put_nowait((kind, text, by))
 
     def edit_lead(self, text: str, by: str = "") -> bool:
@@ -1160,7 +1188,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             self.share(m)
         self.s["size"] = len(self.crew()) if size else 0
         self.s["plan"] = {"summary": data["summary"], "conventions": data["conventions"],
-                          "setup": self.cfg.project["setup"] or data["setup"],
+                          "setup": self.cfg.project["setup"] or data["setup"], "start": self.cfg.project["start"] or str(data.get("start") or "").strip(),
                           "verify": self.cfg.project["verify"] or data["verify"],
                           "lint": (self.cfg.project["lint"] or data.get("lint", "")) if self.cfg.checks["lint"] != "off" else "",
                           "coverage": self.cfg.project["coverage"] or data.get("coverage", ""), "talks": self.planned(data["talks"], names)}
@@ -1190,6 +1218,9 @@ class Orchestrator(Leads, Hiring, Mainline):
                 continue
             if kind == "rollback":
                 continue  # there is nothing to go back to yet
+            if kind == "pin":
+                self.point(text, by)
+                continue
             self.chat("you", text, by)
             who, leads, said = self.addressed(text)
             if who:
@@ -1207,10 +1238,10 @@ class Orchestrator(Leads, Hiring, Mainline):
 
     # ---- running tasks -------------------------------------------------------------------------
 
-    def chat(self, who: str, text: str, by: str = "", boss: str = LEAD) -> None:
+    def chat(self, who: str, text: str, by: str = "", boss: str = LEAD, **more) -> None:
         """Between you and an orchestrator. `boss` is which one, if there are several."""
         text, names = files.split(text)
-        extra = {"files": names} if names else {}
+        extra = {**more, **({"files": names} if names else {})}
         self.s["chat"].append({"t": time.time(), "who": who, "text": text, "by": by, **extra, **({"boss": boss} if boss != LEAD else {})})
         self.log("chat", f"{who}: {text}", by=by, boss=boss, **extra,
                  **({"tell": (notices.REPLY, f"The {self.called(boss)} answered")} if who == LEAD and self.several() else {}))
@@ -1222,9 +1253,10 @@ class Orchestrator(Leads, Hiring, Mainline):
     def pick(self, t: dict) -> str | None:
         """A model free to do this task now: the member's own, else a stand-in if that can't work.
         None if there isn't one, or the member is busy with another task."""
-        if any(self.task(tid)["owner"] == t["owner"] for tid in self.jobs):
+        group = (t.get("way") or {}).get("group")  # one agent shows several ways at the same time, each on another model
+        if any(o["owner"] == t["owner"] and not (group and (o.get("way") or {}).get("group") == group) for o in map(self.task, self.jobs)):
             return None
-        busy = [self.task(tid)["agent"] for tid in self.jobs]
+        busy = [o["agent"] for o in map(self.task, self.jobs) if o["status"] != "deciding"]
 
         def free(n):
             return busy.count(n) < self.room(n)
@@ -1246,8 +1278,8 @@ class Orchestrator(Leads, Hiring, Mainline):
 
     def start_ready(self, rest: dict[str, float]) -> None:
         """Start what can start. What the most work is waiting for goes first."""
-        talking = self.talks.busy()
-        for t in sorted(self.s["tasks"], key=lambda t: -rest.get(t["id"], 0)):
+        talking, most = self.talks.busy(), max(self.cfg.run["max_agents"], self.s["size"])
+        for t in sorted(self.s["tasks"], key=lambda t: (not t.get("pin"), -rest.get(t["id"], 0))):  # what the user has pointed at is waited for
             if t["status"] != "pending" or t["id"] in self.jobs or t["owner"] in talking:
                 continue
             deps = [self.task(d) for d in t["depends_on"]]
@@ -1258,7 +1290,8 @@ class Orchestrator(Leads, Hiring, Mainline):
                 continue
             if any(o["status"] in OPEN for o in map(self.task, t.get("after", ())) if o):
                 continue
-            if any(d["status"] != "done" for d in deps) or len(self.jobs) >= max(self.cfg.run["max_agents"], self.s["size"]) or self.waits(t):
+            working = sum(self.task(i)["status"] != "deciding" for i in self.jobs)  # the others only wait for the user
+            if any(d["status"] != "done" for d in deps) or working >= most + EXTRA * bool(t.get("pin")) or self.waits(t):
                 continue
             if all(self.lost(n) or n in t["tried"] for n in self.staff(self.led_by(self.member(t)))):
                 self.set(t, "failed", t["error"] or "no agent left that can take this")
@@ -1319,8 +1352,8 @@ class Orchestrator(Leads, Hiring, Mainline):
         self.set(t, "pending", reason)
 
     def others_open(self, t: dict) -> list[str]:
-        """Unfinished tasks that aren't themselves waiting for this one."""
-        waiting = {t["id"]}
+        """Unfinished tasks that aren't themselves waiting for this one, or for the user to pick one of them."""
+        waiting = {t["id"], *(o["id"] for o in self.s["tasks"] if choice(o))}
         while more := {o["id"] for o in self.s["tasks"] if o["status"] in OPEN and o["id"] not in waiting
                        and waiting & {*o["depends_on"], *o.get("after", ())}}:
             waiting |= more
@@ -1419,6 +1452,11 @@ class Orchestrator(Leads, Hiring, Mainline):
         if not t["started"]:
             self.message(self.boss(t), [t["owner"]], f"{t['title']}\n\n{t['prompt']}", tid)
         conflicts: list[str] = t.get("marks", [])
+        if (way := t.get("way") or {}).get("ready") and not way["picked"]:  # it was only waiting for the user when the run was stopped
+            if not (problem := await self.check(t, wt, branch, conflicts)):
+                return self.finish(t)
+            reason, detail, conflicts = problem
+            reply = t["fix"] = P.fix(reason, detail)
         if t.get("after") and t["started"]:  # it waited for the others, so give it what they made
             base = g.collapse(wt, branch, integ)
             conflicts = await self.to_the_end(g.catch_up, wt, branch, integ)
@@ -1476,7 +1514,7 @@ class Orchestrator(Leads, Hiring, Mainline):
             if reason not in WANTED:  # a change of mind isn't a failed attempt
                 t[count] += 1
                 t["sent"] = t.get("sent", 0) + (count == "revisions")
-            if t[count] > limit and not conflicts and not t.get("after") and (others := self.others_open(t)):
+            if t[count] > limit and not conflicts and not t.get("after") and not choice(t) and (others := self.others_open(t)):
                 # It may need something a teammate hasn't merged yet, whatever the plan said.
                 t["after"], t["revisions"], t["fix"] = others, 0, P.fix(reason, detail)
                 self.log("warn", f"still failing, so it waits for the others' work and tries again: {reason}", tid)
@@ -1484,7 +1522,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 return
             fixer = t.pop("fixer", "")
             other = next((m for m in self.heirs(t) if m["id"] == fixer and fixer != t["owner"]), None)
-            if (t[count] > limit or other) and t.get("handovers", 0) < self.cfg.run["max_handovers"]:
+            if (t[count] > limit or other) and not choice(t) and t.get("handovers", 0) < self.cfg.run["max_handovers"]:
                 await self.hand_over(t, reason, detail, other)
                 return
             if t[count] > limit:
@@ -1587,9 +1625,10 @@ class Orchestrator(Leads, Hiring, Mainline):
                 raise RunFailed(f"{f['path']} was replaced by a link or folder")
             g.put(wt, f["path"], f["content"])
 
-    async def design_tests(self, t: dict, wt: Path, base: str, verified: str, feedback: str = "") -> None:
+    async def design_tests(self, t: dict, wt: Path, base: str, verified: str, feedback: str = "", quick: bool = False) -> dict:
         """Have the orchestrator write tests for this work. It does that in the worktree, where it can also run them, and all that stays
-        of what it did there are the tests. Code always needs them. With `feedback` it corrects them, or the ones for other work."""
+        of what it did there are the tests. Code always needs them. With `feedback` it corrects them, or the ones for other work.
+        `quick` is for something small, where it gives its verdict in the same go. Returns what it said."""
         self.set(t, "testing")
         if command := (self.s["plan"] or {}).get("coverage"):
             verified += f"\n\nCoverage is measured with `{command}`. Put your tests where that runs them too."
@@ -1599,10 +1638,15 @@ class Orchestrator(Leads, Hiring, Mainline):
         stat, patch = g.diff(wt, base, mine)
         code = [f for f in g.changed(wt, base) if f not in mine and f not in taken and Path(f).suffix.lower() in CODE]
         previous = json.dumps({k: t["tests"][k] for k in ("cases", "paths", "command", "reason")}, indent=1) if t["tests"] else None
+        opened = quick and (t.get("look") or {"says": "-"})["says"] == ""
         try:
             for _ in range(3):
-                d = await self.think(P.design_tests(self.s["goal"], self.rules(), t["title"], t["prompt"],
-                                                    stat, patch, verified, feedback, previous, there), P.TESTS, wt, t["id"], hands=True)
+                with self.pictures(t["id"] if quick else "", wt, (t.get("look") or {}).get("before", "")) as shown:
+                    d = await self.think(P.glance(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, feedback, shown, opened) if quick else
+                                         P.design_tests(self.s["goal"], self.rules(), t["title"], t["prompt"], stat, patch, verified, feedback, previous, there),
+                                         P.GLANCE if quick else P.TESTS, wt, t["id"], hands=True)
+                if quick and d["verdict"] == "revise":
+                    return d
                 try:
                     listed = [(str(f["path"]), str(f.get("content") or "")) for f in d["files"]]
                     if folder := g.seen_from(wt, [n for n, _ in listed]):  # and it means the command from there too, unless that says otherwise
@@ -1623,7 +1667,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                         raise ValueError("there is no command to run the tests")
                     if files and not d["cases"]:
                         raise ValueError("the cases they cover aren't listed")
-                    if not files and code:
+                    if not files and code and not opened:  # a small change to what people see has been looked at
                         raise ValueError(f"there are none, but this work contains code ({', '.join(code[:5])}). Code is never "
                                          "merged untested. At the very least, test that it loads and does its main job")
                     if not files and not d["reason"].strip():
@@ -1639,7 +1683,8 @@ class Orchestrator(Leads, Hiring, Mainline):
             self.mend(t, fixed)
         if files is None:
             self.place_tests(t, wt)
-            return self.store.save()
+            self.store.save()
+            return d
         for name in set(mine) - {f["path"] for f in files}:
             (wt / name).unlink(missing_ok=True)
         path = self.tests_file(t)
@@ -1653,6 +1698,7 @@ class Orchestrator(Leads, Hiring, Mainline):
         n = len(t["tests"]["cases"])
         self.log("test", f"designed {n} test case{'s' * (n != 1)}" if files
                  else f"nothing to test: {d['reason']}", t["id"])
+        return d
 
     async def run_tests(self, t: dict, wt: Path) -> tuple[bool, str]:
         """Run a task's tests. Returns (passed, report for the orchestrator)."""
@@ -1685,8 +1731,9 @@ class Orchestrator(Leads, Hiring, Mainline):
             who = self.boss(t)
             unchanged = bool(t.get("seen")) and g.same(wt, t["seen"], t["tests"]["paths"])
             others = [p for p, o in sorted(self.all_tests(t).items()) if o["id"] != t["id"] and (wt / p).is_file()]
-            v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, report, self.s["team"], other, t.get("asked", ()), unchanged, others),
-                                 P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
+            with self.pictures(t["id"], wt, (t.get("look") or {}).get("before", "")) as shown:
+                v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, report, self.s["team"], other, t.get("asked", ()), unchanged, others, shown),
+                                     P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
             self.tell(who, v.get("tell"))
             self.decide(v.get("decisions"))
             if v["verdict"] == "approve" and ok:
@@ -1844,10 +1891,16 @@ class Orchestrator(Leads, Hiring, Mainline):
             if why is not None:
                 return "the check command failed", f"$ {t['verify']}\n{tail}" + (f"\n\nThe orchestrator has looked into it: {why}" if why else ""), []
 
+        problem, seen = await self.look_at(t, wt, base)
+        if problem:
+            return *problem, []
+        if choice(t) and (wants := await self.offer(t)):
+            return wants
         problem, notes = await self.inspect(t, wt, base)
         if problem:
             return *problem, []
-        if problem := await self.judge(t, wt, base, "\n\n".join(filter(None, [verified, notes])), lambda: g.collapse(wt, branch, integ)):
+        gate = self.glance if t.get("pin") and not t["tests"] else self.judge
+        if problem := await gate(t, wt, base, "\n\n".join(filter(None, [verified, seen, notes])), lambda: g.collapse(wt, branch, integ)):
             return *problem, []
 
         if no := await self.agree(t, wt, base):
@@ -1856,14 +1909,15 @@ class Orchestrator(Leads, Hiring, Mainline):
 
     # ---- steering and finishing ------------------------------------------------------------------
 
-    async def cancel(self, t: dict, why: str) -> None:
+    async def cancel(self, t: dict, why: str, quiet: bool = False) -> None:
         job = self.jobs.pop(t["id"], None)
         if job:
             job.cancel()
             await asyncio.gather(job, return_exceptions=True)
         if t["status"] in OPEN:  # it may have finished while we were cancelling
             self.set(t, "cancelled", why)
-            self.log("warn", f"cancelled: {why}", t["id"])
+            if not quiet:
+                self.log("warn", f"cancelled: {why}", t["id"])
             self.keep_partial(t)
 
     def addressed(self, text: str) -> tuple[list[dict], list[str], str]:
@@ -2085,6 +2139,8 @@ class Orchestrator(Leads, Hiring, Mainline):
                 job = asyncio.create_task(self.change_only(text, by))
             elif kind == "talk":
                 self.meet(text)
+            elif kind == "pin":
+                self.point(text, by)
             elif kind == "rollback":
                 job = asyncio.create_task(self.undo(text, by))
             if kind in ("message", "team", "only", "rollback"):
@@ -2105,6 +2161,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                     self.log("warn", "time is up: stopping open tasks and wrapping up with what's merged", tell=(notices.BAD, "Time is up"))
                     await asyncio.gather(*(self.cancel(t, "out of time") for t in open_tasks))
                 self.mind_requests()
+                self.mind_ways()
                 return
             if self.over_budget():
                 if not self.warned_cost:
@@ -2117,6 +2174,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 self.launch()
                 self.pace()
             self.mind_requests()
+            self.mind_ways()
             if not self.jobs and not self.side and self.inbox.empty() and not any(
                     t["status"] in OPEN for t in self.s["tasks"]):
                 return
@@ -2170,7 +2228,8 @@ class Orchestrator(Leads, Hiring, Mainline):
             report.append(f"Linters: `{plan['lint']}` {'passed' if ok else f'found something. This alone does not stop it from landing:{chr(10)}{tail[-2500:]}'}")
         enough, covered = await self.coverage(wt)
         good &= enough
-        report += filter(None, [covered, (await self.vulnerable(wt, self.s["base_sha"]))[0]])
+        report += filter(None, [covered, (await self.vulnerable(wt, self.s["base_sha"]))[0], await self.open_result(wt)])
+        g.scrub(wt)
         return good, "\n\n".join(report) or "Nothing could be run."
 
     def went(self) -> str:
@@ -2296,9 +2355,12 @@ class Orchestrator(Leads, Hiring, Mainline):
                         self.clear(self.integ_wt)
                         return g.delete_branch(self.root, s["integ"])
                 await self.approval()
+                agreed(self.root, s["plan"])
             s["status"] = "running"
             self.store.save()
-            fresh = not any(t["started"] for t in s["tasks"]) and not s["talks"]
+            while s["pins"]:
+                self.pinned(s["pins"].pop(0))
+            fresh = not any(t["started"] for t in s["tasks"]) and not s["talks"] and not s.get("quick")
             led = self.several() and bool(self.head())
             if fresh and self.memory.runs:
                 self.brief_everyone(P.briefed(self.story()))
@@ -2325,6 +2387,7 @@ class Orchestrator(Leads, Hiring, Mainline):
                 job.cancel()
             await asyncio.gather(*self.jobs.values(), *self.side, return_exceptions=True)
             self.jobs.clear()
+            await asyncio.to_thread(self.eyes.close)
             for t in s["tasks"]:
                 if t["status"] in OPEN:
                     enter(t, "pending")
@@ -2365,16 +2428,25 @@ class Orchestrator(Leads, Hiring, Mainline):
         while True:
             await self.work()
             merged = [t for t in s["tasks"] if t["status"] == "done"]
+            if not merged and s.get("quick") and all(t["status"] == "cancelled" for t in s["tasks"]):  # they changed their mind, or liked none of the ways
+                return self.nothing_changed()
             if not merged:
                 raise RunFailed("no task finished, so there is nothing to land")
             unfinished = [t["id"] for t in s["tasks"] if t["status"] != "done"]
             try:
-                await self.document()
+                small = self.only_pins()
+                if not small:
+                    await self.unless_pointed(self.document())
                 self.log("step", "testing the combined result")
-                ok, verified = await self.combined_check()
+                ok, verified = await self.unless_pointed(self.combined_check())
                 verified, since = f"{since}\n\n{verified}" if since else verified, ""
                 cut_short = self.out_of_time() or self.over_budget()
-                if ok and (used := await self.quality(verified)):  # what fails its tests goes back anyway
+                if small and ok and not cut_short:  # each of them was looked at and decided on, on top of everything else
+                    if not self.inbox.empty() or self.side:
+                        continue
+                    s["result"], complete = self.what_changed(), True
+                    break
+                if ok and not small and (used := await self.unless_pointed(self.quality(verified))):  # what fails its tests goes back anyway
                     verified += f"\n\n{used}"
                 left = 0 if cut_short else self.cfg.run["max_rounds"] - s["round"]
                 said, unready = await self.reports(verified) if self.several() and not cut_short else ("", {})
@@ -2387,11 +2459,12 @@ class Orchestrator(Leads, Hiring, Mainline):
                     schema = P.asking(schema)
                 stuck = ""
                 while True:
-                    d = await self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
-                                                 self.models(),
-                                                 verified, self.clock(), left, self.s["size"],
-                                                 "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, self.followed(), stuck),
-                                         P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt)
+                    with self.pictures(WHOLE, self.integ_wt) as shown:
+                        d = await self.unless_pointed(self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
+                                                     self.models(),
+                                                     verified + P.shown(shown, True), self.clock(), left, self.s["size"],
+                                                     "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, self.followed(), stuck),
+                                             P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt))
                     mend, todo = not ok and not cut_short and test_fixes < TEST_FIXES, bool(d.get("tasks") or d.get("tell")) and left > 0
                     fix_tests = d["fix_tests"].strip() if mend and self.all_tests({}) else ""
                     check = d.get("fix_check", "").strip() if mend and s["plan"]["verify"] and not self.cfg.project["verify"] else ""
@@ -2402,6 +2475,9 @@ class Orchestrator(Leads, Hiring, Mainline):
                         break
                     stuck = P.stuck(d, ok, left > 0, mend, hands)
                     self.log("step", "nothing would come of that answer, so it's asked once more")
+            except Pointed:
+                self.log("step", "you want something changed, so the last checks come after that")
+                continue
             except RunFailed as e:
                 self.log("warn", f"not approved, because the final check could not run: {e}")
                 complete = False
@@ -2486,6 +2562,12 @@ class Orchestrator(Leads, Hiring, Mainline):
                 await asyncio.to_thread(health.from_run, self.root, s)
             except (OSError, g.GitError, KeyError, TypeError) as e:
                 self.log("warn", f"how the project is doing wasn't written down: {e}")
+
+    def nothing_changed(self) -> None:
+        self.s.update(status="done", result="Nothing was changed.")
+        self.log("result", self.s["result"])
+        self.clear(self.integ_wt)
+        g.delete_branch(self.root, self.s["integ"])
 
     def pulls_on(self) -> bool:
         return settings(self.root).get("pull_requests") is True and not self.s.get("simulated")

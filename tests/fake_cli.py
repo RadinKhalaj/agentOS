@@ -89,9 +89,10 @@ else:
     print("Warning: some banner")
     emit(type="init", session_id=session)
 
-data, text = None, "handoff: did it"
+note = fake / "note.txt"  # what a worker says at the end, if a test wants something else
+data, text = None, note.read_text(encoding="utf-8") if note.exists() else "handoff: did it"
 if schema:
-    kind = next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"), ("part", "ready"),
+    kind = "glance" if {"verdict", "cases"} <= {*schema["required"]} else next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"), ("part", "ready"),
                                       ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"), ("start", "start"), ("kit", "tagline"), ("permit", "requests"),
                                       ("check", "instead"), ("mend", "commands"), ("fit", "chances"), ("deck", "slides"), ("walk", "scenes"), ("grill", "improve"))
                 if key in schema["required"])

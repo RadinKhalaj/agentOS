@@ -110,7 +110,8 @@ class Sandbox:
                 # Packages built for this computer don't work in Linux, and the other way round.
                 *([] if os.name == "posix" and os.uname().sysname == "Linux" else [f"{key}-modules:/work/node_modules"])]
 
-    def argv(self, cmd: str, wt: Path, name: str) -> list[str]:
+    def argv(self, cmd: str, wt: Path, name: str, env: dict | None = None, ports=()) -> list[str]:
+        """`ports` are those that can be reached from this computer, and only from there."""
         podman = Path(self.exe).stem == "podman"
         # As the user, so files it makes are theirs, and never with more rights than needed.
         user = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "1000:1000"
@@ -127,6 +128,7 @@ class Sandbox:
         if self.memory:
             argv += ["--memory", self.memory]
         argv += _proxy("-e") if self.network else ["--network", "none"]
+        argv += [x for k, v in (env or {}).items() for x in ("-e", f"{k}={v}")] + [x for p in ports if self.network for x in ("-p", f"127.0.0.1:{p}:{p}")]
         return [*argv, self.image, "/bin/sh", "-c", f"( {cmd}\n) 2>&1"]
 
     async def run(self, cmd: str, wt: Path, timeout: float = 600) -> tuple[bool, str]:

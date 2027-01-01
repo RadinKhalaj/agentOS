@@ -34,7 +34,7 @@ from .lend import Lender, Link, Refused
 from .memory import Memory, Record
 from .hiring import requests
 from .leads import AUTO, MOST, NOBODY, active, arrange, called, choose, everyone, find_lead, head, linked, listed, on_model, own_effort, runs_at
-from .orchestrator import LEAD, YOU, Orchestrator, Store, edit_team, go_on, latest_run, new_state, ready_to_resume, runs_dir, talked, unfinished
+from .orchestrator import LEAD, YOU, Orchestrator, Store, edit_team, go_on, latest_run, new_state, point_at, ready_to_resume, runs_dir, talked, unfinished
 from .prompts import span
 from .server import Dashboard
 
@@ -189,11 +189,11 @@ def print_plan(s: dict) -> None:
             print(paint(f"                 check: {plain(t['verify'])}", "dim"))
     for talk in plan.get("talks", []):
         print(f"  {paint('first', 'bold')}  {', '.join(talk['members'])} talk about: {plain(talk['topic'])}")
-    for key in ("setup", "verify"):
-        if plan[key]:
+    for key in ("setup", "start", "verify"):
+        if plan.get(key):
             print(paint(f"  project {key}: {plain(plan[key])}", "dim"))
     print("\nEnter " + paint("y", "bold") + " to start, " + paint("n", "bold") +
-          " to quit, or say what to change. The check commands above run on this machine.\n", flush=True)
+          " to quit, or say what to change. The commands above run on this machine.\n", flush=True)
 
 
 def read_lines(loop, on_line) -> None:
@@ -313,7 +313,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             while True:
                 kind, text, by = await coming(inbox, heard) if not goal else ("message", goal, "")
                 goal = ""
-                if kind == "message":
+                if kind in ("message", "pin"):
                     heard()
                     break
                 if kind == "lead" and text in lobby["leaders"]:
@@ -372,8 +372,10 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                         print(paint(f"The team wasn't changed: {err}", "yellow"))
             dash.send = None  # until the run is ready to listen
             ensure_idle(root)
-            state = fresh(root, text, args, lobby)
+            state = fresh(root, text if kind == "message" else "", args, lobby)
             state["by"] = by  # whose idea it was, if a teammate wrote it
+            if kind == "pin":
+                point_at(root, state, text, cfg, by)
             if last:
                 go_on(state, stands(last))
             now = Store(runs_dir(root) / state["id"], state)
@@ -2112,13 +2114,15 @@ def cmd_clean(args) -> int:
     ensure_idle(root)
     home = g.worktree_home(root, "x").parent
     branches = g.out(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/agentos/").splitlines()
-    trees = sorted(p for p in home.glob("*/*") if p.is_dir())
+    trees = sorted(p for p in home.glob("*/*") if p.is_dir() and not p.name.startswith("running"))  # those only have notes in them
     sent = sorted(p for p in (root / files.PLACE).glob("*") if p.is_file())
-    if not branches and not trees and not sent:
+    drawn = [p for n in ("sketches", "product") if (p := root / ".agentos" / n).is_dir()]
+    if not branches and not trees and not sent and not drawn:
         print("nothing to clean")
         return 0
-    print("This deletes agent branches and worktrees, including any work that hasn't landed" + (", and the copies of files you attached:" if sent else ":"))
-    for item in [*branches, *map(str, trees), *map(str, sent)]:
+    more = [x for x, there in (("the copies of files you attached", sent), ("sketches and pictures of the product", drawn)) if there]
+    print("This deletes agent branches and worktrees, including any work that hasn't landed" + "".join(f", and {x}" for x in more) + ":")
+    for item in [*branches, *map(str, [*trees, *sent, *drawn])]:
         print(f"  {item}")
     if not args.yes and input("Delete them? [y/N] ").strip().lower() != "y":
         return 1
@@ -2129,6 +2133,8 @@ def cmd_clean(args) -> int:
     shutil.rmtree(home, ignore_errors=True)
     for p in sent:
         p.unlink(missing_ok=True)
+    for p in drawn:
+        shutil.rmtree(p, ignore_errors=True)
     return 0
 
 

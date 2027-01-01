@@ -26,6 +26,8 @@ LATE = f"nothing comes within {LOAD} seconds"
 QUIET = 0.6  # without any request going on, a page counts as finished
 DESK, PHONE = (1500, 1000), (390, 844)
 HOME = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+WHY = {"net::ERR_ABORTED": "the browser gets nothing it could show, or a download", "net::ERR_CONNECTION_REFUSED": "nothing answers there any more", "net::ERR_EMPTY_RESPONSE": "the answer is empty",
+       "net::ERR_TOO_MANY_REDIRECTS": "it sends the browser round in circles", "net::ERR_INTERNET_DISCONNECTED": "it goes to a page on the internet", "net::ERR_SSL_PROTOCOL_ERROR": "it goes to https, which nothing there speaks"}
 
 
 class NoPicture(Exception):
@@ -109,8 +111,8 @@ class _Socket:
 class Viewer:
     """Blocks while it works, so it belongs in a thread. Closing it from another one ends whatever it is doing."""
 
-    def __init__(self, exe: str, *flags: str):
-        self.exe, self.flags = exe, flags
+    def __init__(self, exe: str, *flags: str, notes: Path | None = None):
+        self.exe, self.flags, self.notes = exe, flags, notes
         self.home = tempfile.mkdtemp(prefix="agentos-viewer-")
         self.line = self.proc = self.group = None
         self.n, self.closed = 0, False
@@ -130,7 +132,7 @@ class Viewer:
                  "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                  *self.flags, *os.environ.get("AGENTOS_BROWSER_FLAGS", "").split(), "about:blank"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **system.Group.SPAWN)
-            self.group = system.Group(self.proc.pid)
+            self.group = system.Group(self.proc.pid, self.notes)
             if self.closed:  # meanwhile
                 raise NoPicture("the browser stopped")
             port = self._port()

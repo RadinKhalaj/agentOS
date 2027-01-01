@@ -23,17 +23,16 @@ from . import pulls, system
 from .adapters import _screen, _spawn, run_shell, secrets
 from .coach import Trouble, newest, whole
 from .config import Config
+from .eyes import small
 from .health import BAD, GOOD, UNKNOWN, WARN, item
 from .orchestrator import new_run_id
 from .share import Tunnel
-from .viewer import HOME, LATE, PHONE, NoPicture, Viewer
+from .viewer import HOME, LATE, PHONE, WHY, NoPicture, Viewer
 
 SETUP, WAIT, PLAY = 1200, 120, 180  # seconds for setting it up, until it answers, and for something that just runs
 STRAY = 8  # seconds before we believe an address it prints that isn't the one we were told
 SLOW = 5
 UNNAMED = re.compile(r"(?i)^(vite( app)?( ?\+ ?\w+)*|react app|create next app|webpack app|parcel sandbox|new tab|document|untitled.*|svelte app|nuxt|astro|my app|)$")
-WHY = {"net::ERR_ABORTED": "the browser gets nothing it could show, or a download", "net::ERR_CONNECTION_REFUSED": "nothing answers there any more", "net::ERR_EMPTY_RESPONSE": "the answer is empty",
-       "net::ERR_TOO_MANY_REDIRECTS": "it sends the browser round in circles", "net::ERR_INTERNET_DISCONNECTED": "it goes to a page on the internet", "net::ERR_SSL_PROTOCOL_ERROR": "it goes to https, which nothing there speaks"}
 SAFE = "refs/agentos/safe"  # keeps the last version that went well, so that git doesn't tidy it away
 EXAMPLE = re.compile(r"(?i)(^|/)(\.?env[._-]?(example|sample|template|dist)|(example|sample)\.env)$")
 
@@ -229,7 +228,7 @@ async def visit(st: Stage, folder: Path, shots: list) -> None:
             return  # it isn't any better on a phone
         st.say("looking at it on a phone")
         r = await look("phone", pages[0], "On a phone", size=PHONE)
-        why = f"can't be opened: {WHY.get(r['why'], r['why'])}" if r["why"] else "stays empty" if r["blank"] else "isn't made for phones, so everything is tiny" if not r["fits"] else f"is {r['wide']} pixels wider than the screen" if r["wide"] > 2 else ""
+        why = f"can't be opened: {WHY.get(r['why'], r['why'])}" if r["why"] else "stays empty" if r["blank"] else small(r)
         st.step("phone", "On a phone", WARN if why else GOOD, why or "fits", "" if not why else "Judges often open the link on their phone.", why and f"Opened on a phone (390 pixels wide), {pages[0]['path']} {why}. Make it work there.")
         if outside:
             st.say("trying it without internet")
