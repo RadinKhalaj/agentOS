@@ -2291,7 +2291,7 @@ def main() -> None:
 
     def racing(sp):
         sp.add_argument("--race", nargs="?", const="", metavar="HOW",
-                        help="no plan: several models each build the whole first version at the same time, you take one, and the team goes on from there. How many (1 to 3), or which, e.g. opus,astra")
+                        help="no plan: several models each build all of it at the same time, you take one, and the team goes on from there. How many (1 to 3), or which, e.g. opus,astra")
 
     def running(sp):
         leading(sp, ". Several with commas, e.g. opus,astra: the first one plans")

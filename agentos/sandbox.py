@@ -131,8 +131,9 @@ class Sandbox:
         argv += [x for k, v in (env or {}).items() for x in ("-e", f"{k}={v}")] + [x for p in ports if self.network for x in ("-p", f"127.0.0.1:{p}:{p}")]
         return [*argv, self.image, "/bin/sh", "-c", f"( {cmd}\n) 2>&1"]
 
-    async def run(self, cmd: str, wt: Path, timeout: float = 600) -> tuple[bool, str]:
-        """Run a command in a checkout. Returns (passed, tail of output)."""
+    async def run(self, cmd: str, wt: Path, timeout: float = 600, setup: bool = False) -> tuple[bool, str]:
+        """Run a command in a checkout. Returns (passed, tail of output). With CI set, tests that wait for the next change end by themselves, but some package managers don't install anything new."""
+        cmd = f"{'unset CI' if setup else 'export CI=1'}\n{cmd}"
         if not await self.ready():
             return await run_shell(cmd, wt, timeout)
         name, out, code = f"agentos-{self.run_id}-{secrets.token_hex(4)}", [], None

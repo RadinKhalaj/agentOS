@@ -22,6 +22,7 @@ from . import gitops as g
 from . import prompts as P
 from .faults import RunFailed
 from .hiring import requests
+from .place import head_start, know
 from .talks import OPEN
 
 UNDONE = "undone: the project went back to an earlier version"
@@ -183,6 +184,8 @@ class Mainline:
 
     def merged(self, t: dict, sha: str, onto: str) -> None:
         """Write down the new version, and how it did."""
+        if how := self.own_way(t):  # the product is a different one from now on, so it's started differently
+            know(self.root, start=how["start"], setup=how["setup"], t=time.time())
         what = self.adds(t, g.touched(self.integ_wt, onto, sha)) if t.get("sha") else ""
         if not what:
             t["onto"] = onto
@@ -357,11 +360,13 @@ class Mainline:
                     self.clear(wt)
             return self.s["clean"][what]
 
-    async def copy(self, wt: Path, at: str = "") -> None:
-        """A fresh checkout of the merged project, with nothing left over from earlier work, set up like on a new computer. `at` is for an earlier version of it."""
+    async def copy(self, wt: Path, at: str = "", new: bool = False) -> None:
+        """A fresh checkout of the merged project, with nothing left over from earlier work. `at` is for an earlier version of it. `new`: set up like on a computer that has nothing of it yet."""
         self.clear(wt)
         g.add_copy(self.root, wt, at or self.s["integ"])
         g.copy_files(self.root, wt, self.cfg.project["copy"])
+        if not new and self.s["plan"]["setup"]:
+            await self.to_the_end(head_start, self.root, wt, self.s["plan"]["setup"], self.box)
         await self.install(wt)
 
     async def inspect(self, t: dict, wt: Path, base: str) -> tuple[tuple[str, str] | None, str]:

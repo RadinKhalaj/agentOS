@@ -172,7 +172,7 @@ async def check(root: Path, cfg: Config, log=lambda text: None) -> dict:
         ready = True
         if run["setup"] and not blocked and (run["verify"] or run["lint"] or run["coverage"]):
             log(f"setting up a copy: {run['setup']}")
-            ready, tail = await box.run(run["setup"], wt)
+            ready, tail = await box.run(run["setup"], wt, setup=True)
             if not ready:
                 items.append(item("setup", "Setup", BAD, f"`{run['setup']}` fails", tail, f"`{run['setup']}` fails in a fresh checkout. Make it work.\n\n{tail[-1500:]}"))
         for kind, title, command in (("tests", "Tests", run["verify"]), ("lint", "Linters", run["lint"] if cfg.checks["lint"] != "off" else "")):

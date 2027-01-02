@@ -21,7 +21,7 @@ from . import gitops as g
 from . import hackathon as H
 from . import pulls, running, system
 from .adapters import _screen, _spawn, run_shell, secrets
-from .coach import Trouble, newest, whole
+from .coach import Trouble, newest
 from .config import Config
 from .eyes import small
 from .health import BAD, GOOD, UNKNOWN, WARN, item
@@ -82,7 +82,7 @@ class Stage:
 
     async def build(self) -> None:
         self.say("taking a fresh copy")
-        await whole(g.add_copy, self.root, self.wt, self.sha)
+        await system.whole(g.add_copy, self.root, self.wt, self.sha)
         if not g.out(self.wt, "ls-files"):
             raise Trouble("there is nothing to start yet. Build something first")
         lent = [n for n in self.cfg.project["copy"] if (self.root / n).is_file() and not (self.wt / n).exists()]

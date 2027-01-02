@@ -82,7 +82,8 @@ def where(root: Path) -> str:
 def _push(root: Path, sha: str, branch: str) -> str:
     """Empty if it worked, else why not."""
     try:
-        p = subprocess.run(["git", "push", "origin", f"{sha}:refs/heads/{branch}"], cwd=root, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, env=_env(), timeout=900)
+        p = g.patiently(lambda: subprocess.run(["git", "push", "origin", f"{sha}:refs/heads/{branch}"], cwd=root, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                                               env=_env(), timeout=900))
     except subprocess.TimeoutExpired:
         return "git push took too long"
     return "" if p.returncode == 0 else re.sub(r"://[^/@\s]+@", "://", (p.stderr or p.stdout).strip())[-600:]

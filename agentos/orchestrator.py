@@ -29,7 +29,7 @@ from .mainline import OUT, WANTED, Mainline, enter, listing, there
 from .memory import Memory, Record, learned, merge, tidy
 from .pins import EXTRA, Pins, Pointed, choice
 from .pins import tidy as pin_of, what as pinpoint
-from .place import agreed
+from .place import agreed, head_start
 from .race import Race
 from .race import tidy as entry_of
 from .sandbox import Sandbox, SandboxError, sweep
@@ -914,7 +914,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins, Race):
         # HEAD is what was tested, unless files were lying around that aren't in it.
         sha, tree, loose = await asyncio.to_thread(g.where, wt)
         start = time.time()
-        ok, tail = await self.box.run(cmd, wt)
+        ok, tail = await self.box.run(cmd, wt, setup=what == "setup")
         if what != "setup":
             self.s["checks"].append({"t": round(start, 1), "what": what, "task": task, "command": cmd, "sha": sha, "tree": tree, "loose": loose,
                                      "ok": ok, "seconds": round(time.time() - start, 1), "container": self.box.image if self.box.exe else ""})
@@ -1427,8 +1427,9 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins, Race):
     async def prepare(self, wt: Path, branch: str, start: str, task: str = "") -> None:
         if g.add_worktree(self.root, wt, branch, start):
             g.copy_files(self.root, wt, self.cfg.project["copy"])
-            if self.s["plan"] and self.s["plan"]["setup"]:
-                ok, tail = await self.sh(self.s["plan"]["setup"], wt, "setup")
+            if self.s["plan"] and (setup := self.s["plan"]["setup"]):
+                await self.to_the_end(head_start, self.root, wt, setup, self.box)
+                ok, tail = await self.sh(setup, wt, "setup")
                 if not ok:  # expected before the scaffold exists
                     self.log("warn", f"setup command failed, carrying on: {tail[-300:]}", task)
 
@@ -2442,7 +2443,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins, Race):
         """Everything we can run against the merged result: the project's own check, every task's
         tests again, and tests of how the pieces work together."""
         plan, wt, merged = self.s["plan"], self.home / "_check", [t for t in self.s["tasks"] if there(t)]
-        await self.copy(wt)  # so it can't pass on something that only happens to lie around here
+        await self.copy(wt, new=True)  # so it can't pass on something that only happens to lie around here
         bare = [t["title"] for t in merged if t.get("sha") and not t["tests"]]  # it was stopped before it had any
         good, report = not bare, [f"These parts are in the product, but nobody has tested them, so it can't land like this: {', '.join(bare)}"] if bare else []
         commands = {plan["verify"]: "Project check"} if plan["verify"] else {}

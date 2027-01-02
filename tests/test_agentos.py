@@ -2845,6 +2845,29 @@ class GitTests(Base):
         self.assertEqual(self.git("log", "-1", "--format=%B"), want)
         self.assertEqual(g.clean_message(msg), want)
 
+    def test_settings_that_are_just_being_written(self):
+        """On Windows nobody can read a file in the moment another program replaces it, and git gives up if that's its settings. So it's asked again, but only then."""
+        g.ensure_commit(self.root)
+        head, real, asked = g.out(self.root, "rev-parse", "HEAD"), subprocess.run, []
+        busy, other = ("warning: unable to access 'D:/x/.git/config': Permission denied\nfatal: unknown error occurred while reading the configuration files\n",
+                       "error: unable to unlink old 'a.txt': Permission denied\n")
+
+        def run(args, **kw):
+            asked.append(args)
+            if len(asked) > fails:
+                return real(args, **kw)
+            return subprocess.CompletedProcess(args, 128, *(("", said) if kw.get("encoding") else (b"", said.encode())))
+        with mock.patch.object(g.subprocess, "run", run), mock.patch.object(g.time, "sleep"):
+            for fails, said, ok in ((0, busy, True), (2, busy, True), (99, busy, False), (1, other, False)):
+                for ask in (lambda: g.out(self.root, "rev-parse", "HEAD"), lambda: lend._git(self.root, "rev-parse", "HEAD").decode().strip()):
+                    asked.clear()
+                    if ok:
+                        self.assertEqual((ask(), len(asked)), (head, fails + 1))
+                    else:
+                        with self.assertRaisesRegex(g.GitError, said.splitlines()[-1][:20]):
+                            ask()
+                        self.assertEqual(len(asked), 5 if said is busy else 1)
+
     def test_existing_hook_is_left_alone(self):
         path = self.root / ".git/hooks/commit-msg"
         path.parent.mkdir(exist_ok=True)
@@ -3225,6 +3248,21 @@ class MainlineTests(Base):
 
     def said(self, kind):
         return [e["text"] for e in self.store.events if e["kind"] == kind]
+
+    def test_who_begins_with_what_is_installed(self):
+        """Everyone who works on it, so that nobody waits for npm. The last check of everything starts with nothing, like on a new computer."""
+        for name in ("package.json", "package-lock.json"):
+            (self.root / name).write_text("{}")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        parts, seen = g.worktree_home(self.root, "live") / "main" / "node_modules", self.tmp / "seen"
+        (parts / "express").mkdir(parents=True)
+        (parts / ".package-lock.json").write_text("{}")
+        parts.parent.with_suffix(".setup").write_text("x")
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"), setup=f"""echo "$(basename "$PWD"):$(ls node_modules)" >> '{seen.as_posix()}' # npm install""")],
+                     tests=[tests(f"tests/{x}.sh", "test -f a.txt || test -f b.txt", f"sh tests/{x}.sh") for x in "abc"])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], sorted(set(seen.read_text().split()))), ("done", ["_check:", "_seams:express", "a:express", "b:express"]), s["error"])
 
     LATER = "for i in $(seq 400); do [ -f $FAKE/merged ] && break; sleep 0.1; done; "  # start of a task that is done after another one is merged
 
@@ -4204,7 +4242,7 @@ class CommandLineTests(Base):
         self.assertEqual(code, 0, out)
         for says in ("2 builders each make the whole first version at the same time, on opus and sonnet", "done: 2/2 tasks merged", "landed on main"):
             self.assertIn(says, out)
-        self.assertEqual(sum(c["prompt"].startswith(P.race("", "", "", "", 0, 1, "", False)[:60]) for c in self.calls()), 2)
+        self.assertEqual(sum(c["prompt"].startswith("You build the whole first version of a product") for c in self.calls()), 2)
         code, out = self.run_cli("run", "--yes", "--no-open", "--race", "4", "x")
         self.assertEqual((code, "there can be 1 to 3 versions at the same time" in out), (1, True), out)
 
@@ -5495,6 +5533,16 @@ class SandboxTests(Base):
                 asyncio.run(strict.run("touch ran", self.root))
         self.assertFalse((self.root / "ran").exists())
 
+    def test_commands_that_would_wait(self):
+        """Some test runners wait for the next change unless CI is set. With it, some package managers refuse to install what is new."""
+        seen = lambda setup: asyncio.run(sandbox.Sandbox({**self.settings, "containers": "off"}, "r").run("echo ${CI-none}", self.root, setup=setup))
+        for before in ({}, {"CI": "true"}):
+            with mock.patch.dict(os.environ, before):
+                self.assertEqual((seen(False), seen(True)), ((True, "1"), (True, "none")))
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), setup='echo "setup ${CI-none}" >> "$FAKE/ci"', verify='echo "check ${CI-none}" >> "$FAKE/ci"')])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], {*(self.fake / "ci").read_text().splitlines()}), ("done", {"setup none", "check 1"}), s["error"])
+
     def test_a_run_that_must_be_contained_stops_without_an_engine(self):
         orch = self.make()
         orch.box = sandbox.Sandbox({**self.settings, "containers": "always"}, "r")
@@ -5514,6 +5562,7 @@ class SandboxTests(Base):
             async def sh(cmd, timeout=60):
                 return await box.run(cmd, wt, timeout)
             self.assertEqual((await sh("echo made > file; cat file"))[1].strip(), "made")
+            self.assertEqual(((await sh("echo ${CI-none}"))[1].strip(), (await box.run("echo ${CI-none}", wt, 60, setup=True))[1].strip()), ("1", "none"))
             self.assertEqual((wt / "file").read_text(), "made\n")
             if hasattr(os, "getuid"):
                 self.assertEqual((wt / "file").stat().st_uid, os.getuid())
@@ -6247,7 +6296,7 @@ class ProjectTests(Base):
         self.assertEqual((s["status"], (self.root / "b.txt").exists(), (self.root / "ARCHITECTURE.md").exists(), len(self.prompts("Write down how it is built"))), ("done", True, False, 1))
 
     def test_a_version_nothing_ran_on_is_not_called_broken(self):
-        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], docs=[{"text": "# How it works"}], tests=[NO_TESTS, NO_TESTS, tests("t.sh", "true")])
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], docs=[{"text": "# How it works"}], tests=[*only("A", NO_TESTS), *only("B", NO_TESTS), tests("t.sh", "true")])
         s = self.go(self.make(docs="auto"))
         self.assertEqual([(c["title"][:3], c["good"]) for c in s["commits"][2:]], [("How", None), ("Tes", True)], s["error"])
         graph = lambda: subprocess.run([sys.executable, "-m", "agentos", "graph"], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL).stdout
@@ -7826,9 +7875,30 @@ class RunningTests(Base):
     def test_it_says_that_it_is_somewhere_else(self):
         other = free_port()
         self.files(index_DOT_html=page("Hi"), port=f"{other}\n")
-        with mock.patch.object(running, "STRAY", 0):
-            came, run, at, *_ = self.go(f"read -r P < port; printf '\\033[32mLocal:\\033[39m http://localhost:\\033[1m%s\\033[22m/\\n' $P; {serving(self.tmp, '$P')}")
-        self.assertEqual((came, at, run.named), (True, ("127.0.0.1", other, False), []))
+        for says, stray in (("\\033[32mLocal:\\033[39m http://localhost:\\033[1m%s\\033[22m/", 600), ("Look at http://localhost:%s/", 0)):  # the first one is clear enough
+            with mock.patch.object(running, "STRAY", stray):
+                came, run, at, *_ = self.go(f"read -r P < port; printf '{says}\\n' $P; {serving(self.tmp, '$P')}")
+            self.assertEqual((came, at, run.named), (True, ("127.0.0.1", other, False), []), says)
+
+    def test_when_an_address_that_it_prints_counts(self):
+        """As soon as there is a page at one that it calls its own, if nothing better comes up within a second. Any other one can be anyone's."""
+        its, other, page_, api = "  \u279c  Local:   http://localhost:5173/", "API: http://localhost:5173", (200, True), (404, False)
+        for out, steps, ports in ((its, [(0.5, {5173: page_}), (1.4, {5173: page_}), (1.6, {5173: page_})], [0, 0, 5173]), (its, [(0.5, {5173: page_}), (0.9, {5173: page_, 31000: page_})], [0, 31000]),
+                                  (its, [(0.5, {5173: api}), (3, {5173: api}), (6.1, {5173: api}), (12.2, {5173: api})], [0, 0, 0, 5173]), (its, [(0.5, {31000: api}), (0.6, {31000: api, 5173: page_})], [0, 5173]),
+                                  (its, [(0.5, {5173: api}), (3, {5173: page_}), (3.9, {5173: page_}), (4.1, {5173: page_})], [0, 0, 0, 5173]), (other, [(0.5, {5173: page_}), (5.9, {5173: page_}), (6.1, {5173: page_})], [0, 0, 5173])):
+            run, got = running.Running("npm run dev", self.root), []
+            run.port, run.out = 31000, [out]
+            for now, up in steps:
+                with (mock.patch.object(running, "listening", lambda port, wait=1: "127.0.0.1" if port in up else ""), mock.patch.object(running, "visit", lambda host, port, tls: up[port]),
+                      mock.patch.object(running.time, "time", return_value=now)):
+                    got.append((run._find() or ("", 0))[1])
+            self.assertEqual(got, ports, (out, steps))
+        for line, port in {"   - Local:        http://localhost:3000": 3000, "\u2503 Local    http://localhost:4321/": 4321, "  Local URL: http://localhost:8501": 8501, "<i> Loopback: http://localhost:8080/, http://[::1]:8080/": 8080,
+                           " * Running on http://127.0.0.1:5000": 5000, "INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)": 8000, "* Running on local URL:  http://127.0.0.1:7860": 7860,
+                           "Server listening at: http://localhost:4000": 4000, "Starting development server at http://127.0.0.1:8000/": 8000, "API: http://localhost:4000": 0, "Starting proxy to http://localhost:8000": 0,
+                           "Studio is up on http://localhost:5555": 0, "waiting for http://localhost:3001": 0, "started\nsee it at http://localhost:1234": 0, "Running on http://192.168.0.7:3000": 0}.items():
+            run.out = line.splitlines()
+            self.assertEqual(run.printed(own=True), [(port, False)] if port else [], line)
 
     def test_a_port_in_the_command(self):
         """Who logs in with another service needs the same address every time, and not every tool says where it is."""
@@ -8288,7 +8358,7 @@ class PlaceTests(Base):
         async def main():
             shown = front.Front()
             try:
-                why = await self.place.serve({"start": start, "setup": setup, "ok": True}, shown, box or types.SimpleNamespace(exe="", network=True, image="", run=run_shell), **more)
+                why = await self.place.serve({"start": start, "setup": setup, "ok": True}, shown, box or sandbox.Sandbox({**SandboxTests.settings, "containers": "off"}, "r"), **more)
                 return why, await asyncio.to_thread(fetch, shown.url + "/") if not why else None
             finally:
                 await self.place.stop()
@@ -8317,6 +8387,125 @@ class PlaceTests(Base):
         self.assertEqual((why, self.place.log), ("`echo Boom; exit 1` ends right away", "Boom"))
         self.assertRegex(self.serve("echo here; sleep 60", wait=0.5)[0], r"^`echo here; sleep 60` runs, but nothing answers at the port it was given \(\d+, in \$PORT\)$")
         self.assertIn("without a network", self.serve("npm start", box=types.SimpleNamespace(exe="docker", network=False, image="x"))[0])
+
+    PARTS = ("a/index.js", "a/node_modules/b/index.js", "@c/d/index.js", "é/index.js", ".bin/a.cmd", *(["/".join(["a-package-with-quite-a-long-name/node_modules"] * 8) + "/x/index.js"]))
+
+    def installed(self, name="main", setup="npm install", at=""):
+        """What npm leaves behind in a copy of the product that runs next to the team."""
+        home = g.worktree_home(self.root, "live") / name
+        parts = home / at / "node_modules"
+        for f in self.PARTS:
+            os.makedirs(place._long((parts / f).parent), exist_ok=True)
+            Path(place._long(parts / f)).write_text(f)
+        for d, _, _ in os.walk(place._long(parts), topdown=False):
+            os.utime(d, (1_700_000_000, 1_700_000_000))
+        (parts / ".package-lock.json").write_text("{}")
+        os.utime(parts / ".package-lock.json", (1_700_000_100, 1_700_000_100))
+        (parts / ".vite").mkdir()  # its dev server has put that there since
+        (parts / ".vite" / "x.js").write_text("x")
+        if setup:
+            home.with_suffix(".setup").write_text(setup)
+        self.addCleanup(shutil.rmtree, place._long(home.parent), ignore_errors=True)
+        return parts
+
+    def begins_with(self, setup="npm install", box=None, name="task", sha="HEAD", own=""):
+        """Whose packages a new checkout begins with, and what is in it then."""
+        wt = g.worktree_home(self.root, "a-run") / name
+        g.remove_worktree(self.root, wt)
+        shutil.rmtree(place._long(wt), ignore_errors=True)
+        g.add_copy(self.root, wt, sha)
+        if own:
+            (wt / own).mkdir(parents=True)
+        whose = place.head_start(self.root, wt, setup, box or sandbox.Sandbox({**SandboxTests.settings, "containers": "off"}, "r"))
+        self.assertEqual([p.name for p in wt.parent.iterdir()], [name])  # nothing is left lying around
+        self.addCleanup(shutil.rmtree, place._long(wt), ignore_errors=True)
+        top = place._long(wt)
+        return whose, sorted(os.path.relpath(os.path.join(d, f), top).replace(os.sep, "/") for d, _, names in os.walk(top) for f in names if "node_modules" in d)
+
+    def test_what_is_installed_already(self):
+        """A new checkout begins with the packages of the product that runs next to the team, so that npm only has to add what is different."""
+        (self.root / "package-lock.json").write_text("{}")
+        self.commit(package_DOT_json="{}")
+        self.assertEqual(self.begins_with(), ("", []))  # nobody has any yet
+        parts = self.installed()
+        whose, have = self.begins_with()
+        self.assertEqual((whose, have), ("main", sorted([f"node_modules/{f}" for f in self.PARTS] + ["node_modules/.package-lock.json"])))  # and nothing of its dev server
+        mine = g.worktree_home(self.root, "a-run") / "task" / "node_modules"
+        self.assertEqual([round(p.stat().st_mtime) for p in (mine, mine / ".package-lock.json", mine / "a", mine / "a" / "node_modules" / "b")], [1_700_000_100] * 2 + [1_700_000_000] * 2)  # npm goes by these
+        (mine / "a" / "index.js").write_text("changed by an agent")
+        self.assertEqual((parts / "a" / "index.js").read_text(), "a/index.js")
+
+    def test_when_everything_is_installed_anew(self):
+        none, lock = ("", []), "package-lock.json"
+        (self.root / lock).write_text("{}")
+        self.commit(package_DOT_json="{}")
+        parts, stamp = self.installed(), g.worktree_home(self.root, "live") / "main.setup"
+        for setup in ("npm ci", "npm --prefix web ci", "npm clean-install", "pnpm install", "npm i -g pnpm && pnpm i", "yarn", "bun install", "make", "npm run build\npip install x", "pip install npm"):
+            self.assertEqual(self.begins_with(setup), none, setup)
+        for setup in ("npm i", "npm install --no-audit", "npm --no-fund install", "pip install x && npm install", "npm ls; npm i"):
+            self.assertEqual(self.begins_with(setup)[0], "main", setup)
+        self.assertEqual(self.begins_with(box=types.SimpleNamespace(exe="docker", image="x")), none)  # another system, perhaps
+        self.assertEqual(self.begins_with(own="node_modules"), none)
+        real = place._copy
+        with mock.patch.object(place, "_copy", lambda a, b: (real(a, b), stamp.unlink())):
+            self.assertEqual(self.begins_with(), none)  # something was being installed there meanwhile
+        self.assertEqual(self.begins_with(), none)  # it still is
+        stamp.write_text("x")
+        with mock.patch.object(place, "_copy", lambda a, b: (real(a, b), stamp.write_text("y"))):
+            self.assertEqual(self.begins_with(), none)
+        with mock.patch.object(shutil, "copystat", side_effect=OSError("the disk is full")):
+            self.assertEqual(self.begins_with(), none)
+        self.assertEqual(self.begins_with()[0], "main")
+        (parts / ".prisma").mkdir()
+        self.assertEqual(self.begins_with(), none)  # that was made from the project's own files
+        (parts / ".prisma").rmdir()
+        if system.WINDOWS:
+            import _winapi
+            _winapi.CreateJunction(str(self.root), str(parts / "shared"))
+        else:
+            (parts / "shared").symlink_to(self.root)
+        self.assertEqual(self.begins_with(), none)  # it leads to the files of the other checkout
+        (parts / "shared").rmdir() if system.WINDOWS else (parts / "shared").unlink()
+        self.assertEqual(self.begins_with()[0], "main")
+        if not system.WINDOWS:
+            (parts / ".bin" / "a").symlink_to("../a/index.js")
+            (parts / "web").symlink_to("../web")  # a part of the same project
+            self.begins_with()
+            mine = g.worktree_home(self.root, "a-run") / "task" / "node_modules"
+            self.assertEqual((os.readlink(mine / "web"), (mine / ".bin" / "a").read_text()), ("../web", "a/index.js"))
+        (parts / ".package-lock.json").unlink()
+        self.assertEqual(self.begins_with(), none)  # npm never got to the end
+        (parts / ".package-lock.json").write_text("{}")
+        self.git("rm", "-q", "--cached", lock)
+        self.git("commit", "-qm", "x")
+        self.assertEqual(self.begins_with(), none)  # npm would write one that only fits this computer
+
+    def test_whose_packages_it_begins_with(self):
+        """One that was set up for exactly the same, or else the product itself."""
+        for d in ("web", "api"):
+            (self.root / d).mkdir()
+            (self.root / d / "package-lock.json").write_text("{}")
+        self.commit(web__package_DOT_json="{}", api__package_DOT_json="{}")
+        box, setup = sandbox.Sandbox({**SandboxTests.settings, "containers": "off"}, "r"), "cd web && npm install"
+        self.installed("peek-1", "another", "web")
+        self.assertEqual(self.begins_with(setup), ("", []))  # it can be from any time
+        self.installed("main", "another", "web")
+        whose, have = self.begins_with(setup)
+        self.assertEqual((whose, {f.split("/")[0] for f in have}), ("main", {"web"}))  # the other part has none
+        g.worktree_home(self.root, "live").joinpath("peek-1.setup").write_text(place.needs(self.root, setup, box))
+        self.assertEqual(self.begins_with(setup)[0], "peek-1")
+        shutil.rmtree(place._long(g.worktree_home(self.root, "live") / "peek-1"))
+        self.assertEqual(self.begins_with(setup)[0], "main")  # that one is gone
+
+    def test_the_product_itself_begins_with_them_too(self):
+        (self.root / "package-lock.json").write_text("{}")
+        sha = self.commit(package_DOT_json="{}", index_DOT_html=page("Hi"))
+        self.installed("peek-1", "x")
+        self.installed("main", "x")
+        self.place = place.Place(self.root, g.worktree_home(self.root, "live") / "peek-2", self.tmp / "notes")
+        self.place.put(sha)
+        why, got = self.serve(serving(self.tmp, "$PORT"), "test -f node_modules/a/index.js || exit 1 # npm install")
+        self.assertEqual((why, got and got[0]), ("", 200), self.place.log)
 
     def test_tools_that_update_the_page_themselves(self):
         self.place.put(self.commit(package_DOT_json='{"scripts": {"dev": "vite --host", "api": "node api.js", "start": "node server.js"}}'))
@@ -9025,6 +9214,30 @@ class SightTests(Base):
         self.assertEqual([(have[sha]["title"], have[sha].get("only")) for sha in mine], [("Hi", None)] * 3, s["error"])
         self.assertIn(mine[1], [t["look"]["sha"] for t in s["tasks"]])
 
+    def test_what_does_not_show_is_no_reason_to_look_again(self):
+        """Tests come in all the time while others work. The pages are still the ones we have seen."""
+        base, wt, t, opened = commit_files(self, index_DOT_html=page("Hi")), self.tmp / "wt", {"id": "a", "title": "A", "status": "verifying", "note": "did it"}, []
+        orch = self.make()
+        orch.cfg.checks["browser"] = "auto"
+        g.add_copy(self.root, wt, base)
+        open_ = orch.open
+
+        async def look(name, together):
+            (wt / name).parent.mkdir(exist_ok=True)
+            (wt / name).write_text(page(name))
+            self.git("add", "-A", cwd=wt)
+            self.git("commit", "-qm", "x", cwd=wt)
+            with mock.patch.object(orch, "open", lambda *a: opened.append(name) or open_(*a)):
+                self.assertEqual((await orch.look_at(t, wt, base, together))[0], None)
+        for name, together in (("index.html", False), ("tests/a.test.js", True), ("README.md", True), ("style.css", True), ("b.test.js", True), ("web/index.html", True), ("tests/b.js", False)):
+            asyncio.run(look(name, together))
+        self.assertEqual(opened, ["index.html", "style.css", "web/index.html", "tests/b.js"])  # the last one is new work of its own
+        opened.clear()
+        t["look"]["errors"] = ["/logo.png can't be loaded"]  # as long as others are at it that's no reason to send it back, but once their work is in it is
+        for name in ("tests/c.js", "tests/d.js"):  # the second time it's fine
+            asyncio.run(look(name, True))
+        self.assertEqual(opened, ["tests/c.js"])
+
     def test_nobody_is_blamed_for_what_was_there(self):
         commit_files(self, index_DOT_html=page("Old", "<!-- error: old one at http://127.0.0.1:1234/app.js?v=3:14:2 -->"))
         s, orch = self.work(page("New", "<!-- error: old one at http://127.0.0.1:5678/app.js?v=4:15:2 -->"))
@@ -9229,12 +9442,9 @@ class PinTests(Base):
 
     def test_while_everything_is_checked_once_more(self):
         """The last checks are for nothing if something changes, so they stop, and come after it."""
-        self.replies(plan=[self.first()], final=[{**DONE, "SH": "sleep 20"}, DONE])
-        orch = self.make()
-        began = time.time()
-        s = self.go_and(orch, pin(self.WISH), when=lambda s: (self.fake / "final.0").exists())
+        self.replies(plan=[self.first()], final=[{**DONE, "SH": "sleep 300"}, DONE])
+        s = self.go_and(self.make(), pin(self.WISH), when=lambda s: (self.fake / "final.0").exists())
         self.assertEqual((s["status"], [t["status"] for t in s["tasks"]], (self.root / "index.html").read_text().count("changed")), ("done", ["done", "done"], 1), s["error"])
-        self.assertLess(time.time() - began, 19)
 
     def test_when_everyone_is_busy(self):
         """Nobody waits for that: one more joins, who only does such things, and with a fixed team whoever has the least to do."""
@@ -9639,12 +9849,10 @@ class RaceTests(WaysTests):
 
     def test_its_time_is_over(self):
         """What there is by then counts, because the team needs the rest of the time."""
-        orch = self.line_up(goal=self.goal(after="; sleep 30"), minutes=60)
-        began = time.time()
+        orch = self.line_up(goal=self.goal(after="; sleep 300"), minutes=60)
         with mock.patch.object(race.Race, "longest", lambda self, t: float("inf") if mainline.there(t) else 0.05):
             s, asked = self.choose(orch, {"ok": True, "pick": "race-b"})
         self.assertEqual((s["status"], self.who(), [x for x in self.says("warn") if "its time is over" in x]), ("done", ["race-b"], ["its time is over, so what there is now counts"] * 2), s["error"])
-        self.assertLess(time.time() - began, 29)
         left = lambda minutes, t={"race": True}: (orch.s.update(deadline=time.time() + minutes * 60), round(orch.longest(t), 1))[1]
         self.assertEqual((left(60), left(24), left(13), left(8), left(5), left(60, {}), left(60, {"race": True, "sha": "x"})), (31.5, 12.6, 7.0, 2.0, 1.5, float("inf"), float("inf")))
 
@@ -9701,9 +9909,91 @@ class RaceTests(WaysTests):
                                ("Start: open index.html\nSetup: None needed.\nCheck: node --test", {"start": "", "setup": "", "check": "node --test"}),
                                ("Setup: <pip install -r requirements.txt>\nStart: $ python app.py (on PORT)\nCheck: n/a", {"setup": "pip install -r requirements.txt", "start": "python app.py", "check": ""}),
                                ("nothing of that", {}), ("Setup:\nStart:\nCheck:", {"setup": "", "start": "", "check": ""}), ("Start: ./index.html", {"start": ""}), ("Start: node notes.js", {"start": "node notes.js"}),
-                               ("Check: (cd web && npm test)", {"check": "(cd web && npm test)"})):
+                               ("Check: (cd web && npm test)", {"check": "(cd web && npm test)"}), ("1. Setup: npm ci\n2. Start: node a.js", {"setup": "npm ci", "start": "node a.js"}),
+                               ("Setup:\n```bash\n# once\nnpm install\n$ npm run build\n```\nStart:\n\n`npm start`\nCheck: none", {"setup": "npm install && npm run build", "start": "npm start", "check": ""}),
+                               ("Setup:\nThere is nothing to install.\nStart:\n```\n```\nCheck:\n```\nnpm test", {"setup": "", "start": "", "check": ""}), ("```\nStart: PORT=$PORT node a.js\n```", {"start": "PORT=$PORT node a.js"})):
             with self.subTest(text):
                 self.assertEqual(say(text), expected)
+
+    def test_how_a_version_runs(self):
+        """What you have set counts most, and then what its builder says. What nobody says stays as it was before, and if nothing was there it can often be seen."""
+        orch, known, guessed = self.line_up(), {"start": "node a.js", "setup": "npm ci"}, {"start": "npm run start", "setup": "npm install"}
+        was = {"conventions": "", "setup": "make", "start": "", "verify": "make check", "lint": "", "coverage": ""}
+        none, page_, project = {"start": "", "setup": ""}, {"index.html": page("One")}, {"package.json": '{"scripts": {"start": "node a.js"}}'}
+        for i, (note, late, mine, files_, before, how, check) in enumerate((
+                ("Setup: make\nStart: node b.js\nCheck: node --test", False, {}, {}, {}, {"start": "node b.js", "setup": "make"}, "node --test"),
+                ("It works.", False, {}, project, {}, guessed, ""), ("Start: none\nCheck: none", False, {}, page_, known, none, ""), ("It works.", False, {}, page_, known, none, ""),
+                ("It works.", False, {"start": "node c.js", "verify": "mine"}, page_, {}, {"start": "node c.js", "setup": ""}, "mine"),
+                ("Setup: make\nStart: node b.js\nCheck: node --test", False, {"setup": "npm i", "start": "node c.js", "verify": "mine"}, {}, {}, {"start": "node c.js", "setup": "npm i"}, "mine"),
+                ("Setup: make\nStart: none", False, {"start": "node c.js"}, {}, {}, {"start": "node c.js", "setup": "make"}, ""),
+                ("It is in.", True, {}, project, known, known, "make check"), ("Setup: none\nStart: none\nCheck: none", True, {}, project, known, known, "make check"),
+                ("Start: none", True, {}, page_, known, {"start": "", "setup": "npm ci"}, "make check"), ("It is in.", True, {}, page_, {}, {"start": "", "setup": "make"}, "make check"),
+                ("It is in.", True, {}, project, {}, guessed, "make check"), ("Setup: npm i", True, {}, project, known, {"start": "node a.js", "setup": "npm i"}, "make check"),
+                ("Setup: none\nStart: node b.js\nCheck: node --test", True, {}, project, known, {"start": "node b.js", "setup": ""}, "node --test"),
+                ("Check: node --test", True, {"verify": "mine"}, project, known, known, "mine"))):
+            with self.subTest(note, i=i):
+                wt = self.tmp / f"v{i}"
+                wt.mkdir()
+                for name, text in files_.items():
+                    (wt / name).write_text(text)
+                place.know(self.root, **{"start": "", "setup": "", "t": None, **before, **({"t": 1.0} if before else {})})
+                orch.cfg.project.update({"setup": "", "start": "", "verify": "", **mine})
+                orch.s["plan"] = {**was, **{k: v for k, v in mine.items()}}
+                t = {"note": note, "late": late, "verify": mine.get("verify", "make check" if late else "")}
+                orch.heed(t, wt)
+                self.assertEqual((t["how"], t["verify"]), ({**how, "ok": True}, check))
+                t["verify"] += "corrected"  # by the orchestrator, because the command was wrong. Its builder says the same again
+                orch.heed(t, wt)
+                self.assertEqual(t["verify"], check + "corrected")
+
+    def test_the_next_version(self):
+        """It goes on from what is there. Its builders hear how that runs, and what they don't mention stays as it was."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > notes.conf"), setup="true", start="cat notes.conf", verify="test -f notes.conf")])
+        self.assertEqual(self.go(self.make())["status"], "done")
+        s, _ = self.choose(self.line_up(goal="""More.\nSH: test -e who.txt || basename "$PWD" > who.txt; echo 'It is in.' > note.tmp"""), {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], self.who(), {k: s["plan"][k] for k in ("setup", "start", "verify")}), ("done", ["race-b"], {"setup": "true", "start": "cat notes.conf", "verify": "test -f notes.conf"}), s["error"])
+        self.assertEqual((P_known(self.root)["start"], [c["command"] for c in s["checks"] if c["what"] == "check"]), ("cat notes.conf", ["test -f notes.conf"] * 2))
+        told = [p for p in self.told("You build the whole next version of a product") if p.startswith("You build")]
+        self.assertEqual((len(told), self.told("You build the whole first version")), (2, []))
+        for p in told:
+            self.assertIn("So far the product is set up with `true`, started with `cat notes.conf` and checked with `test -f notes.conf`.", p)
+            self.assertIn("- It stays the same product.", p)
+            self.assertNotIn("the one you are quickest and surest with", p)
+        self.assertIn("Several agents have each built the whole next version", self.told("Find out what comes next")[0])
+        self.assertTrue(self.told("What worked in the product before has to work in it too"))  # whoever tests and reviews it hears that
+        self.assertIn("Build the next version", self.git("log", "--format=%s"))
+
+    def test_the_product_runs_until_the_next_one_is_in(self):
+        """How the new version is started only counts once it's the product. Until then the old one goes on as it is."""
+        place.know(self.root, start="cat old.conf", setup="", t=1.0)
+        seen = self.tmp / "seen.json"
+        orch = self.line_up(1, goal="More.\nSH: echo x > new.conf; printf 'Setup: true\\nStart: cat new.conf\\nCheck: none\\n' > note.tmp", merge="checked")
+        self.replies(review=[{"SH": f"cp '{(self.root / '.agentos' / 'product.json').as_posix()}' '{seen.as_posix()}'", **OK}], tests=[tests("tests/a.sh", "test -f new.conf", "sh tests/a.sh")])
+        s = self.go(orch)
+        self.assertEqual((s["status"], json.loads(seen.read_text())["start"], P_known(self.root)), ("done", "cat old.conf", {"start": "cat new.conf", "setup": "true"}), s["error"])
+
+    def test_notes_are_no_product_yet(self):
+        """What someone brings along is for the first version. It's the next one as soon as there is anything that was built."""
+        for name, there in (("README.md", False), ("docs/brief.md", False), ("assets/logo.PNG", False), ("trees.csv", False), (".gitignore", False), (".github/workflows/a.yml", False), ("web/index.html", True)):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text("x")
+            self.git("add", "-f", name)
+            self.git("commit", "-qm", name)
+            orch = self.line_up(1)
+            orch.s["integ"] = "HEAD"  # which has a branch of its own as soon as it runs
+            orch.line_up()
+            t = orch.s["tasks"][0]
+            self.assertEqual((booth.built(self.root, "HEAD"), t["late"], t["title"], t["commit"]), (there, there, *(("Next version", "Build the next version") if there else ("First version", "Build the first version"))), name)
+        self.assertIn("If there are notes, data or pictures in it, they are for this, so look at them first.", P.race("", "", "", "", 0, 1, "", False))
+
+    def test_the_check_that_was_set(self):
+        """It's the user's, so every version has to pass it, whatever its builder says. And it stays."""
+        (self.root / ".agentos").mkdir(exist_ok=True)
+        (self.root / ".agentos" / "config.toml").write_text('[project]\nverify = "test -f who.txt && test -f index.html"\n')
+        s, _ = self.choose(self.line_up(goal=self.goal(check="none")), {"ok": True, "pick": "race-b"})
+        mine = "test -f who.txt && test -f index.html"
+        self.assertEqual((s["status"], s["plan"]["verify"], [c["command"] for c in s["checks"] if c["what"] == "check"], mine in [c["command"] for c in s["checks"] if c["what"] == "combined"]), ("done", mine, [mine] * 2, True), s["error"])
+        self.assertIn(f"The user wants it checked with `{mine}`. That has to work with your version too.", self.told("You build the whole first version")[0])
 
     def test_without_anyone_to_ask(self):
         """With --yes the orchestrator picks right away."""
@@ -10278,6 +10568,25 @@ class AtWorkTests(PointingTests):
         self.now(status="stopped", ended=time.time())
         self.until(f"{line}[0] === 'stopped'")
         self.assertEqual(self.js(line)[1].split(), ["stop"])
+
+    def test_a_window_that_is_opened_in_between(self):
+        """Whoever comes in while versions are being built sees those first. If they'd rather look at the team, it stays like that, also when the page is loaded again."""
+        def again():
+            self.js("window.before = 1")
+            self.v.ask("Page.reload")
+            self.until("!window.before && S && prod.d")
+            return self.js("[prod.on, prod.see]")
+        self.open(**self.race(self.version(1), self.version(2)))
+        self.assertEqual(self.js("[prod.on, prod.see, document.querySelectorAll('#prodmany .option').length]"), [True, "ways:race", 2])
+        self.assertEqual(again(), [True, "ways:race"])
+        self.press("Team")
+        self.assertEqual((self.js("prod.on"), again()), (False, [False, "main"]))
+        self.now(id="another")
+        self.until("S.id === 'another'")
+        self.assertEqual((self.js("prod.on"), again()), (False, [True, "ways:race"]))  # nothing changes by itself, but this is another race
+        self.now(tasks=[], race={})
+        self.assertEqual(again(), [True, "main"])
+        self.assertEqual(self.v.seen["errors"], [])
 
     def test_one_that_is_still_growing(self):
         """It can be seen before it's finished, and be taken like that if one says so twice. Then it stays in view until it's the product."""

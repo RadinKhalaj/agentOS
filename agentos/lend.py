@@ -47,7 +47,7 @@ OPEN_WAIT = 300  # seconds the teammate's side keeps trying to get back
 # ---- moving a checkout ---------------------------------------------------------------------------
 
 def _git(cwd: Path, *args: str, data: bytes | None = None, env: dict | None = None) -> bytes:
-    p = subprocess.run(["git", "-C", str(cwd), *args], input=data, capture_output=True, env={**os.environ, **(env or {})})
+    p = g.patiently(lambda: subprocess.run(["git", "-C", str(cwd), *args], input=data, capture_output=True, env={**os.environ, **(env or {})}))
     if p.returncode:
         raise g.GitError(f"git {args[0]}: {p.stderr.decode('utf-8', 'replace').strip()[-500:]}")
     return p.stdout

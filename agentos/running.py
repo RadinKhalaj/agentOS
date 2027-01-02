@@ -26,6 +26,7 @@ from .adapters import _screen, _spawn, secrets as keys_in
 
 WAIT = 120  # seconds until something has to answer
 STRAY = 6  # seconds before a port counts that we neither gave nor know from the command, and until we stop waiting for something better than what answers
+SURE = 1  # seconds that are enough if there is a page at a port that it says it's running at
 ROOM = 30  # seconds for the demo to take its place, or for what is there to leave it
 BLOCK = 10  # ports for one product: PORT, and the ones after it if it has several servers
 FIRST, LAST = 31000, 32700  # where those are. Nothing else usually is there
@@ -33,6 +34,8 @@ PLACES = ("", "public", "site", "web", "www", "static", "frontend", "client", "a
 RAW = re.compile(r"""<script[^>]+src=["']?[^"'\s>]+\.(?:tsx?|jsx|vue|svelte)\b|%PUBLIC_URL%|<app-root>|\{%""", re.I)  # a page that needs a build or a server first
 COLOURS = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 ADDRESS = re.compile(r"(https?)://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})")
+# "Local: http://localhost:5173/", "Running on http://127.0.0.1:5000". Other addresses that are printed can be anyone's.
+OWN = re.compile(r"(?i)\b(?:local(?: url)?|loopback|(?:running|listening|serving|start(?:ed|ing))\b[\w ]{0,30}?\b(?:on|at))[ \t]*:?[ \t]+" + ADDRESS.pattern)
 ENV = {"BROWSER": "none", "PYTHONUNBUFFERED": "1"}  # don't open one, and say at once where it is
 # In a container, many servers only listen to the container itself. This passes on what comes from outside, as soon as something listens at a port.
 PASS_ON = ("""if command -v node > /dev/null; then node -e 'const net=require("net"),ip=Object.values(require("os").networkInterfaces()).flat().find(a=>a.family==="IPv4"&&!a.internal)?.address;"""
@@ -232,6 +235,7 @@ class Running:
         self.port, self.out, self.job, self.name = 0, [], None, ""
         self.at: tuple[str, int, bool] | None = None  # (host, port, https)
         self.more: set[int] = set()  # ports outside of those it was given at which its other servers are
+        self.pages: dict[int, float] = {}  # since when there is a page at a port that it says it's running at
         self.watch: asyncio.Task | None = None
         self.hide = keys_in(wt, {})
         self.began = self.first = 0.0
@@ -247,10 +251,11 @@ class Running:
             text = text.replace(s, "[hidden]")
         return text
 
-    def printed(self) -> list[tuple[int, bool]]:
-        """(port, https) of the addresses on this computer that it says it has. A container only has the ports it was given: at any other one there is something else."""
+    def printed(self, own: bool = False) -> list[tuple[int, bool]]:
+        """(port, https) of the addresses on this computer that it mentions, or only of those it says it's running at. A container only has the ports it was given: at any other one there
+        is something else."""
         its = range(self.port, self.port + BLOCK) if self.box else range(1, 65536)
-        return list(dict.fromkeys((int(m[2]), m[1] == "https") for m in ADDRESS.finditer("\n".join(self.out)) if int(m[2]) in its))
+        return list(dict.fromkeys((int(m[2]), m[1].lower() == "https") for m in (OWN if own else ADDRESS).finditer("\n".join(self.out)) if int(m[2]) in its))
 
     def blocked(self) -> tuple[str, bool]:
         """(What is in the way, whether that is something of ours) if it doesn't come up because a port that it wants is in use."""
@@ -317,14 +322,17 @@ class Running:
 
     def _find(self) -> tuple[str, int, bool] | None:
         """Where it can be seen, once that is clear. What shows a page counts more than what only answers, like an API."""
-        now, best, others = time.time(), None, self._others()
-        for port, tls in dict.fromkeys([(self.port, False), *((p, False) for p in self.named), *(self.printed() if now - self.began > STRAY or self.first else ())]):
+        now, best, others, its = time.time(), None, self._others(), [(self.port, False), *((p, False) for p in self.named)]
+        late = now - self.began > STRAY or bool(self.first)
+        for port, tls in dict.fromkeys([*its, *self.printed(own=not late)]):
             if port in others or not (host := listening(port)):
                 continue
             status, page = visit(host, port, tls)
             if not status:
                 continue
             good = (page + 1) * (status < 400) * 2 + page
+            if not late and (port, tls) not in its and (good < 5 or now - self.pages.setdefault(port, now) < SURE):
+                continue  # something better may be just about to come up
             if best is None or good > best[0]:
                 best = good, (host, port, tls)
         if best:

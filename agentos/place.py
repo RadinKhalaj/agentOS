@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import stat
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import audit, system
@@ -75,6 +78,99 @@ def agreed(root: Path, plan: dict) -> None:
         know(root, start=plan["start"], setup=plan.get("setup", ""), t=time.time())
 
 
+# ---- what npm has installed already --------------------------------------------------------------
+
+PARTS, COMPLETE = "node_modules", ".package-lock.json"  # npm writes the second one into the first when it's done
+# Without a lock file, npm would write one from what is there already, and that only fits this computer. Some commands begin with nothing in any case, or don't want what npm has made.
+LOCKS, ADDS, ANEW = ("package-lock.json", "npm-shrinkwrap.json"), r"\bnpm\b[^&|;\n]*\s(i|install)\b", r"\bnpm\b[^&|;\n]*\s(ci|clean-install)\b|\b(pnpm|yarn|bun)\b"
+
+
+def needs(wt: Path, setup: str, box: Sandbox) -> str:
+    """Changes when a checkout has to be set up again."""
+    h = hashlib.sha256(f"{setup}\0{box.image if box.exe else ''}".encode())
+    for f in sorted(x for x in g.out(wt, "ls-files").splitlines() if audit.manifest(x)):
+        h.update(f.encode() + b"\0" + (wt / f).read_bytes() if (wt / f).is_file() else b"")
+    return h.hexdigest()
+
+
+def head_start(root: Path, wt: Path, setup: str, box: Sandbox) -> str:
+    """To install everything takes npm a while, and the product that runs next to the team has it already. So a new checkout begins with a copy of that, and its setup only adds
+    what is different. Nobody works there, so it is as npm has made it. Returns whose it was. Blocks, so it belongs in a thread."""
+    if box.exe or not re.search(ADDS, setup) or re.search(ANEW, setup):
+        return ""
+    mine = [(wt / f).parent / PARTS for f in g.out(wt, "ls-files").splitlines() if Path(f).name in LOCKS]
+    if not mine or any(to.exists() for to in mine):
+        return ""
+    now, have = needs(wt, setup, box), {s: read for s in g.worktree_home(root, "live").glob("*.setup") if s.with_suffix("") != wt and (read := _stamp(s))}
+    for stamp in sorted(have, key=lambda s: have[s][0] != now):  # one with exactly the same, or else the product itself
+        theirs, made = stamp.with_suffix(""), {}
+        if have[stamp][0] != now and theirs.name != "main":
+            continue
+        try:
+            for to in mine:
+                at = theirs / to.relative_to(wt)
+                if (at / ".prisma").exists():  # made from files of the project, which can be different here
+                    raise OSError("it isn't only npm's")
+                if (at / COMPLETE).is_file():
+                    part = made[to] = wt.parent / f"_parts-{wt.name}-{len(made)}"  # only what is complete gets into the checkout
+                    shutil.rmtree(_long(part), ignore_errors=True)
+                    _copy(at, part)
+            if made and _stamp(stamp) == have[stamp]:  # nothing was installed there meanwhile
+                for to, part in made.items():
+                    system.swap_in(part, to)
+                return theirs.name
+        except OSError:  # then everything is installed as usual
+            pass
+        finally:
+            for part in made.values():
+                shutil.rmtree(_long(part), ignore_errors=True)
+    return ""
+
+
+def _stamp(path: Path) -> tuple[str, int] | None:
+    try:
+        return system.read(path), path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _long(path: Path) -> str:
+    """Packages lie in packages, and Windows only takes paths of more than 260 characters like this."""
+    return f"\\\\?\\{path.absolute()}" if system.WINDOWS else str(path)
+
+
+def _copy(src: Path, to: Path, hands: int = 4 if system.WINDOWS else 1) -> None:
+    """Thousands of small files. Windows lets each of them wait, so there several go at a time. Folders keep their dates, because npm goes by them."""
+    top, folders, files = _long(src), [], []
+
+    def walk(a: str, b: str) -> None:
+        os.mkdir(b)
+        with os.scandir(a) as all_:
+            for e in all_:
+                here = os.path.join(b, e.name)
+                if a == top and e.name.startswith(".") and e.name not in (".bin", COMPLETE):
+                    continue  # what tools have put there to be faster the next time
+                if e.is_symlink() and not os.path.isabs(leads := os.readlink(e.path)):
+                    os.symlink(leads, here)
+                elif e.is_symlink() or system.WINDOWS and e.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise OSError(f"{e.path} leads into the other checkout")
+                elif e.is_dir(follow_symlinks=False):
+                    walk(e.path, here)
+                else:
+                    files.append((e.path, here))
+        folders.append((a, b))
+    def some(nth: int) -> None:
+        for a, b in files[nth::hands]:
+            shutil.copy2(a, b)
+    walk(top, _long(to))
+    with ThreadPoolExecutor(hands) as pool:
+        for _ in pool.map(some, range(hands)):
+            pass
+    for a, b in folders:
+        shutil.copystat(a, b)
+    shutil.copystat(src / COMPLETE, _long(to))
+
+
 # ---- a checkout for it ---------------------------------------------------------------------------
 
 class Place:
@@ -127,11 +223,12 @@ class Place:
         if box.exe and not box.network:
             return "It can't be opened, because the commands of this project run in containers without a network (sandbox.network in the settings)."
         if how["setup"] and not ready:
-            stamp, now = self.wt.with_suffix(".setup"), self._needs(how["setup"], box)
+            stamp, now = self.wt.with_suffix(".setup"), needs(self.wt, how["setup"], box)
             if not stamp.is_file() or system.read(stamp) != now:
                 self.says = f"setting it up: {how['setup']}"
                 stamp.unlink(missing_ok=True)
-                ok, tail = await box.run(how["setup"], self.wt, SETUP)
+                await system.whole(head_start, self.root, self.wt, how["setup"], box)
+                ok, tail = await box.run(how["setup"], self.wt, SETUP, setup=True)
                 if not ok:
                     self.log = self._clean(tail)
                     return f"`{how['setup']}` doesn't work"
@@ -151,13 +248,6 @@ class Place:
         if self.run:
             run, self.run = self.run, None
             await run.stop()
-
-    def _needs(self, setup: str, box: Sandbox) -> str:
-        """Changes when it has to be set up again."""
-        h = hashlib.sha256(f"{setup}\0{box.image if box.exe else ''}".encode())
-        for f in sorted(x for x in g.out(self.wt, "ls-files").splitlines() if audit.manifest(x)):
-            h.update(f.encode() + b"\0" + (self.wt / f).read_bytes() if (self.wt / f).is_file() else b"")
-        return h.hexdigest()
 
     def _clean(self, tail: str) -> str:
         text = _screen(tail)

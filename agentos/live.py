@@ -15,16 +15,16 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from . import audit
+from . import audit, system
 from . import gitops as g
 from . import place as P
-from .coach import newest, whole
+from .coach import newest
 from .eyes import Album, Eyes
 from .front import Front
 from .place import FILES, HOT, LOOKS, UNSEEN, Place
 from .running import NAMED, needed, site
 from .sandbox import Sandbox, SandboxError, sweep
-from . import system
+from .system import whole
 from .viewer import NoPicture
 
 MAIN = "main"  # what is merged. Others are "task:" and the task an agent is on, "at:" and a commit, or "sketch:" and which one
@@ -293,7 +293,7 @@ class Live:
 
     async def _round(self, v: View) -> None:
         if v.key == MAIN and (said := P.known(self.root).get("t")) != self._said:  # someone has said how it starts. What runs in that way already goes on
-            self._said = said
+            self._said, self._asked = said, 0.0  # it can be for a version that has just come in
             for x in self.views.values():
                 if not x.key.startswith("sketch:") and (x.state != "on" or x.behind or x.how != self._how(x)):
                     x.done, x.fresh = None, True

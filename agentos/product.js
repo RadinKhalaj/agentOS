@@ -128,9 +128,11 @@ async function raceStart(text, files = []) {
   const { many, on, sketch } = entry, race = { many, on: on.slice(0, many).filter(Boolean) }; prod.wait = ""
   try { if (sketch) prod.d.sketches = await api("/api/sketch", { op: "take", ...sketch, race }); else await api("/api/race", { text: JSON.stringify({ text, ...race }), files }) } catch (e) { prod.wait = null; throw e }
 }
-/** It was started from here, so it's what comes into view as soon as it's on. */
+/** The newest whole version that is being built, as long as none is taken. */
+const raceNow = s => s.ended ? null : s.tasks.findLast(t => t.race && !t.way?.picked && (active(t) || t.status === "pending"))
+/** It was started from here, or was on already when this window was opened. So it's what comes into view as soon as it's there. */
 function raceOn() {
-  const t = prod.wait != null && !lobby && !S.ended && S.tasks.findLast(t => t.race && !t.way?.picked && (active(t) || t.status === "pending")); if (!t || t.way && t.way.group === prod.wait) return
+  const t = prod.wait != null && !lobby && raceNow(S); if (!t || t.way && t.way.group === prod.wait) return
   prod.wait = null; if (t.way) prodGo("ways:" + t.way.group); else if (role === "host") { prodFollow("task:" + t.id); prodGo(prod.see) }
 }
 
@@ -175,7 +177,7 @@ function prodMini() {
 
 function prodOpen(on) {
   if (prod.on === on) return
-  prod.on = on; kept("local", "agentos-view:" + repo, on ? "product" : "team"); if (!on) prodPoint(false); if (on && look) shut()
+  prod.on = on; kept("local", "agentos-view:" + repo, `${on ? "product" : "team"} ${S.id}`); if (!on) prodPoint(false); if (on && look) shut()
   prodDraw(); if (!on) stage()
 }
 

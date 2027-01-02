@@ -702,7 +702,8 @@ async function ask() {
     connected = !!S?.ended && !lobby; live = false; redraw(); if (!S) nobody()
     return 1000
   }
-  if (!S && kept("local", "agentos-view:" + (d.repo || "")) === "product") prod.on = d.role !== "watch"; prod.d = d.product || null
+  if (!S) { const [view, of] = (kept("local", "agentos-view:" + (d.repo || "")) || "").split(" "); if (view === "product") prod.on = d.role !== "watch"; if (raceNow(d.state) && !(view === "team" && of === d.state.id)) prod.wait = "" }
+  prod.d = d.product || null
   if (S && d.state.id !== S.id) { events = []; fed = logged = mailed = 0; greeted = false; $("mail").replaceChildren(); look = null; waiting = false; asked = []; sentBack = {}; Object.assign(board, { node: "", key: "", run: null, hits: null, past: null }); $("feed").replaceChildren(); $("log").replaceChildren(); S = d.state; role = d.role; host = d.host; return 0 }
   S = d.state; live = d.live; lobby = d.lobby; role = d.role; can = d.can; lends = d.lends; if (role !== "host") me = d.me; host = d.host; here = d.people; shared(d.share || null, turn); home = d.home || ""; app = d.app || ""; repo = d.repo || ""; skew = d.now - Date.now() / 1000; due = d.event || null; events.push(...d.events); connected = true; redraw()
   return d.events.length === 2000 ? 0 : 1000

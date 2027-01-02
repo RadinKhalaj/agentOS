@@ -14,7 +14,8 @@ from . import gitops as g
 from . import hackathon as H
 from .viewer import NoPicture
 
-PLAIN = re.compile(r"(?i)^(readme|licen[cs]e|copying)(\.\w+)?$|^\.git\w+$|^\.agentos/")  # not a project yet
+PLAIN = re.compile(r"""(?ix) ^(readme|licen[cs]e|copying)(\.\w+)?$ | ^\.[^/]+$ | ^\.(agentos|github|vscode|idea)/
+                       | \.(md|mdx|txt|rst|pdf|docx?|pptx?|xlsx?|csv|tsv|png|jpe?g|gif|svg|webp|ico|mp[34]|mov|wav|[to]tf|woff2?)$""")  # settings, notes, pictures and data
 LASTS = ("online", "show")  # until someone stops it
 OWN = {"how", "start", "online", "show", "offline", "film", "auto"}  # these run on the host's computer, or go on by themselves
 ASK_AGAIN = 120  # seconds until we ask GitHub again whether everyone can see the repository
@@ -23,7 +24,7 @@ WHAT = {"read": "reading about the event", "ideas": "looking for ideas", "judge"
 
 
 def built(root: Path, sha: str) -> bool:
-    """Is there more than a README?"""
+    """Is there something of a product yet? What it's going to be made from doesn't count."""
     return any(not PLAIN.search(f) for f in g.git(root, "ls-tree", "-r", "--name-only", sha, check=False).stdout.splitlines())
 
 

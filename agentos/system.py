@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import os
 import re
@@ -46,6 +47,16 @@ def swap_in(tmp: Path, dest: Path) -> None:
                 raise
             time.sleep(0.05)
     os.replace(tmp, dest)
+
+
+async def whole(work, *args):
+    """Do it in a thread, and to its end even if someone stops us meanwhile: half a copy couldn't be removed."""
+    job = asyncio.ensure_future(asyncio.to_thread(work, *args))
+    try:
+        return await asyncio.shield(job)
+    finally:
+        await asyncio.wait([job])
+        job.exception()
 
 
 def cache_dir() -> Path:
@@ -149,10 +160,10 @@ def describe() -> str:
     system = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
     tools = [t for t in ("python3", "python", "node", "npm", "pnpm", "bun", "uv", "go", "cargo", "docker")
              if (p := shutil.which(t)) and "WindowsApps" not in p]  # those are Store adverts, not Python
-    how = "Git Bash (POSIX syntax, not cmd or PowerShell)" if WINDOWS else "sh"
+    how, checks = "Git Bash (POSIX syntax, not cmd or PowerShell)" if WINDOWS else "sh", "AgentOS runs checks and tests with CI=1."
     if commands_elsewhere:
-        return f"The computer you are on runs {system}. {commands_elsewhere}"
-    return f"This machine runs {system}. Commands run in {how}. Installed: {', '.join(tools) or 'no common tools'}."
+        return f"The computer you are on runs {system}. {commands_elsewhere} {checks}"
+    return f"This machine runs {system}. Commands run in {how}. {checks} Installed: {', '.join(tools) or 'no common tools'}."
 
 
 def stop_signals() -> list[int]:

@@ -22,6 +22,7 @@ from .adapters import Turn
 from .config import LEADERS, Config
 from .mainline import there
 from .orchestrator import Orchestrator, RunFailed, Store, latest_run, listed, new_run_id, new_state
+from .system import whole
 
 PICTURES = "_screenshots"
 BIG = 3_000_000  # bytes of a web page
@@ -58,16 +59,6 @@ def claims(root: Path) -> str:
         except (OSError, *WRONG):
             pass
     return "(Nobody has written that down. See what is there.)"
-
-
-async def whole(work, *args):
-    """Do it in a thread, and to its end even if someone stops us meanwhile: half a copy couldn't be removed."""
-    job = asyncio.ensure_future(asyncio.to_thread(work, *args))
-    try:
-        return await asyncio.shield(job)
-    finally:
-        await asyncio.wait([job])
-        job.exception()
 
 
 @contextlib.asynccontextmanager

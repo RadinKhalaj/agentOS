@@ -100,7 +100,9 @@ class Sight:
         whole = self.own_way(t)  # a whole version, which has to open also if nothing did before it, and is there to be looked at in any case
         if not whole and all(W.UNSEEN.search(f) for f in g.out(wt, "diff", "--name-only", base, "HEAD").splitlines()):
             return None, ""
-        tid, sha = t["id"], g.out(wt, "rev-parse", "HEAD")
+        tid, sha, last = t["id"], g.out(wt, "rev-parse", "HEAD"), t.get("look")
+        if together and last and not last["says"] and not last["errors"] and self.same_to_see(last["sha"], sha):  # what has come in meanwhile, such as tests, doesn't show
+            return None, ""
         pages = [p for p in [(t.get("pin") or {}).get("page", ""), *NAMED.findall(t["note"])] if p.startswith("/")]
         now = await self.open(wt, pages, whole)
         g.scrub(wt)
@@ -214,8 +216,12 @@ class Sight:
         with contextlib.suppress(g.GitError, OSError):
             if "only" in self.album.have.get(sha, ()):  # it was opened just like that before it went in
                 self.album.same(sha, sha)
-            elif of in self.album.have and sha not in self.album.have and all(W.UNSEEN.search(f) for f in g.out(self.root, "diff", "--name-only", of, sha).splitlines()):
+            elif of in self.album.have and sha not in self.album.have and self.same_to_see(of, sha):
                 self.album.same(of, sha)
+
+    def same_to_see(self, a: str, b: str) -> bool:
+        """Nobody who uses the product sees a difference between these two versions."""
+        return all(W.UNSEEN.search(f) for f in g.out(self.root, "diff", "--name-only", a, b).splitlines())
 
     async def open_result(self, wt: Path) -> str:
         """Everything together, the way people will open it. For the last review, which decides what it means if that doesn't work."""

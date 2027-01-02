@@ -55,19 +55,32 @@ HOOKS = {"commit-msg": MSG_HOOK, "pre-push": PUSH_HOOK}
 EXCLUDES = [".agentos/", "node_modules/", "__pycache__/", ".venv/", ".env", ".env.local", ".DS_Store"]
 
 
+_BUSY = re.compile(r"unknown error occurred while reading the configuration files|couldn't read .*packed-refs.*: Permission denied")
+
+
+def patiently(ask) -> subprocess.CompletedProcess:
+    """`ask` runs git. On Windows nobody can read a file in the moment another program puts a new one in its place, and git gives up if that's its settings. It reads those before it
+    does anything, so it can be asked again."""
+    for wait in (0.05, 0.2, 0.5, 1, 0):
+        p = ask()
+        if not p.returncode or not wait or not _BUSY.search(p.stderr if isinstance(p.stderr, str) else p.stderr.decode("utf-8", "replace")):
+            return p
+        time.sleep(wait)
+
+
 @functools.cache
 def _windows_options(cwd: Path) -> tuple[str, ...]:
     """Agents' checkouts get plain newlines even if the user's own has CRLF, or shell scripts in them
     wouldn't run. Repos that don't convert line endings are left alone."""
-    p = subprocess.run(["git", "config", "core.autocrlf"], cwd=cwd, capture_output=True, text=True)
+    p = patiently(lambda: subprocess.run(["git", "config", "core.autocrlf"], cwd=cwd, capture_output=True, text=True))
     return ("-c", "core.longpaths=true", *(("-c", "core.autocrlf=input") if p.stdout.strip() == "true" else ()))
 
 
 def git(cwd: Path, *args: str, check=True, own=False, env: dict | None = None, **kw) -> subprocess.CompletedProcess:
     """Run git. `own=True` when it writes files into the user's own checkout."""
     options = _windows_options(cwd) if system.WINDOWS and not own else ()
-    p = subprocess.run(["git", *options, *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-                       env={**os.environ, "GIT_EDITOR": "true", **(env or {})}, **({} if "input" in kw else {"stdin": subprocess.DEVNULL}), **kw)
+    p = patiently(lambda: subprocess.run(["git", *options, *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
+                                         env={**os.environ, "GIT_EDITOR": "true", **(env or {})}, **({} if "input" in kw else {"stdin": subprocess.DEVNULL}), **kw))
     if check and p.returncode:
         raise GitError(f"git {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
     return p

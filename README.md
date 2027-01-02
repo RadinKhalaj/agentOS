@@ -128,7 +128,8 @@ A sketch is one page with made-up contents. Nothing in your project changes unti
 ### Race for the first version
 
 Type your idea and press **Race**, and nobody waits for a plan. Two or three models each build the whole first version at the same time, in a way
-of their own: a natural one, a bold one and a simple one. They grow next to each other, running, and you can open any of them and try it out while it's being built.
+of their own: a natural one, a bold one and a simple one. They grow next to each other, running, and they are what you see first if you open the window meanwhile. You can open any
+of them and try it out while it's being built.
 
 ![Three versions of the whole product side by side, each by another model. One is ready, two are still being built, and under each is a button to take it](assets/race.png)
 
@@ -139,8 +140,9 @@ of their own: a natural one, a bold one and a simple one. They grow next to each
 - **You don't have to be there.** Once all of them are ready, you have ten minutes to pick one. Then the orchestrator does. **I need longer** stops the clock.
 - **One builder** is the quickest way to something small: it builds the whole thing in one go, and the team goes on from there.
 
-It works from a sketch too (**Race to build it**), and for the next version of something that exists already. Until you take one, three builders use about three times
-as much of your plans as one. What they made is kept on branches. In a terminal it's `agentos run --race "a habit tracker"`, and you can say how many, or who:
+It works from a sketch too (**Race to build it**), and for the next version of something that exists already: then all of them go on from what is there, and what works now has to work
+afterwards too. Until you take one, three builders use about three times as much of your plans as one. What they made is kept on branches. In a terminal it's
+`agentos run --race "a habit tracker"`, and you can say how many, or who:
 
 ```bash
 agentos run --race "opus, astra" "a habit tracker with streaks"

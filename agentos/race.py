@@ -18,7 +18,7 @@ from .faults import RunFailed
 from .leads import listed
 from .mainline import there
 from .pins import HURRY, choice, new_task
-from .place import know
+from .place import how as served
 from .running import guess, site
 from .talks import LEAD, OPEN
 
@@ -27,7 +27,8 @@ RACE, BUILDER = "race", "builder"
 AIM, LEAST = (10, 20), 5  # minutes a version should take if there is time, and if there isn't
 SHARE = 0.35  # of the time that is left, which a first version may take at most
 ENOUGH = 12  # minutes that have to be left for anything else to be worth starting
-SAYS = re.compile(r"(?im)^[\W_]*(setup|start|check)[\W_]*:[ \t]*(.*)$")
+SAYS = re.compile(r"(?i)[\W\d_]*(setup|start|check)[\W_]*:(.*)")
+BELOW = re.compile(r"\s*(?:```.*\n((?:(?!\s*```).*\n)+)\s*```|`([^`\n]+)`\s*(?:\n|\Z))")
 NONE = re.compile(r"(?i)(none|nothing|not?|n/?a)\b|\W*$")
 PAGE = re.compile(r"(?i)((open|start|xdg-open)\s+)?[\w./\\-]*\.html?\b.*")  # opening a file isn't serving anything
 
@@ -48,8 +49,13 @@ def tidy(text: str) -> dict:
 
 def commands(note: str) -> dict[str, str]:
     """What the lines at the end of a builder's note say about how it's set up, started and checked. Empty for what it doesn't take, and what they don't mention isn't in there."""
-    out = {}
-    for what, said in SAYS.findall(note):
+    out, lines = {}, note.splitlines()
+    for i, line in enumerate(lines):
+        if not (m := SAYS.match(line)):
+            continue
+        what, said = m[1], m[2]
+        if not said.strip("*_` \t") and (b := BELOW.match("\n".join(lines[i + 1:]))):  # the line only names it, and it's in a block below
+            said = " && ".join(x.strip().removeprefix("$ ") for x in (b[1] or b[2]).splitlines() if x.strip() and not x.lstrip().startswith("#"))
         quoted = re.search(r"`+([^`]+)`+", said)
         said = (quoted[1] if quoted else re.sub(r"\s+\([^()&|;$]*\)\W*$", "", said.strip().strip("*").strip())).strip().removeprefix("$ ")
         said = re.sub(r"^<([^<>]*)>$", r"\1", said)
@@ -76,7 +82,8 @@ class Race:
         from .booth import built  # which needs this module first
         s, turn = self.s, 1 + len({(t.get("way") or {}).get("group") for t in self.entries()})
         on, group = self.entrants(), f"{RACE}-{turn}" if turn > 1 else RACE
-        late, n = built(self.root, s["integ"]), len(on)
+        late, n, project = built(self.root, s["integ"]), len(on), self.cfg.project
+        which = "next" if late else "first"
         if again and (wish := f"\n\nLater request from the user, who has seen {len(self.entries())} versions and liked none of them: {self.signed(again, by)}") not in s["goal"]:
             s["goal"] += wish
         if not s["orchestrator"]:  # nobody has asked it anything yet, but who leads is to be seen from the start
@@ -84,13 +91,13 @@ class Race:
         names = []
         for i, name in enumerate(on):
             m = self.builder(i, name)
-            t = new_task(f"{group}-{'abc'[i]}" if n > 1 else group, f"Version {i + 1}" if n > 1 else "First version", P.entry(late, i, n), owner=m["id"], agent=name, minutes=AIM[0], race=True,
-                         by=by or s.get("by", ""), round=s["round"], commit="Build the next version" if late else "Build the first version", **({"missed": again} if again else {}),
+            t = new_task(f"{group}-{'abc'[i]}" if n > 1 else group, f"Version {i + 1}" if n > 1 else f"{which.capitalize()} version", P.entry(late, i, n), owner=m["id"], agent=name, minutes=AIM[0], race=True,
+                         late=late, verify=s["plan"]["verify"] if late else project["verify"], by=by or s.get("by", ""), round=s["round"], commit=f"Build the {which} version", **({"missed": again} if again else {}),
                          **({"way": {"group": group, "n": i + 1, "of": n, "ready": False, "picked": False}} if n > 1 else {}))
             self.add_pin(t, m, False)
             names.append(name)
-        self.log("step", (f"{n} builders each make the whole {'next' if late else 'first'} version at the same time, on {listed(names)}. Take the one you like, whenever you like" if n > 1 else
-                          f"{names[0]} builds the whole {'next' if late else 'first'} version in one go, and the team goes on from there"))
+        self.log("step", (f"{n} builders each make the whole {which} version at the same time, on {listed(names)}. Take the one you like, whenever you like" if n > 1 else
+                          f"{names[0]} builds the whole {which} version in one go, and the team goes on from there"))
         self.store.save()
 
     def entrants(self) -> list[str]:
@@ -125,20 +132,30 @@ class Race:
         else:
             most = max(LEAST, min(AIM[1] + 5, SHARE * left))
             clock = f"It's {at(0)} now, and everything has to be finished at {at(left)}. So be done with this by {at(most)}, whatever isn't in it then: a team goes on from there, and it needs its time too."
-        from .booth import built
-        return P.race(self.s["goal"], self.rules(before=False), self.brief(), self.story(), way.get("n", 1) - 1, way.get("of", 1), clock, built(self.root, self.s["integ"]), t.get("missed", ""))
+        now = self.runs_now(t, self.home / t["id"])
+        runs = listed(f"{what} with `{now[k]}`" for k, what in (("setup", "set up"), ("start", "started"), ("verify", "checked")) if now[k])
+        return P.race(self.s["goal"], self.rules(before=False), self.brief(), self.story(), way.get("n", 1) - 1, way.get("of", 1), clock, bool(t.get("late")), t.get("missed", ""), runs)
 
     # ---- a version says itself how it's started ----------------------------------------------------
 
+    def runs_now(self, t: dict, wt: Path) -> dict[str, str]:
+        """How the product was set up, started and checked before this version. If there is none yet, that's what you have set."""
+        plan = self.s["plan"]
+        if not t.get("late"):
+            return {k: self.cfg.project[k] for k in ("setup", "start", "verify")}
+        how = served(self.root, self.cfg.project, wt)
+        return {"setup": how["setup"] or plan["setup"], "start": how["start"], "verify": plan["verify"]}
+
     def heed(self, t: dict, wt: Path) -> None:
-        """How this version is set up, started and checked, as its builder says. What you have set counts more, and what nobody says can often be seen."""
-        was, mine = t.get("said", {}), self.cfg.project
+        """How this version is set up, started and checked, as its builder says. What you have set counts more. What they don't say stays as it was before, and if nothing was there it can often be seen."""
+        was, mine, now = t.get("said", {}), self.cfg.project, self.runs_now(t, wt)
         said = {**was, **commands(t["note"])}
-        how = {"start": said.get("start", ""), "setup": said.get("setup", "")}
-        if not how["start"] and site(wt) is None:
-            how = guess(wt) or how
+        how = {k: said.get(k, now[k]) for k in ("start", "setup")}
+        if not how["start"] and site(wt) is None:  # no file in it opens by itself
+            seen = now if now["start"] else guess(wt) or how
+            how = {"start": seen["start"], "setup": seen["setup"] or how["setup"]}
         t["said"], t["how"] = said, {"start": mine["start"] or how["start"], "setup": mine["setup"] or how["setup"], "ok": True}
-        if not mine["verify"] and said.get("check") != was.get("check"):  # else it may have been put right since
+        if not mine["verify"] and said.get("check") != was.get("check") and (said["check"] or not t.get("late")):  # else it may have been put right since
             t["verify"] = said["check"]
 
     def longest(self, t: dict) -> float:
@@ -155,11 +172,10 @@ class Race:
         return t.get("how") if t.get("race") and not there(t) else None
 
     def settle_on(self, t: dict) -> None:
-        """This version is the product from now on, so what sets it up, starts it and checks it counts for everyone."""
+        """This version becomes the product, so what sets it up, starts it and checks it counts for everyone."""
         plan, how = self.s["plan"], t["how"]
         plan.update(start=how["start"], setup=how["setup"], verify=t["verify"])
         self.s["clean"].pop("verify", None)
-        know(self.root, start=how["start"], setup=how["setup"], t=time.time())
 
     # ---- what the user says meanwhile --------------------------------------------------------------
 

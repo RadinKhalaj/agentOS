@@ -226,7 +226,7 @@ class Sketches:
         name, home = f"sketch-{item['n']}", self.place / s["id"] / str(item["n"])
         wt, page, why = orch.home / name, orch.home / name / PAGE, "nobody could do it"
         try:
-            await coach.whole(g.add_copy, self.root, wt, "HEAD")
+            await system.whole(g.add_copy, self.root, wt, "HEAD")
             for agent in who:
                 async with room.of(agent):
                     if not (a := orch.choose(agent)):
@@ -261,7 +261,7 @@ class Sketches:
             with self.lock:
                 item.update(state="ready" if item["sha"] else "failed", error=why)
         finally:
-            await coach.whole(orch.clear, wt)
+            await system.whole(orch.clear, wt)
 
     def _read(self, page: Path) -> bytes:
         return page.read_bytes() if page.is_file() and not page.is_symlink() else b""

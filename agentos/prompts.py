@@ -1420,30 +1420,34 @@ ENTRIES = ("The most natural way, the way a good team would do it, done really w
            "The shortest way through it: as few screens, steps and words as possible, so that anyone understands it within three seconds and is done within ten.")
 
 
-def race(goal, conventions, event, before, way, many, clock, there, missed="") -> str:
-    """For someone who builds a whole version alone. `way` is which of `many` this is, and `missed` is what the user didn't find in any of those they have seen."""
+def race(goal, conventions, event, before, way, many, clock, there, missed="", runs="") -> str:
+    """For someone who builds a whole version alone. `way` is which of `many` this is, `there` whether it goes on from something, `missed` what the user didn't find in any of those they have seen, and `runs` how it's set up, started and checked so far."""
     seen = f"\n# What the user says about the versions they have seen\nThey liked none of them: {missed}\n" if missed else ""
     rivals = f"""
 # You are one of several
 {many - 1} other{'s build' if many > 2 else ' builds'} the same at the same time, {'each alone' if many > 2 else 'alone too'}. The user watches all of them grow and takes one, and the team goes on from that one. So don't play safe and don't \
 explain alternatives: go for yours, and finish it. Yours is this one:
 {ENTRIES[way]}
-""" if many > 1 else ""
-    return f"""You build the whole first version of a product, alone and in one go. There is no plan to wait for, and nobody can answer questions meanwhile. So look at what there is, decide quickly, and build. The current directory is \
-your own checkout{' of the project as it is now. Get to know it before you change anything: ARCHITECTURE.md and the README if there are any, and then what this touches' if there else ', and there is nothing in it yet'}.
+{"That is about what you add. What is there already stays, except for what the user wants to be different." + chr(10) if there else ""}""" if many > 1 else ""
+    steps = """- The user sees it running all the time. So it opens and works after each of your steps. First comes what they want now, until its main path works for real from beginning to end, and then the rest, the most important first.
+- It stays the same product. What works in it now still works afterwards, and so do its tests. Keep to what it's built with, how it's divided and how it looks, except for what the user wants to be different. \
+Nobody should need another account, key or server before they see what is new. Where real data is missing, use believable sample data, and mark it as that.""" if there else """- The user sees it running from the first minute on. \
+So within a few minutes there is a page that opens and looks like the start of the product. Then comes the main path, until it works for real from beginning to end, and then the rest, the most important first. After each of these steps it opens and works.
+- If the user names a stack, take that. If not, take the one you are quickest and surest with, and few parts. Nobody should need an account, a key or a database server before they see something. Where real data is missing, use believable sample data, and mark it as that."""
+    return f"""You build the whole {'next' if there else 'first'} version of a product, alone and in one go{': what the user wants now, on top of what is there' if there else ''}. There is no plan to wait for, and nobody can answer questions \
+meanwhile. So look at what there is, decide quickly, and build. The current directory is your own checkout of the project\
+{' as it is now. Get to know it before you change anything: ARCHITECTURE.md and the README if there are any, and then what this touches' if there else '. Nothing is built in it yet. If there are notes, data or pictures in it, they are for this, so look at them first'}.
 
 # What the user wants
 {goal}
 {_part("What holds for everyone", conventions)}{event}{_part("What has happened in this project so far", before)}{seen}{rivals}
 # How to go about it
 - {clock}
-- The user sees it running from the first minute on. So within a few minutes there is a page that opens and looks like the start of the product. Then comes the main path, until it works for real from beginning to end, and then the rest, \
-the most important first. After each of these steps it opens and works.
-- Take the stack you are quickest and surest with, and few parts. Nobody should need an account, a key or a database server before they see something. Where real data is missing, use believable sample data, and mark it as that.
+{steps}
 - A small thing that is finished beats a big one that isn't. What you leave out isn't on the page either: no dead buttons, and no "coming soon".
-- It looks like a finished product, with a look of its own that fits the idea and the people it's for: content that could be real, clear empty, loading and error states, enough contrast, and it works on a phone that is 390 pixels wide. \
-Stay away from what generated pages always look like: purple gradients, a row of equal cards with icons, everything centred and rounded, emoji for icons.
-- Several agents go on from yours side by side. So divide it into files by what they do, not one big one, and say in a short README how it's divided, set up and started.
+- {"What is new looks as if it had always been part of it" if there else "It looks like a finished product, with a look of its own that fits the idea and the people it's for"}: content that could be real, clear empty, loading and error states, enough contrast, \
+and it works on a phone that is 390 pixels wide. Stay away from what generated pages always look like: purple gradients, a row of equal cards with icons, everything centred and rounded, emoji for icons.
+- Several agents go on from yours side by side. So {"put what is new in files by what they do, not in one big one, and bring the README up to date" if there else "divide it into files by what they do, not one big one, and say in a short README how it's divided, set up and started"}.
 - The orchestrator tests your work with its own tests, including edge cases: empty and invalid input, boundaries, failures, repeated calls. Handle them, and add a few tests yourself for whatever decides or calculates something.
 
 # Rules
@@ -1455,7 +1459,9 @@ never through a fixed port.
 - Don't put secrets in files, and don't credit AI tools anywhere in the code, docs or package metadata.
 
 # When you're done
-Finish with a short note for the user: what it is, what is special about it, and what is missing or only pretended. Put these three lines at the very end of it, each with one command, or with the word none if it takes none:
+{f"{'So far the product is' if there else 'The user wants it'} {runs}. That has to work with your version too{', or the lines below say what it takes from now on' if there else ''}.{chr(10)}" if runs else ""}\
+Finish with a short note for the user: what {'is new' if there else 'it is'}, what is special about it, and what is missing or only pretended. \
+Put these three lines at the very end of it, each with one command{' for the whole product' if there else ''}, or with the word none if it takes none:
 Setup: <what installs everything it needs>
 Start: <what serves it in a browser on the port in PORT. none if opening its files is enough, or if there is nothing to open>
 Check: <what runs your tests, and then ends by itself>"""
@@ -1465,7 +1471,7 @@ def entry(there, way, many) -> str:
     """What one of these versions is, for whoever tests and reviews it."""
     return (f"Build the {'next' if there else 'first'} version of the whole product, alone and in one go. The goal is the spec. This version is there so that the user soon sees what it's going to be like, and the team goes on from it right after. "
             "So its main path has to work for real from beginning to end, and whatever is on it has to work too. That something from the goal is still missing or only pretended is no reason to send it back, as long as the note says so: "
-            "the team does that next." + (f"\n\nIt's one of {many} versions that were built at the same time, and this was the idea behind it: {ENTRIES[way]}" if many > 1 else ""))
+            "the team does that next." + (" What worked in the product before has to work in it too, except for what the goal wants to be different." if there else "") + (f"\n\nIt's one of {many} versions that were built at the same time, and this was the idea behind it: {ENTRIES[way]}" if many > 1 else ""))
 
 
 def meanwhile(what) -> str:
@@ -1518,10 +1524,11 @@ REST = _obj(
 
 
 def rest(goal, conventions, event, task, shots, others, team, size, agents, max_agents, minutes, plan, spend="balanced", barred=(), said="", wrong="", asks="") -> str:
-    """A first version is in the product: what comes next? `others` are the versions that weren't taken."""
+    """A whole version is in the product: what comes next? `others` are the versions that weren't taken."""
     way, now = task.get("way"), ", ".join(f"{name}: `{plan[k]}`" for k, name in (("setup", "set up"), ("start", "started"), ("verify", "checked")) if plan.get(k))
     those = "\n\n".join(f"## {r['title']}, by {r['agent']}\nThe idea behind it: {ENTRIES[r['n'] - 1]}\nIts files are on the branch `{r['branch']}`.\n{r['note']}" + (f"\nHow it looks:\n{_shots(r['shots'])}" if r["shots"] else "") for r in others)
-    return f"""You are the orchestrator of a team of coding agents. {'Several agents have each built the whole first version, and one of them was taken' if way else 'One agent has built the whole first version in one go'}. It's in the product now, and the team goes on \
+    which = "next" if task.get("late") else "first"
+    return f"""You are the orchestrator of a team of coding agents. {f'Several agents have each built the whole {which} version, and one of them was taken' if way else f'One agent has built the whole {which} version in one go'}. It's in the product now, and the team goes on \
 from it at once. Find out what comes next, and split it among them. You don't write the code yourself. The current directory is a copy of the project with that version in it. You can run things here, and whatever you change is thrown away.
 
 # What the user wants
@@ -1962,7 +1969,7 @@ settle first, so that all of them hear the same. If the user wants an agent gone
 the user asks for it, or when their work can only be sorted out between them. If the user says who, it is exactly \
 them; otherwise pick only those whose work it touches."""
     if race:
-        work, talks = (f"{'An agent is' if race == 1 else f'{race} agents are'} building the whole first version right now, {'alone' if race == 1 else 'each alone and in a way of its own, and the user takes one of them'}. So there is no work to hand out yet, and "
+        work, talks = (f"{'An agent is' if race == 1 else f'{race} agents are'} building a whole version of the product right now, {'alone' if race == 1 else 'each alone and in a way of its own, and the user takes one of them'}. So there is no work to hand out yet, and "
                        f"the current directory doesn't have what they have made so far. If this message changes what has to be built, say so in `builders`: {'it hears' if race == 1 else 'all of them hear'} that at once. What comes after this version is planned "
                        "once it's there, with everything the user has said until then, so what can wait you can promise for later."), ""
     return f"""You are {'the lead' if leads else 'the' if alone else 'an'} orchestrator of a team of coding agents, mid-project. {where[0].upper() + where[1:]} has sent you a message. \
@@ -2018,7 +2025,8 @@ def sketch(idea, event, direction, wish, there) -> str:
 
 # What to make
 {_PAGE}
-{"- The current directory has a project already, and this is for something new in it. Have a look at how that looks and works, and make yours fit in with it." if there else ""}
+{"- The current directory has a project already, and this is for something new in it. Have a look at how that looks and works, and make yours fit in with it." if there else "- If there are notes, data or pictures in the current directory, they are for this idea. Use what fits."}
+
 They want to see it in a few minutes, so don't plan for long, and stay below some 700 lines. Write the file, read it once more for mistakes, and stop. Change and create nothing else. \
 Then reply with one short sentence for the user that says what is special about yours, without praising it."""
 

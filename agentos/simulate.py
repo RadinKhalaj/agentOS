@@ -279,7 +279,7 @@ def rest(prompt: str, schema: dict) -> dict:
     new = {"id": "guide-writer", "role": "Guide writer", "model": next(iter(hired["model"].get("enum") or ["penny"])), "effort": "default", "instructions": "Pretend to work with care.",
            **{k: v for k, v in (("why", "Nobody here has the time to write it down."), ("user_asked", False)) if k in hired}}
     guide = {**base, "id": f"guide-{mark}", "title": "A guide for the first visit", "owner": new["id"], "prompt": f"Write docs/guide-{mark}.md for: {between(prompt, '# What the user wants' + chr(10))}", "files": [f"docs/guide-{mark}.md"], "commit": "Add a guide"}
-    return {"says": ("The version you took has what you asked for. The others each had one thing that was better, so those come over now" if others else "The first version has what you asked for") + ", and somebody writes a guide. (Pretend, like everything in a simulation.)",
+    return {"says": ("The version you took has what you asked for. The others each had one thing that was better, so those come over now" if others else "This version has what you asked for") + ", and somebody writes a guide. (Pretend, like everything in a simulation.)",
             "better": [{"version": name, "what": GOOD[way][0], "taken": True, "why": ""} for way, name in others], "conventions": "Plain HTML, CSS and JavaScript, no build step. What is on the board comes from data.js.", "verify": "", "lint": "", "coverage": "",
             "decisions": [], "team": [new], "tasks": [*tasks, guide]}
 
@@ -607,7 +607,7 @@ def main() -> None:
     title = between(prompt, "# Your task: ", "\n")
     piece = OF.get(title, "") or (args.resume.split(".")[1] if args.resume.count(".") == 2 else "") or "other"
     way = next((i for i, idea in enumerate(prompts.ENTRIES) if idea in prompt), 3)  # of several versions, or the only one
-    if prompt.startswith(prompts.race("", "", "", "", 0, 1, "", False)[:60]):
+    if re.match(r"You build the whole \w+ version of a product", prompt):
         piece = f"race{(way + 3) % 4 if 'They liked none of them: ' in prompt else way}"
     session = args.resume or f"pretend.{piece}.{secrets.token_hex(4)}"
     emit(type="system", subtype="init", session_id=session)
