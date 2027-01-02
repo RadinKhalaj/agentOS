@@ -12,6 +12,7 @@ import re
 import secrets
 import shlex
 import time
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,17 +25,22 @@ from .config import EFFORTS, LEADERS, Agent, Config, ConfigError, change, fittin
 from .faults import RunFailed
 from .hiring import Hiring, requests
 from .leads import AUTO, MOST, NOBODY, Leads, Note, active, called, check_edit, edit_lead, edit_leads, head, listed, named, on_model, own_effort, set_effort
-from .mainline import WANTED, Mainline, enter, listing
+from .mainline import OUT, WANTED, Mainline, enter, listing, there
 from .memory import Memory, Record, learned, merge, tidy
 from .pins import EXTRA, Pins, Pointed, choice
 from .pins import tidy as pin_of, what as pinpoint
 from .place import agreed
+from .race import Race
+from .race import tidy as entry_of
 from .sandbox import Sandbox, SandboxError, sweep
 from .sight import WHOLE, Sight
 from .talks import ALL, LEAD, OPEN, YOU, Talks
 
 NOTHING = "no files changed"
+AGAIN = ("go over it again", "", [])  # not a problem: it's in, and its agent looks at it once more while the others go on
+SETTLE = 3  # minutes that the tests and the review of work that is in the product may still take
 DROPPED = "dropped by the orchestrator"
+NO_TIME, NO_MONEY = "out of time", "cost cap reached"
 COOLDOWN = 600  # seconds to leave a rate-limited agent alone
 CODE = frozenset(""".py .js .jsx .ts .tsx .mjs .cjs .vue .svelte .go .rs .java .kt .swift .m .rb .php .c .cc .cpp .h .hpp .cs
     .fs .sh .bash .ps1 .sql .lua .dart .scala .ex .exs .erl .clj .hs .ml .r .jl .zig .sol .ipynb""".split())
@@ -134,6 +140,14 @@ def point_at(root: Path, s: dict, text: str, cfg: Config, by: str = "") -> None:
     s.update(goal=f"{pin['text'] or 'Show me something better.'}\n\n(About {pinpoint(pin)}, in the running product.)", plan={**usual(root, cfg), "summary": "", "talks": []}, pins=[pin], quick=True, status="running", approved=True)
 
 
+def start_race(root: Path, s: dict, text: str, cfg: Config, by: str = "") -> None:
+    """A run that begins with several whole versions instead of a plan. Whoever starts it has agreed to what these run. Raises ValueError."""
+    r = entry_of(text)
+    for name in r["on"]:
+        cfg.use(cfg.find(name))
+    s.update(goal=s["goal"] or r["text"], plan={**usual(root, cfg), "summary": "", "talks": []}, race={"many": r["many"], "on": [cfg.find(n) for n in r["on"]], "rest": ""}, status="running", approved=True)
+
+
 def new_run_id() -> str:
     """Sorts by time, to the millisecond, and is never the same twice, also not on two computers sharing a repo."""
     now = time.time()
@@ -171,10 +185,10 @@ def go_on(s: dict, last: dict) -> None:
 def ready_to_resume(s: dict) -> None:
     """Give everything that isn't finished another go."""
     for t in s["tasks"]:
-        if t["status"] != "done" and t["error"] != DROPPED:
+        if t["status"] != "done" and t["error"] != DROPPED and not t.get("aside"):
             was = t["status"]
             enter(t, "pending")
-            t.update(was=was, tried=[], revisions=0, conflicts=0, handovers=0, kept_branch="", blips=0)
+            t.update(was=was, tried=[], revisions=0, conflicts=0, handovers=0, kept_branch="", blips=0, stays="")
     s["status"] = "running" if s["approved"] else "approval" if s["tasks"] else "planning"
     s.update(ended=None, error="")
 
@@ -252,14 +266,12 @@ def chains(tasks: list[dict]) -> tuple[dict[str, float], list[str]]:
     """For every open task: the minutes from its start until everything that waits for it is done, one after the other.
     And the longest such chain, which decides when the run can end at the earliest."""
     left = {t["id"]: t for t in tasks if t["status"] in OPEN}
-    after = {i: [o["id"] for o in left.values() if i in {*o["depends_on"], *o.get("after", ())}] for i in left}
+    after = {i: [o["id"] for o in left.values() if i in {*o["depends_on"], *o.get("after", ())}] if not there(left[i]) else [] for i in left}  # nobody waits for what is in
     rest: dict[str, float] = {}
 
     def length(i: str, seen: frozenset) -> float:
         if i not in rest:
-            t = left[i]
-            worked = sum((x["end"] or time.time()) - x["start"] for x in t["spans"]) / 60
-            rest[i] = max((t.get("minutes") or GUESS) - worked, 1) + max((length(n, seen | {i}) for n in after[i] if n not in seen), default=0)
+            rest[i] = still(left[i]) + max((length(n, seen | {i}) for n in after[i] if n not in seen), default=0)
         return rest[i]
 
     for i in left:
@@ -271,12 +283,21 @@ def chains(tasks: list[dict]) -> tuple[dict[str, float], list[str]]:
     return rest, chain
 
 
+def took(t: dict) -> float:
+    """Minutes that agents have worked on it."""
+    return sum((x["end"] or time.time()) - x["start"] for x in t["spans"]) / 60
+
+
+def still(t: dict) -> float:
+    """Minutes that it will need, as far as anyone knows."""
+    return SETTLE if there(t) else max((t.get("minutes") or GUESS) - took(t), 1)
+
+
 def needed(tasks: list[dict], hands: int) -> float:
     """Minutes until all of it is done, if it goes on like it did so far: the longest chain, or the whole work shared by those who do it."""
-    took = lambda t: sum((x["end"] or time.time()) - x["start"] for x in t["spans"]) / 60
-    done = [t for t in tasks if t["status"] == "done" and t.get("minutes") and t["spans"]]
+    done = [t for t in tasks if there(t) and t.get("minutes") and t["spans"]]
     pace = min(max(sum(map(took, done)) / sum(t["minutes"] for t in done), 0.5), 4) if done else 1
-    own = [max((t.get("minutes") or GUESS) - took(t), 1) for t in tasks if t["status"] in OPEN]
+    own = [still(t) for t in tasks if t["status"] in OPEN and not there(t)]
     return pace * max(max(chains(tasks)[0].values(), default=0), sum(own) / max(hands, 1))
 
 
@@ -292,7 +313,7 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-") or "task"
 
 
-class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
+class Orchestrator(Leads, Hiring, Mainline, Sight, Pins, Race):
     def __init__(self, root: Path, cfg: Config, store: Store, on_event=lambda ev: None, auto_approve=False, helpers=None):
         self.helpers = helpers  # teammates' computers, if the session is shared
         self.root, self.cfg, self.store = root, cfg, store
@@ -306,7 +327,10 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         self.cooling: dict[str, float] = {}
         self.offline: dict[str, str] = {}
         self.jobs: dict[str, asyncio.Task] = {}
+        self.returning: list[str] = []  # tasks whose agents have to correct something, and wait for a place
+        self.ahead: dict[str, asyncio.Task] = {}  # what comes at the end and has begun already
         self.side: set[asyncio.Task] = set()  # steering conversations in progress
+        self.going_on = False  # whether what comes after a first version is being found out
         self.inbox: asyncio.Queue = asyncio.Queue()
         self.rest: dict[str, float] = {}  # minutes of work waiting for each open task
         self.begin()
@@ -668,7 +692,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         s, left = self.s, self.minutes_left()
         if left is None or left < 3 or self.side or self.paused or len(s["cuts"]) > 1 or s["cuts"] and time.time() - s["cuts"][-1] < 600:
             return
-        if not any(t["status"] == "done" and t["spans"] for t in s["tasks"]) or not any(t["status"] == "pending" and not t["started"] for t in s["tasks"]):
+        if not any(there(t) and t["spans"] for t in s["tasks"]) or not any(t["status"] == "pending" and not t["started"] for t in s["tasks"]):
             return  # no idea yet how fast it goes, or nothing left to drop
         need = needed(s["tasks"], min(len(self.crew()), max(self.cfg.run["max_agents"], s["size"])))
         if need > left + max(3, 0.15 * left):
@@ -749,7 +773,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             self.store.save()
 
     def note_agents(self) -> None:
-        busy = [t["agent"] for t in self.s["tasks"] if t["id"] in self.jobs]
+        busy = [t["agent"] for t in self.engaged()]
         self.s["agents"] = {
             n: {"model": a.model, "cli": a.resolve_cli(), "allowed": self.allows(n), "running": busy.count(n), "lent": sorted(w for w in self.lent.get(n, {}) if w in self.around),
                 "state": "ready" if self.usable(n) else "offline" if self.lost(n) else "limited",
@@ -872,10 +896,9 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                                 ("\n".join(errors[-4:]) or (f"You allow only {listed(self.s['only'])}, and none of them can work right now." if self.s["only"] else "None is installed. Try `agentos doctor`.")))
             wait = max(0.0, min(back) - time.time()) + 0.1
             self.log("warn", f"waiting {wait / 60:.0f} min for an orchestrator: nothing is merged without its review", task)
-            try:
-                await asyncio.wait_for(self.swap(me).wait(), wait)
-            except TimeoutError:
-                pass
+            with suppress(TimeoutError):
+                async with asyncio.timeout(wait):
+                    await self.swap(me).wait()
 
     async def wait_out(self, name: str, attempt: int, task: str) -> None:
         pause = PAUSE * 4 ** attempt
@@ -982,7 +1005,15 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         return [m for m in self.s["team"] if not m.get("gone")]
 
     def load(self, m: dict) -> int:
-        return sum(t["owner"] == m["id"] and t["status"] in OPEN for t in self.s["tasks"])
+        return sum(t["owner"] == m["id"] and t["status"] in OPEN and not there(t) for t in self.s["tasks"])
+
+    def engaged(self) -> list[dict]:
+        """The tasks whose agents can't start anything else yet. Once the work is in, that's only while they correct something about it."""
+        return [t for t in map(self.task, self.jobs) if t["status"] == "running" or not there(t)]
+
+    def at_work(self) -> list[dict]:
+        """Those that take up a place. The others only wait for the user."""
+        return [t for t in self.engaged() if t["status"] != "deciding"]
 
     def give(self, t: dict, m: dict) -> None:
         t["owner"], t["agent"], t["session"], t["tried"] = m["id"], m["agent"], None, []
@@ -991,13 +1022,14 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
 
     def rebalance(self, rest: dict[str, float]) -> None:
         """Someone with nothing left to do takes a task that could start now, if its owner is still busy with another."""
-        busy, talking = {self.task(i)["owner"] for i in self.jobs}, self.talks.busy()
+        working = self.engaged()
+        busy, talking = {t["owner"] for t in working}, self.talks.busy()
         for m in self.crew():
-            if self.load(m) or m["id"] in busy | talking or len(self.jobs) >= max(self.cfg.run["max_agents"], self.s["size"]):
+            if self.load(m) or m["id"] in busy | talking or len(working) >= max(self.cfg.run["max_agents"], self.s["size"]):
                 continue
             t = max((t for t in self.s["tasks"] if t["status"] == "pending" and t["id"] not in self.jobs and t["owner"] in busy - talking and not t["started"]
-                     and not t.get("assigned") and self.boss(t) in self.led_by(m) and all(self.task(d)["status"] == "done" for d in [*t["depends_on"], *t.get("after", ())])
-                     and not any(overlap(t, self.task(i)) for i in self.jobs)), key=lambda t: rest.get(t["id"], 0), default=None)
+                     and not t.get("assigned") and self.boss(t) in self.led_by(m) and all(there(self.task(d)) for d in [*t["depends_on"], *t.get("after", ())])
+                     and not any(overlap(t, o) for o in working)), key=lambda t: rest.get(t["id"], 0), default=None)
             if t:
                 was = self.member(t)
                 model = t["agent"] if t["agent"] != was["agent"] else m["agent"]  # one chosen for the task stays with it
@@ -1015,6 +1047,9 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
 
     async def release(self, t: dict) -> None:
         """Take a task back from whoever is on it. The next one carries on from its files."""
+        if there(t) and t.get("ours"):  # nobody is, as long as it's being tested and reviewed
+            t["session"] = None
+            return
         await self.interrupt(t, "handed over to someone else")
         if t["status"] in OPEN:
             t["session"] = None
@@ -1023,6 +1058,9 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         """Hand a departing member's open tasks to whoever has the least to do."""
         for t in self.s["tasks"]:
             if t["owner"] == m["id"] and t["status"] in OPEN:
+                if t.get("race") and choice(t) and len(self.racing()) > 1:  # the others build one too, so nobody has to go on with this one
+                    await self.put_aside([t], t["id"], f"{m['role']} was taken off the team")
+                    continue
                 await self.release(t)
                 if t["status"] in OPEN:
                     heir = min(self.heirs(t), key=self.load)
@@ -1079,7 +1117,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         elif e["op"] == "add":
             self.log("team", f"{by or 'you'} added {m['role']}, on {on_model(self.s, m, m['agent'])}", by=by)
             self.store.save()
-            if self.s["plan"]:
+            if self.s["plan"] and not self.racing():  # else they get something to do once there is a first version
                 await self.steer(
                     f"I added {m['role']} (id {m['id']}, on {m['agent']}) to the team. {m['instructions']}\nGive them useful "
                     "work now: hand over pending tasks with `assign`, or add tasks for what is missing or could be better. "
@@ -1254,9 +1292,9 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         """A model free to do this task now: the member's own, else a stand-in if that can't work.
         None if there isn't one, or the member is busy with another task."""
         group = (t.get("way") or {}).get("group")  # one agent shows several ways at the same time, each on another model
-        if any(o["owner"] == t["owner"] and not (group and (o.get("way") or {}).get("group") == group) for o in map(self.task, self.jobs)):
+        if any(o["owner"] == t["owner"] and not (group and (o.get("way") or {}).get("group") == group) for o in self.engaged()):
             return None
-        busy = [o["agent"] for o in map(self.task, self.jobs) if o["status"] != "deciding"]
+        busy = [o["agent"] for o in self.at_work()]
 
         def free(n):
             return busy.count(n) < self.room(n)
@@ -1278,32 +1316,39 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
 
     def start_ready(self, rest: dict[str, float]) -> None:
         """Start what can start. What the most work is waiting for goes first."""
+        self.settle_rest()
         talking, most = self.talks.busy(), max(self.cfg.run["max_agents"], self.s["size"])
         for t in sorted(self.s["tasks"], key=lambda t: (not t.get("pin"), -rest.get(t["id"], 0))):  # what the user has pointed at is waited for
             if t["status"] != "pending" or t["id"] in self.jobs or t["owner"] in talking:
                 continue
             deps = [self.task(d) for d in t["depends_on"]]
-            if dead := [d["id"] for d in deps if d["status"] in ("failed", "cancelled", "blocked")]:
+            if dead := [d["id"] for d in deps if d["status"] in ("failed", "cancelled", "blocked") and not there(d)]:
                 self.set(t, "blocked", f"needs {', '.join(dead)}")
                 self.log("warn", f"blocked: needs {', '.join(dead)}", t["id"])
                 self.keep_partial(t)
                 continue
-            if any(o["status"] in OPEN for o in map(self.task, t.get("after", ())) if o):
+            if any(o["status"] in OPEN and not there(o) for o in map(self.task, t.get("after", ())) if o):
                 continue
-            working = sum(self.task(i)["status"] != "deciding" for i in self.jobs)  # the others only wait for the user
-            if any(d["status"] != "done" for d in deps) or working >= most + EXTRA * bool(t.get("pin")) or self.waits(t):
+            if not all(map(there, deps)) or self.leaving & self.jobs.keys() & {d["id"] for d in deps} or len(self.at_work()) >= most + EXTRA * bool(t.get("pin")) or self.waits(t):
                 continue
             if all(self.lost(n) or n in t["tried"] for n in self.staff(self.led_by(self.member(t)))):
                 self.set(t, "failed", t["error"] or "no agent left that can take this")
                 self.score(t, False)
                 self.log("error", f"failed: {t['error']}", t["id"])
-                self.keep_partial(t)
+                self.see_off(t)
                 continue
             if name := self.pick(t):
                 if name != t["agent"]:
                     self.log("step", f"{t['owner']} moves from {t['agent']} to {name}", t["id"], name)
                     t["agent"], t["session"] = name, None
                 enter(t, "running")
+                self.jobs[t["id"]] = asyncio.create_task(self.run_task(t))
+
+    def settle_rest(self) -> None:
+        """What was being tested and reviewed when it was interrupted goes on. That needs no agent."""
+        for t in self.s["tasks"]:
+            if t["status"] == "pending" and t["id"] not in self.jobs and there(t) and t.get("ours") and not t.get("told"):
+                enter(t, "reviewing")
                 self.jobs[t["id"]] = asyncio.create_task(self.run_task(t))
 
     async def hand_over(self, t: dict, reason: str, detail: str, m: dict | None) -> None:
@@ -1345,15 +1390,15 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         t["handovers"] = t.get("handovers", 0) + 1
         t["revisions"] = t["conflicts"] = 0
         t["sent"] = 0
-        t["fix"] = P.fix(reason, detail) + (f"\n\n# Advice from the orchestrator\n{advice}" if advice else "")
+        t["fix"] = P.fix(reason, detail, there(t)) + (f"\n\n# Advice from the orchestrator\n{advice}" if advice else "")
         if not self.waits(t):
             self.log("team", f"{'gets a fresh start with' if m['id'] == old[0] else 'goes to'} {m['role']}, on {t['agent']}, because it isn't passing yet", t["id"])
             self.message(self.boss(t), [m["id"]], f"Please get \"{t['title']}\" to pass. {reason[0].upper() + reason[1:]}.\n\n{advice or detail}", t["id"])
         self.set(t, "pending", reason)
 
     def others_open(self, t: dict) -> list[str]:
-        """Unfinished tasks that aren't themselves waiting for this one, or for the user to pick one of them."""
-        waiting = {t["id"], *(o["id"] for o in self.s["tasks"] if choice(o))}
+        """Tasks whose work isn't in yet, unless they are themselves waiting for this one, or for the user to pick one of them."""
+        waiting = {t["id"], *(o["id"] for o in self.s["tasks"] if choice(o) or there(o))}
         while more := {o["id"] for o in self.s["tasks"] if o["status"] in OPEN and o["id"] not in waiting
                        and waiting & {*o["depends_on"], *o.get("after", ())}}:
             waiting |= more
@@ -1388,13 +1433,15 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                     self.log("warn", f"setup command failed, carrying on: {tail[-300:]}", task)
 
     def first_prompt(self, t: dict) -> str:
+        if t.get("race"):
+            return self.brief_for(t)
         notes = [f"## {d['title']}\n{d['note']}" for d in map(self.task, t["depends_on"]) if d["note"]]
-        earlier = [f"## {o['title']}\n{o['note']}" for o in self.s["tasks"] if o["owner"] == t["owner"] and o["status"] == "done"
+        earlier = [f"## {o['title']}\n{o['note']}" for o in self.s["tasks"] if o["owner"] == t["owner"] and there(o) and o is not t
                    and o["note"] and o["id"] not in t["depends_on"]]
         if old := self.memory.person(t["owner"], self.member(t)["role"]):  # they were here in an earlier run
             earlier = [f"## {w['title']} (in an earlier run)\n{w['note']}" for w in old["work"] if w["run"] != self.s["id"]] + earlier
-        siblings = [o["title"] for o in self.s["tasks"] if o["id"] in self.jobs and o is not t]
-        done = [f"{o['title']}, by the {self.member(o)['role']}" for o in self.s["tasks"] if o["status"] == "done" and o["owner"] != t["owner"] and o["id"] not in t["depends_on"]]
+        siblings = [o["title"] for o in self.engaged() if o is not t]
+        done = [f"{o['title']}, by the {self.member(o)['role']}" for o in self.s["tasks"] if there(o) and o["owner"] != t["owner"] and o["id"] not in t["depends_on"]]
         return P.worker(self.s["goal"], self.rules(before=False), self.member(t), t, notes, siblings, earlier, self.story(), [m for m in self.crew() if m["id"] != t["owner"]], done)
 
     def so_far(self, t: dict, most: int = 3000) -> str:
@@ -1409,8 +1456,6 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         return "\n".join(reversed(lines))
 
     async def run_task(self, t: dict) -> None:
-        span = {"owner": t["owner"], "agent": t["agent"], "start": time.time(), "end": None}
-        t["spans"].append(span)
         try:
             await self._run_task(t)
         except asyncio.CancelledError:
@@ -1418,46 +1463,80 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         except Exception as e:  # one broken task must not take the run down
             self.set(t, "failed", f"{type(e).__name__}: {e}")
             self.log("error", f"failed: {t['error']}", t["id"])
-            self.keep_partial(t)
+            await self.give_up(t)
         finally:
-            span["end"] = time.time()
+            self.hands_off(t)
+
+    @staticmethod
+    def hands_on(t: dict) -> None:
+        """An agent works on it from now on, until `hands_off`."""
+        if not t["spans"] or t["spans"][-1]["end"]:
+            t["spans"].append({"owner": t["owner"], "agent": t["agent"], "start": time.time(), "end": None})
+
+    @staticmethod
+    def hands_off(t: dict) -> None:
+        if t["spans"] and not t["spans"][-1]["end"]:
+            t["spans"][-1]["end"] = time.time()
+
+    async def a_place(self, t: dict) -> None:
+        """Once its work was in, its agent made room for the next task. So when something about it has to be corrected, that waits until there is room again, and goes before
+        everything that hasn't started yet."""
+        if not there(t):
+            return
+        self.returning.append(t["id"])
+        try:
+            while True:
+                first = self.returning[:self.returning.index(t["id"])]
+                others = [o for o in self.at_work() if o is not t and (o["id"] not in self.returning or o["id"] in first)]
+                if len(others) < max(self.cfg.run["max_agents"], self.s["size"]) and sum(o["agent"] == t["agent"] for o in others) < self.room(t["agent"]):
+                    return
+                await asyncio.sleep(0.2)
+        finally:
+            self.returning.remove(t["id"])
 
     def look_again(self, t: dict) -> bool:
         """Whether whoever has just finished should go over it again first. They still know everything about it, so that is quick, and cheaper than
         having it sent back later."""
         how, left = self.cfg.run["self_review"], self.minutes_left()
-        return bool(t["session"]) and not t.get("looked") and not t["fix"] and (how == "always" or how == "auto" and t.get("difficulty") != "easy") and \
+        return bool(t["session"]) and not t.get("looked") and (there(t) or not t["fix"]) and (how == "always" or how == "auto" and t.get("difficulty") != "easy" and not t.get("race")) and \
             (left is None or left > 10) and not self.over_budget()
 
-    async def _run_task(self, t: dict) -> None:
-        agent, tid = (self.spread(t["agent"], t) or self.tuned(self.agents[t["agent"]])).at(self.effort(self.member(t), t["agent"])), t["id"]
+    def who_does(self, t: dict) -> Agent:
+        """Whoever has this task now, on whose account, and how hard they think."""
+        agent = (self.spread(t["agent"], t) or self.tuned(self.agents[t["agent"]])).at(self.effort(self.member(t), t["agent"]))
         if t["session"] and t.get("on", "") != agent.lender:  # the conversation is on another computer
             t["session"] = None
         t["on"] = agent.lender
+        return agent
+
+    async def _run_task(self, t: dict) -> None:
+        tid, told = t["id"], t.pop("told", "")
         wt, branch, integ = self.home / tid, self.branch(t), self.s["integ"]
-        self.log("step", f"started: {t['title']}" + (f" (on {agent.lender})" if agent.lender in self.machines else f" (on {agent.lender}'s account)" if agent.lender else ""), tid, agent.name)
+        way = t.get("way") or {}
+        ours = not told and bool(t.get("ours") or way.get("ready") and not way["picked"])  # the agent was done with it when the run was stopped, and the rest wasn't
+        if ours:
+            self.log("step", f"goes on: {t['title']}", tid, lead=True)
+        else:
+            self.hands_on(t)
+            agent = self.who_does(t)
+            if not (told and t.get("race")):  # they hear what the user says while they build, all at once, and the reply says so
+                self.log("step", f"started: {t['title']}" + (f" (on {agent.lender})" if agent.lender in self.machines else f" (on {agent.lender}'s account)" if agent.lender else ""), tid, agent.name)
         if not (wt / ".git").exists():
             t["from"] = g.out(self.root, "rev-parse", integ)
         await self.prepare(wt, branch, integ, tid)
 
-        base_prompt = self.first_prompt(t)
         if t["fix"]:
             reply = t["fix"]
         elif t["session"]:
             reply = "You were interrupted. Carry on from where you left off and finish the task."
         else:
             reply = ""
-        if told := t.pop("told", ""):  # after a conversation; without a session, the first prompt has the outcome
+        if told:  # after a conversation; without a session, the first prompt has the outcome
             reply = f"{t['fix']}\n\n{told}".strip()
         if not t["started"]:
             self.message(self.boss(t), [t["owner"]], f"{t['title']}\n\n{t['prompt']}", tid)
         conflicts: list[str] = t.get("marks", [])
-        if (way := t.get("way") or {}).get("ready") and not way["picked"]:  # it was only waiting for the user when the run was stopped
-            if not (problem := await self.check(t, wt, branch, conflicts)):
-                return self.finish(t)
-            reason, detail, conflicts = problem
-            reply = t["fix"] = P.fix(reason, detail)
-        if t.get("after") and t["started"]:  # it waited for the others, so give it what they made
+        if t.get("after") and t["started"] and not ours:  # it waited for the others, so give it what they made
             base = g.collapse(wt, branch, integ)
             conflicts = await self.to_the_end(g.catch_up, wt, branch, integ)
             reply += "\n\nWork the others have finished since is now merged into your checkout."
@@ -1465,46 +1544,60 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 self.clash(t, wt, conflicts, base)
                 reply += " These files have conflict markers to resolve, keeping both sides' intent:\n" + "\n".join(conflicts)
         while True:
-            if t["session"] and reply:
-                prompt = reply
-            elif t["started"]:
-                prompt = P.takeover(base_prompt, t["error"] or "interrupted", self.so_far(t)) + (f"\n\n{reply}" if reply else "")
-            else:
-                prompt = base_prompt
-            t["started"] = True
-            self.set(t, "running")
-            r = await self.call(agent, Turn(prompt, wt, session=t["session"], autonomy=self.cfg.run["autonomy"],
-                                            timeout=self.cfg.run["task_timeout_min"] * 60), tid)
-            t["session"] = r.session
-            if not r.ok:
-                if r.kind == faults.NETWORK and t.get("blips", 0) < BLIPS:
-                    await self.wait_out(agent.name, t.get("blips", 0), tid)
-                    t["blips"] = t.get("blips", 0) + 1
-                    reply = reply or "You were interrupted. Carry on from where you left off and finish the task."
+            if not ours:
+                t["ours"] = False
+                self.set(t, "running")
+                await self.a_place(t)
+                self.hands_on(t)
+                agent = self.who_does(t)
+                if t["session"] and reply:
+                    prompt = reply
+                elif t["started"]:
+                    prompt = P.takeover(self.first_prompt(t), t["error"] or "interrupted", self.so_far(t)) + (f"\n\n{reply}" if reply else "")
+                else:
+                    prompt = self.first_prompt(t)
+                t["started"] = True
+                self.set(t, "running")
+                r = await self.call(agent, Turn(prompt, wt, session=t["session"], autonomy=self.cfg.run["autonomy"],
+                                                timeout=min(self.cfg.run["task_timeout_min"], self.longest(t)) * 60), tid)
+                t["session"] = r.session
+                if cut := r.kind == faults.TIMEOUT and self.has_something(t, wt):
+                    self.log("warn", "its time is over, so what there is now counts", tid, agent.name)
+                if not r.ok and not cut:
+                    if r.kind == faults.NETWORK and t.get("blips", 0) < BLIPS:
+                        await self.wait_out(agent.name, t.get("blips", 0), tid)
+                        t["blips"] = t.get("blips", 0) + 1
+                        reply = reply or "You were interrupted. Carry on from where you left off and finish the task."
+                        continue
+                    if r.kind == faults.CONTEXT and t["session"] and not t.get("fresh"):
+                        t["fresh"], t["session"], t["error"] = True, None, "the conversation got too long"
+                        self.log("warn", f"{agent.name}'s conversation got too long, so it continues in a new one", tid, agent.name, **r.fault.record())
+                        continue
+                    if (r.limited or r.offline) and self.usable(agent.name):
+                        t["session"] = None  # the same agent goes on, on another account
+                    elif not r.limited:  # a limited agent may come back to this task later
+                        t["tried"].append(agent.name)
+                        t["session"] = None
+                    self.log("warn", f"{agent.name} stopped, because {r.fault.advice}: {r.error[:500]}", tid, agent.name, **r.fault.record())
+                    self.set(t, "pending", f"{agent.name}: {r.error[:300]}")
+                    return
+                t["note"] = r.text.strip()[-2500:] or ("(Its time was over before it could say anything about it.)" if cut else "")
+                if not self.early(t) and self.look_again(t):
+                    t["looked"], reply = True, P.look_again()
+                    self.log("step", "goes over it once more before it's tested", tid, agent.name)
                     continue
-                if r.kind == faults.CONTEXT and t["session"] and not t.get("fresh"):
-                    t["fresh"], t["session"], t["error"] = True, None, "the conversation got too long"
-                    self.log("warn", f"{agent.name}'s conversation got too long, so it continues in a new one", tid, agent.name, **r.fault.record())
-                    continue
-                if (r.limited or r.offline) and self.usable(agent.name):
-                    t["session"] = None  # the same agent goes on, on another account
-                elif not r.limited:  # a limited agent may come back to this task later
-                    t["tried"].append(agent.name)
-                    t["session"] = None
-                self.log("warn", f"{agent.name} stopped, because {r.fault.advice}: {r.error[:500]}", tid, agent.name, **r.fault.record())
-                self.set(t, "pending", f"{agent.name}: {r.error[:300]}")
-                return
-            t["note"] = r.text.strip()[-2500:]
-            if self.look_again(t):
-                t["looked"], reply = True, P.look_again()
-                self.log("step", "goes over it once more before it's tested", tid, agent.name)
-                continue
-            self.message(t["owner"], [self.boss(t)], t["note"] or "Done.", tid)
+                self.message(t["owner"], [self.boss(t)], t["note"] or "Done.", tid)
 
+            ours, t["ours"] = False, True
             problem = await self.check(t, wt, branch, conflicts)
             if problem is None:
                 self.finish(t)
                 return
+            t["ours"] = False
+            if problem is AGAIN:
+                t["looked"], reply, conflicts, t["marks"] = True, P.look_again(True), [], []
+                self.log("step", "goes over it once more, while the others build on it", tid, t["agent"])
+                continue
             reason, detail, conflicts = problem
             t["marks"] = conflicts
             # A conflict isn't the agent's fault, so it has its own allowance.
@@ -1516,7 +1609,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 t["sent"] = t.get("sent", 0) + (count == "revisions")
             if t[count] > limit and not conflicts and not t.get("after") and not choice(t) and (others := self.others_open(t)):
                 # It may need something a teammate hasn't merged yet, whatever the plan said.
-                t["after"], t["revisions"], t["fix"] = others, 0, P.fix(reason, detail)
+                t["after"], t["revisions"], t["fix"] = others, 0, P.fix(reason, detail, there(t))
                 self.log("warn", f"still failing, so it waits for the others' work and tries again: {reason}", tid)
                 self.set(t, "pending", "waiting for the others' work")
                 return
@@ -1530,11 +1623,10 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                          f"{', by ' + str(t['handovers'] + 1) + ' agents in turn' if t.get('handovers') else ''})")
                 self.score(t, False)
                 self.log("error", f"failed: {t['error']}", tid)
-                self.keep_partial(t)
-                return
-            self.log("revise", f"sent back: {reason}\n{detail[:1500]}", tid, agent.name)
-            reply = t["fix"] = P.fix(reason, detail)
-            self.message(self.boss(t), [t["owner"]], f"Not merged yet: {reason}\n\n{detail}", tid)
+                return await self.give_up(t)
+            self.log("revise", f"sent back: {reason}\n{detail[:1500]}", tid, t["agent"])
+            reply = t["fix"] = P.fix(reason, detail, there(t))
+            self.message(self.boss(t), [t["owner"]], f"{'Not approved' if there(t) else 'Not merged'} yet: {reason}\n\n{detail}", tid)
             if (ask := [m for m in t.pop("ask", []) if m != t["owner"]]) and not t.get("talked"):
                 t["talked"] = True  # once per task, so a disagreement can't go round in circles
                 self.talks.start([t["owner"], *ask], f"About \"{t['title']}\", which I sent back: {detail[:3000]}", self.boss(t))
@@ -1635,10 +1727,11 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         taken = {p for p, o in self.all_tests(t).items() if o["id"] != t["id"]}
         there = [p for p in sorted(taken) if (wt / p).is_file()]
         mine, fixed = t["tests"]["paths"] if t["tests"] else [], []
-        stat, patch = g.diff(wt, base, mine)
-        code = [f for f in g.changed(wt, base) if f not in mine and f not in taken and Path(f).suffix.lower() in CODE]
+        since, to = self.whole(t, wt, base)
+        stat, patch = g.diff(wt, since, mine, to=to)
+        code = [f for f in g.changed(wt, since, to) if f not in mine and f not in taken and Path(f).suffix.lower() in CODE]
         previous = json.dumps({k: t["tests"][k] for k in ("cases", "paths", "command", "reason")}, indent=1) if t["tests"] else None
-        opened = quick and (t.get("look") or {"says": "-"})["says"] == ""
+        opened = quick and bool(t.get("pin")) and (t.get("look") or {"says": "-"})["says"] == ""
         try:
             for _ in range(3):
                 with self.pictures(t["id"] if quick else "", wt, (t.get("look") or {}).get("before", "")) as shown:
@@ -1668,8 +1761,8 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                     if files and not d["cases"]:
                         raise ValueError("the cases they cover aren't listed")
                     if not files and code and not opened:  # a small change to what people see has been looked at
-                        raise ValueError(f"there are none, but this work contains code ({', '.join(code[:5])}). Code is never "
-                                         "merged untested. At the very least, test that it loads and does its main job")
+                        raise ValueError(f"there are none, but this work contains code ({', '.join(code[:5])}). Code never "
+                                         "lands untested. At the very least, test that it loads and does its main job")
                     if not files and not d["reason"].strip():
                         raise ValueError("there are no tests and no reason why")
                     break
@@ -1723,7 +1816,8 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             if feedback or not t["tests"]:
                 await self.design_tests(t, wt, base, verified, feedback)
                 save()
-            stat, patch = g.diff(wt, base, t["tests"]["paths"])
+            since, to = self.whole(t, wt, base)
+            stat, patch = g.diff(wt, since, t["tests"]["paths"], to=to)
             ok, report = await self.run_tests(t, wt)
             self.set(t, "reviewing")
             if other is None:
@@ -1732,7 +1826,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             unchanged = bool(t.get("seen")) and g.same(wt, t["seen"], t["tests"]["paths"])
             others = [p for p, o in sorted(self.all_tests(t).items()) if o["id"] != t["id"] and (wt / p).is_file()]
             with self.pictures(t["id"], wt, (t.get("look") or {}).get("before", "")) as shown:
-                v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, report, self.s["team"], other, t.get("asked", ()), unchanged, others, shown),
+                v = await self.think(P.review(self.s["goal"], self.rules(), t, stat, patch, t["note"], verified, report, self.s["team"], other, t.get("asked", ()), unchanged, others, shown, there(t)),
                                      P.telling(P.REVIEW, self.reach(who), self.how(who)), wt, t["id"])
             self.tell(who, v.get("tell"))
             self.decide(v.get("decisions"))
@@ -1756,7 +1850,8 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         tests = [p for p in sorted(self.all_tests(t)) if (wt / p).is_file()]
         if t.get("corrected", 0) == 2 or theirs and not tests:
             return ""
-        stat, patch = g.diff(wt, base, t["tests"]["paths"] if t["tests"] else ())
+        since, to = self.whole(t, wt, base)
+        stat, patch = g.diff(wt, since, t["tests"]["paths"] if t["tests"] else (), to=to)
         try:
             d = await self.think(P.which_side(self.s["goal"], self.rules(), t, stat, patch, tail, tests, theirs), P.CHECK, wt, t["id"], hands=True)
             fixed = self.mended(wt, tests)
@@ -1814,16 +1909,17 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             return self.s["round"] > 0
         return bool(qa.get("before") or qa["problems"] and self.s["round"] > qa.get("round", 0))
 
-    async def quality(self, checked: str) -> str:
+    async def quality(self) -> str:
         """An agent uses the combined result like a person would, in a copy that is thrown away."""
         how, s = self.cfg.run["qa"], self.s
-        merged = [t for t in s["tasks"] if t["status"] == "done"]
+        merged = [t for t in s["tasks"] if there(t)]
         small = len(merged) < 2 and (all(t.get("difficulty") == "easy" for t in merged) or not any(Path(f).suffix.lower() in CODE | {".html"} for f in g.changed(self.integ_wt, s["base_sha"])))
         minutes = self.minutes_left()
         if how == "off" or how == "auto" and small or minutes is not None and minutes < 10 or self.over_budget():
             return ""
-        if (last := s.get("qa")) and last["sha"] == g.out(self.integ_wt, "rev-parse", "HEAD"):
-            return P.qa_report(last["agent"], last)  # nothing changed since
+        at = g.out(self.integ_wt, "rev-parse", "HEAD")
+        if (last := s.get("qa")) and (since := self.only_settled_since(last["sha"], at)) is not None:
+            return P.qa_report(last["agent"], last, since)  # nothing new has come in
         # On this computer, because it has to run things. Someone other than the orchestrator, who has its own ideas of the work.
         able = [n for n in dict.fromkeys(["sonnet", "astra", *LEADERS, *self.agents]) if n in self.able() and not self.agents[n].lender]
         name = next((n for n in able if n != self.runs_on(self.chair())), able[0] if able else "")
@@ -1835,14 +1931,14 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         try:
             self.clear(wt)
             g.delete_branch(self.root, branch)
-            await self.prepare(wt, branch, s["integ"])
-            r = await self.call(agent, Turn(P.qa(s["goal"], self.rules(), merged, checked, last), wt, autonomy=self.cfg.run["autonomy"], schema=P.QA,
+            await self.prepare(wt, branch, at)
+            r = await self.call(agent, Turn(P.qa(s["goal"], self.rules(), merged, last), wt, autonomy=self.cfg.run["autonomy"], schema=P.QA,
                                             timeout=min(self.cfg.run["task_timeout_min"], 15, (minutes or 99) / 3) * 60), job="qa")
             if not r.ok:
                 raise ValueError(r.error[:300])
             text = P.qa_report(name, r.data)
             s["qa"] = {**{k: r.data[k] for k in ("tried", "problems", "summary")}, "agent": name, "merged": [t["id"] for t in merged],
-                       "sha": g.out(self.integ_wt, "rev-parse", "HEAD"), "round": s["round"], "before": bool(last) and self.followed()}
+                       "sha": at, "round": s["round"], "before": bool(last) and self.followed()}
         except (ValueError, KeyError, TypeError, g.GitError) as e:
             self.log("warn", f"nobody tried out the result: {e}")
             return ""
@@ -1853,11 +1949,27 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         self.log("qa", f"{n or 'no'} problem{'s' * (n != 1)} found by using it\n{text}", lead=True)
         return text
 
+    def only_settled_since(self, sha: str, now: str) -> list[str] | None:
+        """What has been corrected since that version, if nothing but tests and corrections has come in. None if there is new work, or if nobody can tell."""
+        if sha == now:
+            return []
+        have = self.versions()
+        after = next((have[i + 1:] for i, c in enumerate(have) if c["sha"] == sha), None)
+        if after is None or any(self.task(c["task"]) and c.get("what") in (None, OUT) for c in after):
+            return None
+        return [c["title"].removesuffix(": corrections") for c in after if c.get("what") == "corrections"]
+
     def finish(self, t: dict) -> None:
         self.set(t, "done")
+        t["ours"] = False
         if t.get("sha"):  # else there was nothing to do
             self.score(t, True)
-        self.log("done", f"merged: {t['title']}", t["id"], t["agent"], sha=t.get("sha", ""))
+        self.shots.pop(t["id"], None)
+        self.weigh()
+        if t.pop("early", None):
+            self.log("step", "tested and approved", t["id"], lead=True, sha=t["sha"])
+        else:
+            self.log("done", f"merged: {t['title']}", t["id"], t["agent"], sha=t.get("sha", ""))
         self.clear(self.home / t["id"])
         g.delete_branch(self.root, self.branch(t))
 
@@ -1865,18 +1977,60 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         g.remove_worktree(self.root, wt)
         self.box.drop(wt)
 
+    def whole(self, t: dict, wt: Path, base: str) -> tuple[str, str]:
+        """From where to where all of a task's work goes in its checkout, also if most of it is in the product already. What others did in between isn't part of it."""
+        if not there(t) or not t.get("onto"):
+            return base, "HEAD"
+        since, head, mine = t["onto"], g.out(wt, "rev-parse", "HEAD"), [c for c in self.versions() if c["task"] == t["id"]]
+        if {*g.out(wt, "rev-list", f"{since}..{head}").splitlines()} <= {*(c["sha"] for c in mine), *([head] if head != base else [])}:
+            return since, "HEAD"
+        return since, g.only(wt, since, {f for c in mine for f in g.touched(wt, c["parent"], c["sha"])} | {*g.touched(wt, base)})
+
     async def check(self, t: dict, wt: Path, branch: str, conflicts: list[str]):
-        """Verify, test, review and merge. None when merged, else (reason, detail, conflicted files)."""
+        """Try it out, then have it tested, reviewed and merged. Unless the user wants to see it before, it goes in as soon as it passes its own check and opens, and the
+        tests and the review follow. None when it's through, else (reason, detail, conflicted files)."""
         tid, integ = t["id"], self.s["integ"]
         if left := g.conflict_markers(wt, conflicts):
             return "conflict markers are still in the files", "\n".join(left), conflicts
         self.place_tests(t, wt)  # undoes anything the worker did to them
         base = g.collapse(wt, branch, integ)
-        if not g.diff(wt, base, t["tests"]["paths"] if t["tests"] else ())[0]:
+        if t.get("race") and not there(t):
+            self.heed(t, wt)
+        if g.diff(wt, base, t["tests"]["paths"] if t["tests"] else ())[0]:
+            if problem := await self.try_out(t, wt, branch, base):
+                return problem
+        elif not there(t):
             return NOTHING, "The task needs file changes in the current directory. None were found.", []
 
-        if any(manifest(f) for f in g.changed(wt, base)):
-            await self.install(wt, tid)
+        if self.early(t):
+            await self.agree(t, wt, base)
+            if problem := await self.merge(t, wt, branch, base):
+                return problem
+            self.hands_off(t)
+            t["early"], base = True, t["sha"]
+            self.log("done", f"merged: {t['title']}. Its tests and the review follow", tid, t["agent"], sha=t["sha"])
+            if problem := self.wished(t):
+                return problem
+            if self.look_again(t):
+                return AGAIN
+        if t.get("approved") != g.where(wt)[1]:
+            small = t.get("pin") or t.get("difficulty") == "easy" and self.cfg.run["second_review"] != "always"
+            gate = self.glance if small and not t["tests"] else self.judge
+            if problem := await gate(t, wt, base, t.get("seen_to", ""), lambda: g.collapse(wt, branch, integ)):
+                return *problem, []
+            t["approved"] = g.where(wt)[1]
+        if no := await self.agree(t, wt, base):
+            return no
+        if there(t) and g.out(wt, "rev-parse", "HEAD") == base:  # there is nothing to add
+            return None
+        return await self.merge(t, wt, branch, base)
+
+    async def try_out(self, t: dict, wt: Path, branch: str, base: str):
+        """What can be said about a task's work without asking a model: its own check, whether it opens, linters and dependencies. None if that's fine, and what there is to know about it
+        is kept for the review. Else (reason, detail, conflicted files)."""
+        tid, integ, own = t["id"], self.s["integ"], self.own_way(t)
+        if own or any(manifest(f) for f in g.changed(wt, base)):
+            await self.install(wt, tid, own and own["setup"])
         verified = "No check command for this task."
         while t["verify"]:
             self.set(t, "verifying")
@@ -1887,6 +2041,9 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 verified = f"`{t['verify']}` passed."
                 break
             t["failing"] = t.get("failing", 0) + 1
+            if own and t["failing"] > self.cfg.run["max_revisions"]:  # a whole version can be worth looking at all the same
+                verified = f"`{t['verify']}` FAILED, also after {t['failing'] - 1} corrections:\n{tail[-3000:]}"
+                break
             why = "" if t["failing"] % 2 else await self.which_side(t, wt, base, tail, lambda: g.collapse(wt, branch, integ))  # it fails again, so it may be the command that's wrong
             if why is not None:
                 return "the check command failed", f"$ {t['verify']}\n{tail}" + (f"\n\nThe orchestrator has looked into it: {why}" if why else ""), []
@@ -1894,22 +2051,27 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         problem, seen = await self.look_at(t, wt, base)
         if problem:
             return *problem, []
-        if choice(t) and (wants := await self.offer(t)):
-            return wants
+        if choice(t) and not own:
+            await self.offer(t)
+        if not own and (problem := self.wished(t)):
+            return problem
         problem, notes = await self.inspect(t, wt, base)
         if problem:
             return *problem, []
-        gate = self.glance if t.get("pin") and not t["tests"] else self.judge
-        if problem := await gate(t, wt, base, "\n\n".join(filter(None, [verified, seen, notes])), lambda: g.collapse(wt, branch, integ)):
-            return *problem, []
-
-        if no := await self.agree(t, wt, base):
-            return no
-        return await self.merge(t, wt, branch, base)
+        if own:
+            if choice(t):
+                await self.offer(t)
+            if not self.early(t) and (problem := self.wished(t)):  # else it goes in first, so that the others can go on from it
+                return problem
+            self.settle_on(t)
+        t["seen_to"] = "\n\n".join(filter(None, [verified, seen, notes]))
+        return None
 
     # ---- steering and finishing ------------------------------------------------------------------
 
     async def cancel(self, t: dict, why: str, quiet: bool = False) -> None:
+        if t["status"] not in OPEN:
+            return
         job = self.jobs.pop(t["id"], None)
         if job:
             job.cancel()
@@ -1918,7 +2080,17 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             self.set(t, "cancelled", why)
             if not quiet:
                 self.log("warn", f"cancelled: {why}", t["id"])
-            self.keep_partial(t)
+            if why in (NO_TIME, NO_MONEY):  # then what there is counts
+                self.keep_partial(t)
+            else:
+                self.see_off(t)
+
+    def see_off(self, t: dict) -> None:
+        """Nobody goes on with this. What it has made is kept, and comes out of the product again if it was in there already."""
+        if not t.get("sha"):
+            return self.keep_partial(t)
+        self.leaving.add(t["id"])
+        self.jobs[t["id"]] = asyncio.create_task(self.give_up(t))
 
     def addressed(self, text: str) -> tuple[list[dict], list[str], str]:
         """`@api: why?` is for that member to answer, `@backend: why?` for the orchestrator of that part, and `@all: why?` for all orchestrators.
@@ -1987,7 +2159,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         more = who == self.chair() and not sender and (self.several() or self.s["many"] != 1 or "orchestrat" in text.lower())  # it can also change who leads what
         to = self.reach(who) if not sender else [i for i in self.reach(who) if i != sender] if how == "leads" and note.hops < 9 else [sender] if how == "led" and sender == self.head() and note.hops < 2 else []
         words = not by and bool(note.wish if note else not quiet)  # the user's own, so it can be them who asks for another agent
-        schema = P.hiring(P.STEER if hands else P.heading(P.STEER), self.staff([who]), [*self.agents, *self.cfg.extra])
+        schema, race = P.hiring(P.STEER if hands else P.heading(P.STEER), self.staff([who]), [*self.agents, *self.cfg.extra]), self.racing()
         if not (tunes := who == self.chair() and not note and not quiet):
             schema = P.without(schema, "efforts")
         if self.must_ask(who):
@@ -1999,11 +2171,13 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         if how == "leads" and len(self.others(who)) > 1:
             schema = P.lining(schema, self.others(who))
         said = "" if quiet else self.talked_about(text)
+        if race:
+            schema = P.racing(schema)
         try:
             return await self.think(P.steer(self.s["goal"], self.rules(), self.s["team"], self.s["tasks"],
                                             self.models(self.able([who])), self.signed(text, by) if not note else text,
                                             self.clock(), self.s["size"], self.ruled_out([who]), self.brief(), who, self.called(sender) if sender else "", shared, more,
-                                            how == "leads", hands, not self.several(), who == self.chair(), said, how == "led", self.permission(who, words), waits, tunes),
+                                            how == "leads", hands, not self.several(), who == self.chair(), said, how == "led", self.permission(who, words), waits, tunes, len(race)),
                                     P.telling(schema, to, how), self.integ_wt, who=who)
         except RunFailed as e:
             self.chat(LEAD, f"I couldn't act on that: {e}", boss=who)
@@ -2012,7 +2186,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
     def talked_about(self, text: str, most: int = 12) -> str:
         """The conversation with the user until now, for whoever answers this. They can mean something that was said before."""
         lines = talked(self.s)
-        if self.s["chat"] and self.s["chat"][-1]["who"] == YOU and self.s["chat"][-1]["text"].endswith(text):
+        if text and self.s["chat"] and self.s["chat"][-1]["who"] == YOU and self.s["chat"][-1]["text"].endswith(text):
             lines.pop()  # that is the message itself
         return "\n".join(lines[-most:])
 
@@ -2103,12 +2277,14 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         if not quiet:
             if asked := [m for m in (self.crew_of(who) if shared else self.crew()) if m["id"] in d["ask"]]:
                 self.aside(self.pass_on(asked, text, by))
-            for talk in d["talks"]:
+            for talk in d.get("talks") or ():
                 ids = [names.get(str(m), slug(str(m))) for m in talk["members"]]
                 if far := [i for i in ids if i in self.leads() and i not in (who, *self.reach(who))]:
                     self.tell(who, [{"to": self.head(), "what": f"I have to settle this with the {listed(map(self.called, far))}: {talk['topic']}"}])
                 else:
                     self.talks.start(ids, talk["topic"], who)
+        if (what := str(d.get("builders") or "").strip()) and self.racing():
+            await self.tell_builders(what, wish, by)
         for t in filter(None, map(self.task, d.get("ask_first", []))):
             if not quiet and (mine(t) or leads) and t["status"] in OPEN and not self.held(t):
                 self.hold(json.dumps({"task": t["id"], "on": True}), by)
@@ -2159,7 +2335,8 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 open_tasks = [t for t in self.s["tasks"] if t["status"] in OPEN]
                 if open_tasks:
                     self.log("warn", "time is up: stopping open tasks and wrapping up with what's merged", tell=(notices.BAD, "Time is up"))
-                    await asyncio.gather(*(self.cancel(t, "out of time") for t in open_tasks))
+                    await asyncio.gather(*(self.cancel(t, NO_TIME) for t in open_tasks))
+                await asyncio.gather(*self.jobs.values(), return_exceptions=True)  # what is just being taken out
                 self.mind_requests()
                 self.mind_ways()
                 return
@@ -2167,28 +2344,104 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 if not self.warned_cost:
                     self.warned_cost = True
                     self.log("warn", f"cost cap reached (${self.s['cost']:.2f}): finishing running tasks only", tell=(notices.BAD, "The cost cap is reached"))
+                self.settle_rest()
                 for t in self.s["tasks"]:
                     if t["status"] == "pending" and t["id"] not in self.jobs:
-                        await self.cancel(t, "cost cap reached")
+                        await self.cancel(t, NO_MONEY)
             else:
                 self.launch()
                 self.pace()
             self.mind_requests()
             self.mind_ways()
+            self.mind_race()
             if not self.jobs and not self.side and self.inbox.empty() and not any(
                     t["status"] in OPEN for t in self.s["tasks"]):
                 return
+            await self.wind_down()
             self.note_agents()
             self.store.save()
             await asyncio.wait([*self.jobs.values(), *self.side], timeout=0.5) if self.jobs or self.side \
                 else await asyncio.sleep(0.5)
 
+    # ---- what comes at the end, and begins as soon as it can -------------------------------------
+
+    async def wind_down(self) -> None:
+        """Once all the work is in the product, and only tests, reviews and corrections are left, what comes at the end doesn't have to wait for these."""
+        open_ = [t for t in self.s["tasks"] if t["status"] in OPEN]
+        if any(not there(t) for t in open_):
+            return await self.drop_ahead()
+        if open_ and not self.side and self.inbox.empty() and not self.only_pins() and not any(t["status"] == "running" and not t["fix"] for t in open_) \
+                and not self.out_of_time() and not self.over_budget():
+            self.look_ahead()
+
+    def look_ahead(self, again: bool = False) -> None:
+        """Three things at the same time: writing down how it's built, designing tests of how the pieces work together, and someone who uses it like a visitor.
+        With `again`, what didn't work out the first time gets another try."""
+        for name, job in (("docs", self.write_up), ("tests", self.seams), ("qa", self.quality)):
+            old = self.ahead.get(name)
+            if not old or again and old.done() and (old.cancelled() or old.exception()):
+                self.ahead[name] = asyncio.create_task(job())
+
+    async def arrives(self, name: str):
+        """Wait for one of them."""
+        job = self.ahead[name]
+        result = await asyncio.shield(job)
+        self.ahead.pop(name, None)
+        return result
+
+    async def drop_ahead(self) -> None:
+        """Something new comes in, or something goes, so that was too early."""
+        jobs, self.ahead = [*self.ahead.values()], {}
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+
+    async def seams(self) -> None:
+        """Design the tests of how the pieces work together, if there is more than one. They run once everything has settled."""
+        merged = [t for t in self.s["tasks"] if there(t)]
+        rounds = [t.get("round", 0) for t in merged]  # a single follow-up is built and tested on top of everything, so that already covers how it fits
+        if len(merged) < 2 or self.s["integration"] and self.s["integration"]["tests"] or not self.s["integration"] and (max(map(rounds.count, rounds)) < 2 or self.out_of_time()):
+            return
+        t, wt = self.s["integration"] or new_task(
+            "integration", "How the pieces work together",
+            "All tasks merged into one project. Each already has its own tests, so test what those can't: the "
+            "seams between the pieces, whole user journeys through the project, and failures that cross from "
+            "one part to another. The goal and conventions are the spec.\n\nParts:\n" +
+            "\n".join(f"- {m['title']}: {', '.join(m['files'])}" for m in merged)), self.home / "_seams"
+        try:
+            await self.copy(wt)
+            await self.design_tests(t, wt, self.s["base_sha"], "Each piece has passed its own check. Everything runs together once your tests are there.")
+            self.s["integration"] = t
+        finally:
+            self.clear(wt)
+        self.store.save()
+
+    async def make_up(self) -> None:
+        """What went into the product but was never approved, say because you cancelled it, still brings its tests. If it had none yet, it gets them now. It can't land without."""
+        for t in [t for t in self.s["tasks"] if t.get("sha") and t["status"] != "done"]:
+            late, wt = {**t, "phases": []}, self.home / "_late"
+            if not t["tests"]:
+                if self.out_of_time() or self.over_budget():
+                    continue
+                try:
+                    await self.copy(wt)
+                    await self.design_tests(late, wt, g.out(wt, "rev-parse", "HEAD"), t.get("seen_to") or "Nothing has been run yet.")
+                except RunFailed as e:
+                    self.log("warn", str(e), t["id"])
+                    continue
+                finally:
+                    self.clear(wt)
+                t["tests"] = late["tests"]
+            self.keep_tests([*self.test_files(t), *self.mends(late)], "Add tests", f"{t['title']}: tests", t["id"])
+            self.share_mends(late)
+
     async def combined_check(self) -> tuple[bool, str]:
         """Everything we can run against the merged result: the project's own check, every task's
         tests again, and tests of how the pieces work together."""
-        plan, wt, merged = self.s["plan"], self.home / "_check", [t for t in self.s["tasks"] if t["status"] == "done"]
+        plan, wt, merged = self.s["plan"], self.home / "_check", [t for t in self.s["tasks"] if there(t)]
         await self.copy(wt)  # so it can't pass on something that only happens to lie around here
-        good, report = True, []
+        bare = [t["title"] for t in merged if t.get("sha") and not t["tests"]]  # it was stopped before it had any
+        good, report = not bare, [f"These parts are in the product, but nobody has tested them, so it can't land like this: {', '.join(bare)}"] if bare else []
         commands = {plan["verify"]: "Project check"} if plan["verify"] else {}
         for t in merged:
             if t["tests"] and t["tests"]["paths"]:
@@ -2201,18 +2454,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             report.append(f"{label}: `{command}` {'passed' if ok else f'FAILED:{chr(10)}{tail[-2500:]}'}")
         g.scrub(wt)
 
-        rounds = [t.get("round", 0) for t in merged]  # a single follow-up is built and tested on top of everything, so that already covers how it fits
-        if len(merged) > 1 and (self.s["integration"] or max(map(rounds.count, rounds)) > 1 and not self.out_of_time()):
-            t = self.s["integration"]
-            if not t:
-                t = self.s["integration"] = new_task(
-                    "integration", "How the pieces work together",
-                    "All tasks merged into one project. Each already has its own tests, so test what those can't: the "
-                    "seams between the pieces, whole user journeys through the project, and failures that cross from "
-                    "one part to another. The goal and conventions are the spec.\n\nParts:\n" +
-                    "\n".join(f"- {m['title']}: {', '.join(m['files'])}" for m in merged))
-            if not t["tests"]:
-                await self.design_tests(t, wt, self.s["base_sha"], "\n".join(report) or "Nothing has run yet.")
+        if (t := self.s["integration"]) and t["tests"] and len(merged) > 1:
             self.keep_tests(self.test_files(t), "Add integration tests", "Tests of how the pieces work together")
             g.scrub(wt)
             g.git(wt, "checkout", "--detach", self.s["integ"])
@@ -2245,44 +2487,48 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 lines.append(f"- {t['title']} (on {t['agent']})" + "".join(f"\n  - {f}" for f in facts))
         return "\n".join(lines)
 
-    async def document(self) -> None:
-        """Bring ARCHITECTURE.md up to date with what was merged. Before the last check, so that is what gets checked and reviewed."""
-        how, s = self.cfg.run["docs"], self.s
-        done = sorted(t["id"] for t in s["tasks"] if t["status"] == "done")
+    async def write_up(self) -> tuple[str, str, list[str]]:
+        """Bring ARCHITECTURE.md up to date with what was merged: which file it is, what it should say, and which tasks that covers. Nothing if it can stay as it is."""
+        how, s, no = self.cfg.run["docs"], self.s, ("", "", [])
+        done = sorted(t["id"] for t in s["tasks"] if there(t))
         if how == "off" or done == s.get("documented") or self.out_of_time() or self.over_budget():
-            return
+            return no
         names = g.git(self.integ_wt, "ls-files", "-z").stdout.split("\0")
         name = next((n for n in names if n.lower() in ("architecture.md", "docs/architecture.md")), "")
         if how == "auto" and not name and any(Path(n).suffix.lower() in CODE for n in g.git(self.integ_wt, "ls-tree", "-r", "--name-only", "-z", s["base_sha"]).stdout.split("\0")):
-            return  # their project, and they keep no such document
+            return no  # their project, and they keep no such document
         if s.get("documented") and not name:
-            return  # somebody has taken it out since
+            return no  # somebody has taken it out since
         path = self.integ_wt / (name or "ARCHITECTURE.md")
         if path.is_symlink():
-            return
+            return no
         self.log("step", "writing down how the project is built")
         try:
             d = await self.think(P.docs(s["goal"], self.rules(), s["tasks"], system.read(path)[:40_000] if name else "", path.name), P.DOCS, self.integ_wt)
         except RunFailed as e:
             self.log("warn", f"{path.name} wasn't updated: {e}")
-            return
-        s["documented"] = done
-        text = d["text"].strip()
-        onto = g.out(self.integ_wt, "rev-parse", "HEAD")
+            return no
+        return path.relative_to(self.integ_wt).as_posix(), d["text"].strip(), done
+
+    def document(self, name: str, text: str, done: list[str]) -> None:
+        """Before the last check, so that is what gets checked and reviewed."""
+        if done:
+            self.s["documented"] = done
         if not text:
             return
         g.scrub(self.integ_wt)
+        path, onto = self.integ_wt / name, g.out(self.integ_wt, "rev-parse", "HEAD")
+        there_, who = path.exists(), self.s.get("authors", {}).get(self.s.get("by"))
         system.write(path, text + "\n")
-        g.git(self.integ_wt, "add", "--", str(path.relative_to(self.integ_wt)))
+        g.git(self.integ_wt, "add", "--", name)
         if g.git(self.integ_wt, "diff", "--cached", "--quiet", check=False).returncode:
-            who = s.get("authors", {}).get(s.get("by"))
-            g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", f"{'Update' if name else 'Add'} {path.name}")
+            g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", f"{'Update' if there_ else 'Add'} {path.name}")
             sha = g.out(self.integ_wt, "rev-parse", "HEAD")
             self.version(sha, onto, "How the project is built", "", good=None)
-            self.log("step", f"{'updated' if name else 'wrote'} {path.name}")
+            self.log("step", f"{'updated' if there_ else 'wrote'} {path.name}")
         self.store.save()
 
-    def keep_tests(self, files: list[dict], message: str, title: str) -> None:
+    def keep_tests(self, files: list[dict], message: str, title: str, task: str = "integration") -> None:
         """Commit tests of the whole before they run, so what gets approved is the commit they ran on."""
         g.scrub(self.integ_wt)
         self.put_tests(files, self.integ_wt)
@@ -2291,7 +2537,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         if g.git(self.integ_wt, "diff", "--cached", "--quiet", check=False).returncode:
             who = self.s.get("authors", {}).get(self.s.get("by"))
             g.git(self.integ_wt, "commit", *([f"--author={who['name']} <{who['email']}>"] if who else []), "-m", message)
-            self.version(g.out(self.integ_wt, "rev-parse", "HEAD"), onto, title, "integration", good=None)
+            self.version(g.out(self.integ_wt, "rev-parse", "HEAD"), onto, title, task, good=None, what="tests")
 
     def seal(self) -> None:
         """Record that this exact commit is approved."""
@@ -2321,10 +2567,11 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             wt, was = self.home / t["id"], t.pop("was", "")
             if not (wt / ".git").exists():
                 continue
-            if was == "merging" and (sha := g.already_merged(wt, self.branch(t), s["integ"])):
+            if was == "merging" and (sha := g.already_merged(wt, self.branch(t), s["integ"])) and sha != t.get("sha"):
                 if sha not in [c["sha"] for c in s["commits"]]:
                     self.merged(t, sha, g.out(self.root, "rev-parse", f"{sha}^"))
-                self.finish(t)
+                if t.get("approved") or "ours" not in t:  # before there was a difference, it always was
+                    self.finish(t)
             elif was in ("verifying", "testing"):  # the work was committed by then, and what lies around is from trying it out
                 g.scrub(wt)
 
@@ -2360,7 +2607,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             self.store.save()
             while s["pins"]:
                 self.pinned(s["pins"].pop(0))
-            fresh = not any(t["started"] for t in s["tasks"]) and not s["talks"] and not s.get("quick")
+            fresh = not any(t["started"] for t in s["tasks"]) and not s["talks"] and not s.get("quick") and not s.get("race")
             led = self.several() and bool(self.head())
             if fresh and self.memory.runs:
                 self.brief_everyone(P.briefed(self.story()))
@@ -2375,6 +2622,11 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
             while s["plan"].get("talks"):
                 self.talks.start(**s["plan"]["talks"].pop(0))
             await self.comply()  # what may be used can have changed since this run was stopped
+            for t in s["tasks"]:
+                if t["status"] == "cancelled" and t.get("sha") and not t.get("stays"):  # it was to come out of the product when the run was stopped
+                    self.see_off(t)
+            if s.get("race") and not self.entries():
+                self.line_up()
             await self.rounds()
         except RunFailed as e:
             s["status"], s["error"] = "failed", str(e)
@@ -2385,7 +2637,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         finally:
             for job in [*self.jobs.values(), *self.side]:
                 job.cancel()
-            await asyncio.gather(*self.jobs.values(), *self.side, return_exceptions=True)
+            await asyncio.gather(*self.jobs.values(), *self.side, self.drop_ahead(), return_exceptions=True)
             self.jobs.clear()
             await asyncio.to_thread(self.eyes.close)
             for t in s["tasks"]:
@@ -2427,16 +2679,19 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
         s, test_fixes, since = self.s, 0, ""
         while True:
             await self.work()
-            merged = [t for t in s["tasks"] if t["status"] == "done"]
-            if not merged and s.get("quick") and all(t["status"] == "cancelled" for t in s["tasks"]):  # they changed their mind, or liked none of the ways
+            merged = [t for t in s["tasks"] if there(t)]
+            if not merged and (s.get("quick") or s.get("race")) and all(t["status"] == "cancelled" for t in s["tasks"]) and not self.out_of_time():  # they changed their mind, or liked none of the ways
                 return self.nothing_changed()
             if not merged:
-                raise RunFailed("no task finished, so there is nothing to land")
+                raise RunFailed("no version was finished, so there is nothing to land" if s.get("race") else "no task finished, so there is nothing to land")
             unfinished = [t["id"] for t in s["tasks"] if t["status"] != "done"]
             try:
-                small = self.only_pins()
+                small = self.all_seen()
                 if not small:
-                    await self.unless_pointed(self.document())
+                    self.look_ahead(again=True)
+                    self.document(*await self.unless_pointed(self.arrives("docs")))
+                    await self.unless_pointed(self.arrives("tests"))
+                    await self.unless_pointed(self.make_up())
                 self.log("step", "testing the combined result")
                 ok, verified = await self.unless_pointed(self.combined_check())
                 verified, since = f"{since}\n\n{verified}" if since else verified, ""
@@ -2446,7 +2701,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                         continue
                     s["result"], complete = self.what_changed(), True
                     break
-                if ok and not small and (used := await self.unless_pointed(self.quality(verified))):  # what fails its tests goes back anyway
+                if not small and (used := await self.unless_pointed(self.arrives("qa"))):  # also if something else fails, so that all of it is put right in one go
                     verified += f"\n\n{used}"
                 left = 0 if cut_short else self.cfg.run["max_rounds"] - s["round"]
                 said, unready = await self.reports(verified) if self.several() and not cut_short else ("", {})
@@ -2463,7 +2718,7 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                         d = await self.unless_pointed(self.think(P.final(s["goal"], self.rules(), s["team"], s["tasks"],
                                                      self.models(),
                                                      verified + P.shown(shown, True), self.clock(), left, self.s["size"],
-                                                     "" if ok else listing([c for c in self.versions()[:-1] if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, self.followed(), stuck),
+                                                     "" if ok else listing([c for c in self.earlier() if c["good"]]), self.went(), self.memory.lessons, self.brief(), P.reported(said, bool(self.head())), leads, hands, asks, self.followed(), stuck),
                                              P.telling(schema, self.others(self.chair()), "leads") if leads else schema, self.integ_wt))
                     mend, todo = not ok and not cut_short and test_fixes < TEST_FIXES, bool(d.get("tasks") or d.get("tell")) and left > 0
                     fix_tests = d["fix_tests"].strip() if mend and self.all_tests({}) else ""
@@ -2476,9 +2731,11 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                     stuck = P.stuck(d, ok, left > 0, mend, hands)
                     self.log("step", "nothing would come of that answer, so it's asked once more")
             except Pointed:
+                await self.drop_ahead()
                 self.log("step", "you want something changed, so the last checks come after that")
                 continue
             except RunFailed as e:
+                await self.drop_ahead()
                 self.log("warn", f"not approved, because the final check could not run: {e}")
                 complete = False
                 s["result"] = "The tasks are merged, but the orchestrator could not do its final check, so nothing has landed."
@@ -2515,6 +2772,11 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 if ok and d["done"] and waits:
                     s["result"] += "\n\nThis hasn't landed, because not every orchestrator is ready: " + "; ".join(waits)
                 complete = ok and d["done"] and not (cut_short and unfinished) and not waits
+                for t in [t for t in merged if t["status"] != "done"] if complete else ():
+                    enter(t, "done")
+                    t.update(approved=g.where(self.integ_wt)[1], error="", stays="", kept_branch="")
+                    self.log("review", "approved after all, in the last review", t["id"])
+                    g.delete_branch(self.root, self.branch(t))
                 break
             s["round"] += 1
             before = len(s["tasks"])
@@ -2543,6 +2805,8 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins):
                 self.log("warn", f"could not commit the integration tests: {e}")
                 complete = False
         s["status"] = "done" if complete else "partial"
+        if not complete and (never := [t["title"] for t in s["tasks"] if t.get("sha") and t["status"] != "done"]):
+            s["result"] += f"\n\nIn the product, but never approved: {', '.join(never)}."
         self.log("result", s["result"])
         self.store.save()
         self.remember()

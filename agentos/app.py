@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import gitops as g
 from . import health, maintain, system
+from .mainline import there
 from .orchestrator import Store, latest_run
 from .server import Server
 
@@ -98,7 +99,7 @@ def _project(path: str) -> dict | None:
     tasks = last.get("tasks") or []
     return {"path": str(p), "name": p.name, "goal": (last.get("goal") or "").split("\n")[0][:140], "status": last.get("status", ""), "when": last.get("ended") or last.get("created") or 0,
             "unfinished": bool(tasks) and not last.get("landed") and last.get("status") != "done" and last.get("kind") != "maintenance",
-            "live": live, "needs": live and (last.get("status") == "approval" or bool(last.get("asks"))), "tasks": len(tasks), "done": sum(t.get("status") == "done" for t in tasks),
+            "live": live, "needs": live and (last.get("status") == "approval" or bool(last.get("asks"))), "tasks": len(tasks), "done": sum(map(there, tasks)),
             "cost": last.get("cost") or 0, "tokens": last.get("tokens") or 0, "health": health.overall(past[-1] if past else None), "maintenance": maintenance,
             "scheduled": maintain.says(p)}
 

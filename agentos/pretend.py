@@ -112,7 +112,7 @@ header, main, footer { max-width: var(--wide, 1120px); margin: 0 auto; padding: 
 header { display: flex; align-items: baseline; gap: 16px; padding-top: 26px; }
 h1, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
-button, input { font: inherit; color: inherit; }
+button, input { font: inherit; color: inherit; } input::placeholder { color: var(--soft); opacity: .85; }
 button { cursor: pointer; }
 .brand { color: inherit; text-decoration: none; font-weight: 800; }
 #count { margin-left: auto; color: var(--soft); font-size: 15px; }
@@ -152,10 +152,10 @@ label { flex: 1 0 100%; padding: 12px 18px 0; font-weight: 700; }
 input { flex: 1; min-width: 0; padding: 6px 18px 14px; border: 0; background: none; font-size: 30px; font-weight: 700; letter-spacing: -.02em; outline: 0; } input::placeholder { color: #c99c83; }
 form button { padding: 0 34px; border: 0; background: var(--ink); color: var(--panel); font-size: 22px; font-weight: 800; }
 #list { margin-top: 42px; border-top: 4px solid var(--ink); }
-.entry { display: grid; grid-template-columns: 150px 1fr auto; gap: 0 26px; align-items: center; border-bottom: 4px solid var(--ink); transition: background .15s; } .entry:hover { background: #ffc83d; }
+.entry { display: grid; grid-template-columns: 150px 1fr auto; gap: 0 26px; align-items: center; border-bottom: 4px solid var(--ink); transition: background .15s; } .entry:hover { background: #ffc83d; color: #1c0d08; }
 .picture { grid-row: span 2; height: 104px; } .entry b { align-self: end; font-size: clamp(22px, 3.1vw, 40px); font-weight: 850; line-height: 1.02; letter-spacing: -.035em; } .entry span { grid-column: 2; align-self: start; margin-top: 6px; font-weight: 500; }
 .entry button { grid-column: 3; grid-row: 1 / span 2; margin-right: 18px; padding: 13px 22px; border: 4px solid var(--ink); background: none; font-weight: 800; } .entry button:hover { background: var(--ink); color: var(--panel); }
-.taken { background: var(--ink); color: var(--panel); } .taken:hover { background: var(--ink); } .taken b { text-decoration: line-through; text-decoration-thickness: 4px; } .taken button { border-color: var(--panel); }
+.taken { background: var(--ink); color: var(--panel); } .taken:hover { background: var(--ink); color: var(--panel); } .taken b { text-decoration: line-through; text-decoration-thickness: 4px; } .taken button { border-color: var(--panel); }
 @media (max-width: 800px) { .entry { grid-template-columns: 72px 1fr; padding-bottom: 14px; } .picture { height: 100%; min-height: 92px; } .entry button { grid-column: 2; grid-row: 3; justify-self: start; margin-top: 10px; padding: 7px 14px; } input { font-size: 21px; } form button { padding: 0 20px; } }
 """
 SIMPLE = """:root {
@@ -236,6 +236,7 @@ COLOURS = {"red": "#cf3327", "orange": "#ea6f1a", "yellow": "#f4be2a", "gold": "
            "pink": "#dc4a86", "brown": "#7a4a29", "black": "#17130f", "white": "#ffffff", "grey": "#74797f", "gray": "#74797f"}
 DARK = "--panel: #2b1a12; --ink: #fff5e6; --soft: #d8c2b0; --mark: #ffab66; --back: #2b1a12; --line: #5a4031; background: #2b1a12; color: #fff5e6"
 LIGHT = "--panel: #fffdf8; --ink: #2b1810; --soft: #7d6153; --mark: #c83a17; --back: #fffdf8; --line: #eadcc8; background: #fffdf8; color: #2b1810"
+PALE = ("white", "yellow", "gold")  # what one writes on these is dark
 KNOWN = "a colour, larger, smaller, rounder, bold, darker, other words in quotes, or to remove it"  # what pretend agents understand
 
 
@@ -265,6 +266,14 @@ def _manner(kind: str, way: int, px: float, wide: int) -> str:
     }.get({"label": "text", "icon": "picture", "drawing": "picture"}.get(kind, kind), ("padding: 14px; border-radius: 18px; background: var(--panel); box-shadow: 0 14px 40px rgb(60 30 10 / .18)", f"{DARK}; padding: 14px", "background: none; border-color: transparent; box-shadow: none"))[way]
 
 
+def _all_in(code: str, pale: bool) -> str:
+    """A whole page in one colour, in which everything can still be read."""
+    mix = lambda share, other: f"color-mix(in srgb, {code} {share}%, {other})"
+    vars_ = {"back": code, "panel": mix(45, "#fff") if pale else mix(80, "#000"), "ink": "#17130f" if pale else "#fff", "soft": mix(25, "#17130f") if pale else mix(10, "#fff"),
+             "mark": "#17130f" if pale else mix(6, "#fff"), "line": mix(75, "#000") if pale else mix(65, "#fff")}
+    return "; ".join(f"--{k}: {v}" for k, v in vars_.items()) + f"; background: {code}; color: {vars_['ink']}"
+
+
 def wish(text: str, kind: str, looks: str = "", way: int | None = None, wide: int = 1280) -> tuple[list[str], str, str]:
     """What a pretend agent makes of what somebody says about a part of the page, in a window that is so wide: how it's going to look, other words for it, and what is different then."""
     said, css, now = text.lower(), [], []
@@ -281,7 +290,7 @@ def wish(text: str, kind: str, looks: str = "", way: int | None = None, wide: in
         return ["display: none"], "", "gone"
     if colour := next((c for c in re.findall(r"[a-z]+", said) if c in COLOURS), ""):
         code = COLOURS[colour]
-        css.append(f"background: {code}; border-color: {code}; color: {'#17130f' if colour in ('white', 'yellow', 'gold') else '#fff'}" if solid and not has("text|words|letters|font") else f"color: {code}")
+        css.append(_all_in(code, colour in (*PALE, "orange", "pink")) if kind == "page" else f"background: {code}; border-color: {code}; color: {'#17130f' if colour in PALE else '#fff'}" if solid and not has("text|words|letters|font") else f"color: {code}")
         now.append(colour)
     elif has("dark|darker"):
         css.append(DARK)

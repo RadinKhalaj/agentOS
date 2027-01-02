@@ -24,19 +24,23 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, app, booth, coach, config, files, film, hackathon, health, keys, maintain, notices, packs, pilot, pulls, qr, rehearse, simulate, slides, viewer
+from . import __version__, app, booth, coach, config, files, film, hackathon, health, keys, mainline, maintain, notices, packs, pilot, pulls, qr, rehearse, simulate, slides, viewer
 from . import gitops as g
 from . import system
 from .adapters import Turn, run_agent
 from .panes import NAMES as MULTIPLEXERS, Panes, PanesError
 from .gate import check_commit, pushed
 from .lend import Lender, Link, Refused
+from .mainline import OUT, editions
 from .memory import Memory, Record
 from .hiring import requests
 from .leads import AUTO, MOST, NOBODY, active, arrange, called, choose, everyone, find_lead, head, linked, listed, on_model, own_effort, runs_at
-from .orchestrator import LEAD, YOU, Orchestrator, Store, edit_team, go_on, latest_run, new_state, point_at, ready_to_resume, runs_dir, talked, unfinished
+from .orchestrator import LEAD, YOU, Orchestrator, Store, edit_team, go_on, latest_run, new_state, point_at, ready_to_resume, runs_dir, start_race, talked, unfinished
+from .pins import choice, counted, mixed
 from .prompts import span
+from .race import MOST as ENTRIES
 from .server import Dashboard
+from .talks import OPEN
 
 COLORS = {"dim": "2", "bold": "1", "red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36"}
 
@@ -134,6 +138,9 @@ def how_to_answer(ev: dict) -> str:
     """To a question in the run's terminal. About another agent there's only so much time, and with --yes none."""
     if "now" in ev:
         return ". If you're quicker, your yes or no counts."
+    if "pick" in ev:
+        late = f" If you don't within {span(ev['pick'])}, the orchestrator does." if ev["pick"] else ""
+        return ". Try them in the window. To take one, type its number, and what to change if you like: 2: a darker header. Or none, and what you miss: none: too crowded." + late
     if "wait" not in ev:
         return " Type yes or no, or see the changes in the window."
     if ev["wait"] == 0:
@@ -145,7 +152,27 @@ def how_to_answer(ev: dict) -> str:
 def questions(s: dict, line: str) -> list[dict]:
     """The open questions that a line in the run's terminal answers: "yes" could mean each of them, "yes ID" that one."""
     said, _, which = line.lower().partition(" ")
-    return [a for a in s.get("asks") or () if which.strip() in ("", about(a).lower())] if said in ("y", "yes", "n", "no") else []
+    return [a for a in s.get("asks") or () if a.get("kind") != mainline.ASK and which.strip() in ("", about(a).lower())] if said in ("y", "yes", "n", "no") else []
+
+
+def picked(s: dict, line: str) -> dict | str | None:
+    """What a line in the run's terminal says about versions to pick from: "2", "2: a darker header", "none" or "none: too crowded". Words if that can't be done, and None if it says nothing about them."""
+    m = re.fullmatch(r"(\d|none)\s*(?::\s*(.+))?", line.strip(), re.I | re.S)
+    groups = {}
+    for t in s["tasks"]:
+        if choice(t) and t["status"] in OPEN:
+            groups.setdefault(t["way"]["group"], []).append(t)
+    if not m or not groups:
+        return None
+    if len(groups) > 1:
+        return "There are several things to pick from right now, so please do that in the window."
+    (group, rows), text = next(iter(groups.items())), (m[2] or "").strip()
+    if m[1].lower() == "none":
+        return {"group": group, "ok": False, "text": text}
+    t = next((t for t in rows if t["way"]["n"] == int(m[1])), None)
+    if not t or not (t["way"]["ready"] or t.get("race")):
+        return f"Number {m[1]} {'is not ready yet' if t else 'is not one of them'}."
+    return {"group": group, "ok": True, "pick": t["id"], "text": text}
 
 
 def about(ask: dict) -> str:
@@ -311,9 +338,9 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
                     announce(dash.store, "Autopilot", f"Autopilot: {dash.booth.pilot.news.pop(0)}")
             said = hackathon.passed(hackathon.event(root)) if said is None else said
             while True:
-                kind, text, by = await coming(inbox, heard) if not goal else ("message", goal, "")
-                goal = ""
-                if kind in ("message", "pin"):
+                kind, text, by = await coming(inbox, heard) if not goal else ("race", args.entry, "") if getattr(args, "entry", "") else ("message", goal, "")
+                goal = args.entry = ""
+                if kind in ("message", "pin", "race"):
                     heard()
                     break
                 if kind == "lead" and text in lobby["leaders"]:
@@ -376,6 +403,8 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             state["by"] = by  # whose idea it was, if a teammate wrote it
             if kind == "pin":
                 point_at(root, state, text, cfg, by)
+            if kind == "race":
+                start_race(root, state, text, cfg)
             if last:
                 go_on(state, stands(last))
             now = Store(runs_dir(root) / state["id"], state)
@@ -489,7 +518,7 @@ def allowed(cfg: config.Config) -> dict[str, str]:
 def choices(cfg: config.Config) -> dict:
     """What can be picked in the window before a run. Anyone can be put in charge, also if the limit is for the rest."""
     have = cfg.choices()
-    return {"leaders": [*dict.fromkeys([*cfg.leaders(), *cfg.installed(), *cfg.extra])], "lead": first(cfg), "leader": cfg.orchestrator, "models": have,
+    return {"leaders": [*dict.fromkeys([*cfg.leaders(), *cfg.installed(), *cfg.extra])], "lead": first(cfg), "leader": cfg.orchestrator, "models": have, "race": {"many": versions(cfg), "on": mixed(cfg.staff(), cfg.staff(), ENTRIES)},
             "extra": [*cfg.extra], "only": cfg.run["only"], "efforts": cfg.efforts, "thinks": {n: {"usual": a.effort, "levels": a.levels()} for n, a in {**cfg.agents, **cfg.extra}.items() if n in have}}
 
 
@@ -596,6 +625,8 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
                 print(which_one(s, those), flush=True)
             else:
                 orch.submit("answer", json.dumps({"id": those[0]["id"], "ok": line.lower()[0] == "y"}))
+        elif one := picked(s, line):
+            print(one, flush=True) if isinstance(one, str) else orch.submit("answer", json.dumps(one))
         elif line and line.lower() not in ("y", "yes"):  # a "y" typed ahead isn't a message
             orch.submit("message", line)
 
@@ -644,12 +675,12 @@ async def drive(root: Path, cfg: config.Config, store: Store, args, dash: Dashbo
 
 
 def summary(s: dict, orch: Orchestrator | None = None) -> None:
-    n = sum(t["status"] == "done" for t in s["tasks"])
-    print(f"\n{paint(s['status'], 'bold')}: {n}/{len(s['tasks'])} tasks merged, {spend(s)}")
+    mine = counted(s["tasks"])
+    print(f"\n{paint(s['status'], 'bold')}: {sum(map(mainline.there, mine))}/{len(mine)} tasks merged, {spend(s)}")
     for t in s["tasks"]:
-        if t["status"] not in ("done", "pending"):
-            print(f"  {t['status']} {t['id']}: {plain(t['error'])[:300]}" +
-                  (f" (work kept on {t['kept_branch']})" if t["kept_branch"] else ""))
+        if t["status"] not in ("done", "pending") and not t.get("aside"):
+            print(f"  {t['status']} {t['id']}: {plain(t['error'])[:300]}" + (f" (work kept on {t['kept_branch']})" if t["kept_branch"] else "") +
+                  (". It's in the product, but was never approved" if mainline.there(t) else ""))
     if s.get("pull"):
         print(f"Pull request: {s['pull']['url']}")
     if s["landed"]:
@@ -660,7 +691,7 @@ def summary(s: dict, orch: Orchestrator | None = None) -> None:
         tried = orch and orch.home / "_check"
         where = f"\nTry it in {tried if tried.exists() else orch.integ_wt}, then" if orch else "\nTo"
         print(f"Not in your branch yet.{where} merge it with `agentos land`.")
-        have = [c for c in s.get("commits", []) if not c["undone"]]
+        have = [c for c in editions(s.get("commits", [])) if not c["undone"]]
         if s["status"] == "partial" and have and not have[-1]["good"] and (good := next((c for c in reversed(have[:-1]) if c["good"]), None)):
             print(f"The last version whose checks passed is {good['sha'][:7]} ({plain(good['title'])}). Go back to it with `agentos rollback {good['sha'][:7]}`.")
 
@@ -758,6 +789,7 @@ def live_info(root: Path) -> dict | None:
 def cmd_run(args) -> int:
     goal = " ".join(args.goal).strip()
     others = []
+    args.entry = ""
     for name in args.file or []:
         try:
             goal = (goal + "\n\n" + Path(name).read_text(encoding="utf-8-sig")).strip()
@@ -765,13 +797,17 @@ def cmd_run(args) -> int:
             raise Fail(f"can't read {name}: {e.strerror}") from None
         except UnicodeDecodeError:  # a PDF or a picture: the agents open it themselves
             others.append(name)
-    if goal and not args.yes and not sys.stdin.isatty():
+    if goal and not args.yes and getattr(args, "race", None) is None and not sys.stdin.isatty():
         print("No terminal to ask for approval on: approve in the dashboard, or pass --yes.")
     root = repo()
     ensure_idle(root)
     goal = attached(root, goal, others, "Build what the attached files describe.")
     args.quit = False
     cfg = load_config(root, args)
+    race, words = racers(cfg, getattr(args, "race", None))
+    goal = f"{words}\n\n{goal}".strip()
+    if race and not goal:
+        raise Fail('say what to build, e.g. agentos run "a map of free study rooms" --race. Or open the window without a goal, and press Race there')
     print(f"Commits will be by {paint(g.identity(root), 'bold')}")
     if not g.branch_name(root):
         raise Fail("HEAD is detached. Check out a branch first, so there is somewhere to land the work.")
@@ -791,10 +827,37 @@ def cmd_run(args) -> int:
         print(paint("The last run here was cut off. To go on with it, stop this one and use `agentos` without a goal.", "yellow"))
     if not cfg.staff():
         raise Fail(nobody(cfg))
+    if race:
+        args.entry = json.dumps({"text": goal, **race})
     if stays(args):
         return asyncio.run(window(root, cfg, args, goal=goal))
     state = fresh(root, goal, args, before_run(cfg, args))
+    if args.entry:
+        start_race(root, state, args.entry, cfg)
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
+
+
+def racers(cfg: config.Config, said: str | None) -> tuple[dict | None, str]:
+    """Who builds a whole first version each, from what follows --race: how many, or on which models. Anything else belongs to the goal, and comes back as it is."""
+    if said is None:
+        return None, ""
+    n, on, words = int(said) if said.isdecimal() else 0, [], ""
+    if said and not said.isdecimal():
+        try:
+            on = [cfg.find(x) for x in said.split(",") if x.strip()]
+        except config.ConfigError:
+            if "," in said and " " not in said:
+                raise
+            words = said
+    if max(n, len(on)) > ENTRIES or said.isdecimal() and not n:
+        raise Fail(f"there can be 1 to {ENTRIES} versions at the same time")
+    return {"many": n or len(on) or versions(cfg), "on": on}, words
+
+
+def versions(cfg: config.Config) -> int:
+    """How many build a first version if nobody says: one from each vendor there is, because each has a plan of its own that pays for it. But two, else there is nothing to choose from."""
+    vendors = {a.resolve_cli() for a in cfg.staff().values()}
+    return ENTRIES if vendors == {"simulate"} else min(max(2, len(vendors)), ENTRIES)  # pretending costs nothing
 
 
 def before_run(cfg: config.Config, args) -> dict:
@@ -889,11 +952,12 @@ def cmd_land(args) -> int:
     store = Store.open(pick_run(root, args.id))
     if store.state["landed"]:
         raise Fail("that run has already landed")
-    if not any(t["status"] == "done" for t in store.state["tasks"]):
+    if not any(map(mainline.there, store.state["tasks"])):
         raise Fail("that run has no merged tasks to land")
     print(Orchestrator(root, config.load(root), store).land())
     if store.state["status"] != "done":
-        print("The orchestrator didn't approve this run as a whole, so it will be checked again when you push.")
+        never = [plain(t["title"]) for t in store.state["tasks"] if mainline.there(t) and t["status"] != "done"]
+        print("The orchestrator didn't approve this run as a whole, so it will be checked again when you push." + (f" Never approved: {', '.join(never)}." if never else ""))
     return 0
 
 
@@ -941,7 +1005,7 @@ def cmd_status(args) -> int:
     s = Store.peek(pick_run(repo(), args.id))
     print(f"run {s['id']}: {paint(s['status'], 'bold')}  {s['goal'].splitlines()[0][:80]}")
     for t in s["tasks"]:
-        print(f"  {t['status'].ljust(10)} {t.get('owner', t['agent']).ljust(14)} {t['id']}  {paint(plain(t['error'])[:120], 'yellow')}")
+        print(f"  {t['status'].ljust(10)} {t.get('owner', t['agent']).ljust(14)} {t['id']}{' (merged)' if mainline.there(t) and t['status'] != 'done' else ''}  {paint(plain(t['error'])[:120], 'yellow')}")
     print(spend(s))
     print_requests(s)
     return 0
@@ -965,7 +1029,9 @@ def cmd_checks(args) -> int:
         mark = paint("passed", "green") if c["ok"] else paint("FAILED", "red")
         print(f"{time.strftime('%H:%M:%S', time.localtime(c['t']))}  {mark}  {c['sha'][:10]}{'+' if c['loose'] else ' '} {(c['task'] or c['what']).ljust(16)} {plain(c['command'])[:120]}")
     for t in s["tasks"]:
-        if t.get("sha"):
+        if t.get("sha") and t["status"] != "done":
+            print(f"{t['id']} was merged as {t['sha'][:10]}, {'but it was never approved' if s.get('ended') else 'and is not approved yet'}")
+        elif t.get("sha"):
             print(f"{t['id']} was merged as {t['sha'][:10]}" + (", with exactly the files its tests ran on" if t.get("exact") else ", together with others' work: see the combined checks" if t["tests"] and t["tests"]["paths"] else ", with nothing in it to test"))
     if s.get("approved_sha"):
         print(f"approved as a whole: {s['approved_sha'][:10]}")
@@ -980,12 +1046,15 @@ def cmd_graph(args) -> int:
     if s["landed"]:
         print(f"{paint('●', 'green')}  {s['base_branch']}: {s['landed']}")
     for t in s["tasks"]:
+        if mainline.there(t) and t["status"] in ("testing", "reviewing"):  # all of it is in already, and its version says so
+            continue
         if t["status"] not in ("done", "cancelled", "blocked", "failed", "pending") or t["status"] == "pending" and t["started"]:
-            print(f"│ {paint('○', 'yellow')} {plain(t['title'])}  {paint(t['status'], 'yellow')}")
-    commits = s.get("commits", [])
+            print(f"│ {paint('○', 'yellow')} {plain(t['title'])}  {paint('being improved' if mainline.there(t) else t['status'], 'yellow')}")
+    commits = editions(s.get("commits", []))
     for c in reversed(commits):
         state, color = (("undone", "dim") if c["undone"] else ("all checks passed", "green") if c["whole"] else ("its checks passed", "green") if c["good"]
-                        else ("not checked by itself", "dim") if c["good"] is None else ("the project's check doesn't pass here", "yellow"))
+                        else ("it was never approved", "dim") if c.get("what") == OUT else ("not approved" if s.get("ended") else "still being tested", "yellow") if c.get("open")
+                        else ("corrected later", "dim") if c.get("mended") else ("not checked by itself", "dim") if c["good"] is None else ("the project's check doesn't pass here", "yellow"))
         after = f"  builds on {plain(', '.join(needs[c['task']]))}" if needs.get(c["task"]) else ""
         print(f"{paint('○' if c['undone'] else '●', color)}  {plain(c['title'])}  {paint(c['sha'][:7], 'cyan')}  {paint(state, color)}{paint(after, 'dim')}")
     print(f"●  {s['base_branch']}  {paint((s.get('base_sha') or '')[:7], 'cyan')}  {paint('where this run started', 'dim')}")
@@ -2214,6 +2283,10 @@ def main() -> None:
         sp.add_argument("-o", "--orchestrator", metavar="AGENT",
                         help="who orchestrates: an agent, vendor or model, e.g. astra, google, grok" + more)
 
+    def racing(sp):
+        sp.add_argument("--race", nargs="?", const="", metavar="HOW",
+                        help="no plan: several models each build the whole first version at the same time, you take one, and the team goes on from there. How many (1 to 3), or which, e.g. opus,astra")
+
     def running(sp):
         leading(sp, ". Several with commas, e.g. opus,astra: the first one plans")
         sp.add_argument("--orchestrators", type=how_many, default=None, metavar="N",
@@ -2240,9 +2313,11 @@ def main() -> None:
     sp = sub.add_parser("run", help="plan and build something; without a goal, opens a window to talk to the orchestrator")
     sp.add_argument("goal", nargs="*", help="what to build")
     sp.add_argument("-f", "--file", action="append", help="read the goal from a file, such as the hackathon brief. PDFs and pictures work too. Can be repeated")
+    racing(sp)
     running(sp)
     sp = sub.add_parser("simulate", help="try everything out with pretend agents: no account, no cost, a project of its own")
     sp.add_argument("goal", nargs="*", help="what to pretend to build; without it, opens the window")
+    racing(sp)
     running(sp)
     sp = sub.add_parser("hackathon", help="win it: read what the event asks for, get ideas, let judges look, rehearse the demo, write the pitch",
                         description="Say what the event is about, and everything is planned around that: agentos hackathon https://its-page. Then one of these words: ideas (or: ideas about TOPIC), judges, "

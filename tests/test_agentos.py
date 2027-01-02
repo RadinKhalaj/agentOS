@@ -38,7 +38,7 @@ from agentos import gitops as g
 from agentos import app as desktop
 from agentos import orchestrator as O
 from agentos import prompts as P
-from agentos import (adapters, audit, booth, coach, eyes, faults, files, film, front, hackathon, health, hiring, history, leads, lend, live, machines, maintain, notices, packs, panes, pilot, pins, place,
+from agentos import (adapters, audit, booth, coach, eyes, faults, files, film, front, hackathon, health, hiring, history, leads, lend, live, machines, mainline, maintain, notices, packs, panes, pilot, pins, place, race,
                      pretend, pulls, push, qr, rehearse, running, sandbox, server, share, sight, simulate, sketch, slides, system, viewer)
 from agentos.adapters import ADAPTERS, Turn, emptied, extract_json, run_agent, run_shell
 from agentos import cli
@@ -57,7 +57,13 @@ OK = {"verdict": "approve", "feedback": "fine", "decisions": [], "talk_with": []
 DONE = {"found": [], "done": True, "summary": "built it", "decisions": [], "lessons": [], "fix_tests": "", "fix_check": "", "rollback": "", "team": [], "tasks": []}
 STEER = {"reply": "ok", "allow": [], "efforts": [], "cancel": [], "assign": [], "ask_first": [], "remove": [], "change": [], "talks": [], "decisions": [], "ask": [], "team": [], "tasks": []}
 NO_TESTS = {"cases": [], "files": [], "command": "", "reason": "nothing to run"}
+REST = {"says": "The main path works.", "better": [], "conventions": "", "verify": "", "lint": "", "coverage": "", "decisions": [], "team": [], "tasks": []}  # what comes after a first version
 GLANCE = {"verdict": "approve", "feedback": "just what you said", **NO_TESTS}  # tests and a verdict in one go, for what the user has pointed at
+
+
+def P_known(root):
+    """How the project is set up and started, as far as someone said so."""
+    return {k: v for k, v in place.known(root).items() if k in ("start", "setup")}
 
 
 def within(work, seconds):
@@ -343,6 +349,7 @@ class RunTests(Base):
             await asyncio.sleep(0.2)
             await orch.cancel(orch.s["tasks"][0], "changed my mind")
             await within(job, 20)
+        orch.cfg.run["merge"] = "checked"  # it's approved by then. EarlyTests is where it isn't
         with mock.patch.object(g, "advance", slow):
             asyncio.run(main())
         self.assertEqual((orch.s["tasks"][0]["status"], orch.s["status"]), ("done", "done"))
@@ -2257,21 +2264,22 @@ class TeamworkTests(Base):
         self.assertEqual([("There has been a follow-up already" in c["prompt"], "gets fixed, however small" in c["prompt"]) for c in self.prompts("The current directory has the combined")], [(False, True), (True, False)])
 
     def test_what_qa_finds_first_always_counts(self):
-        """There can have been a follow-up before QA has looked at all, because the tests of how the pieces work together failed. That one doesn't count."""
+        """QA looks at it while everything is tested together, so one follow-up can put right what both of them find. Only what comes after that can stay as it is."""
         follow = lambda n: {**DONE, "done": False, **staffed([task(n, f"SH: echo 1 > {n}.txt")])}
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], tests=[NO_TESTS, NO_TESTS, tests("all.sh", "test -f c.txt"), NO_TESTS], qa=[self.report],
                      final=[follow("c"), follow("d"), DONE])
         o = self.make(qa="auto")
         s = self.go(o)
-        self.assertEqual((s["status"], s["round"], len(self.prompts("You are the QA engineer"))), ("done", 2, 2))
-        self.assertEqual([("There has been a follow-up already" in c["prompt"], "gets fixed, however small" in c["prompt"]) for c in self.prompts("The current directory has the combined")],
-                         [(False, True), (False, True), (True, False)])
+        self.assertEqual((s["status"], s["round"], len(self.prompts("You are the QA engineer"))), ("done", 2, 3))
+        finals = [c["prompt"] for c in self.prompts("The current directory has the combined")]
+        self.assertEqual([("There has been a follow-up already" in p, "gets fixed, however small" in p) for p in finals], [(False, True), (True, False), (True, False)])
+        self.assertTrue("QA (" in finals[0] and "FAILED" in finals[0])
         for qa, followed in ((None, True), ({"problems": [1], "round": 2}, False), ({"problems": [1], "round": 1}, True), ({"problems": [], "round": 1}, False), ({"problems": [], "round": 2, "before": True}, True)):
             s["qa"] = qa
             self.assertEqual(o.followed(), followed, qa)
 
     def test_whoever_is_done_goes_over_it_once_more(self):
-        """In the same session, before anybody else looks at it. What is sent back later isn't gone over again."""
+        """In the same session, before anybody tests it. What is sent back later isn't gone over again."""
         def one(name, difficulty):
             p = plan(task(name, f"SH: echo 1 > {name}.txt"))
             p["tasks"][0]["difficulty"] = difficulty
@@ -2282,7 +2290,7 @@ class TeamworkTests(Base):
         self.assertEqual((s["status"], (self.root / "a.txt").read_text().split()), ("done", ["1", "2", "3"]), s["error"])
         [asked] = self.prompts(P.look_again())
         self.assertIn("--resume", asked["args"])
-        self.assertEqual(len([e for e in self.store.events if e["kind"] == "msg" and e["sender"] == "a-dev"]), 2)  # that it's done, and that it's fixed
+        self.assertEqual(len([e for e in self.store.events if e["kind"] == "msg" and e["sender"] == "a-dev"]), 3)  # that it's done, that it's been over it, and that it's fixed
         self.assertTrue(any("goes over it once more" in e["text"] for e in self.store.events))
         for how, n in (("auto", 1), ("always", 2), ("off", 2)):
             self.assertEqual(self.go(self.make(self_review=how))["status"], "done")
@@ -2439,7 +2447,7 @@ class ReviewGateTests(Base):
         self.replies(plan=[plan(task("a", "SH: echo 'x = 1' > a.py"))], tests=[NO_TESTS])
         s = self.go(self.make())
         self.assertEqual((s["status"], s["tasks"][0]["status"]), ("failed", "failed"))
-        self.assertIn("never merged untested", s["tasks"][0]["error"])
+        self.assertIn("Code never lands untested", s["tasks"][0]["error"])
         for f in self.fake.iterdir():
             f.unlink()
         time.sleep(1)
@@ -2954,6 +2962,68 @@ class GitWorkTests(Base):
         self.assertEqual((self.root / "f.txt").read_text(), "changed\n")
         self.assertEqual(g.land(self.root, "main", "integ", "x"), "nothing new to land")
 
+    def test_taking_work_out_again(self):
+        """In a copy, so that nothing is lost whenever it's cut off. The branch has all of it afterwards, also what wasn't merged yet, on top of the project without it."""
+        out = self.tmp / "out"
+
+        def put(wt, **files_):
+            for name, text in files_.items():
+                (wt / name.replace("_DOT_", ".")).write_text(text)
+
+        def take(*shas):
+            if out.exists():
+                g.remove_worktree(self.root, out)
+            g.add_copy(self.root, out, "integ")
+            return g.take_out(out, [*shas], 'Revert "Add a"', {"name": "Bo", "email": "bo@example.com"})
+        put(self.a, f_DOT_txt="one\ntwo\nA\n", new_DOT_txt="a\n")
+        (self.a / "deep").mkdir()
+        (self.a / "deep" / "x.bin").write_bytes(bytes(range(256)))
+        first = self.merge(self.a, "a")[1]
+        put(self.b, b_DOT_txt="b\n")
+        self.merge(self.b, "b")
+        put(self.a, new_DOT_txt="a\nmore\n")
+        second = self.merge(self.a, "a")[1]
+        put(self.a, new_DOT_txt="a\nmore\nnot merged\n", last_DOT_txt="last\n")
+        g.collapse(self.a, "a", "integ")
+        before, work = self.git("rev-parse", "integ"), self.git("rev-parse", "a^{tree}")
+        sha = take(second, first)
+        self.assertEqual((self.git("rev-parse", "integ"), self.git("rev-parse", f"{sha}^"), self.git("log", "-1", "--format=%s|%an", sha)), (before, before, 'Revert "Add a"|Bo'))
+        self.assertEqual(self.git("ls-tree", "-r", "--name-only", sha).split(), ["b.txt", "f.txt"])
+        self.assertEqual(self.git("show", f"{sha}:f.txt"), "one\ntwo\nthree")
+        self.git("update-ref", "refs/heads/integ", sha)
+        self.assertTrue(g.keep_whole(out, "a"))
+        self.assertEqual((self.git("rev-parse", "a^{tree}"), self.git("rev-list", f"{sha}..a")), (work, self.git("rev-parse", "a")))
+        for wt in (self.a, self.integ):
+            g.remove_worktree(self.root, wt)
+        g.add_worktree(self.root, self.integ, "integ", "main")
+        g.add_worktree(self.root, self.a, "a", "integ")  # someone goes on with it
+        third = self.merge(self.a, "a")[1]
+        self.assertEqual((self.git("rev-parse", f"{third}^{{tree}}"), self.git("rev-list", "--count", f"{sha}..integ")), (work, "1"))
+
+        # What came later changes the same lines.
+        g.remove_worktree(self.root, self.b)
+        g.add_worktree(self.root, self.b, "b2", "integ")
+        put(self.b, new_DOT_txt="a\nnobody\n")
+        self.merge(self.b, "b2")
+        before = self.git("rev-parse", "integ")
+        self.assertEqual((take(third), self.git("rev-parse", "integ")), ("", before))
+
+    def test_what_does_not_fit_any_more_is_kept_too(self):
+        out = self.tmp / "out"
+        (self.a / "new.txt").write_text("a\n")
+        first = self.merge(self.a, "a")[1]
+        g.remove_worktree(self.root, self.b)
+        g.add_worktree(self.root, self.b, "b2", "integ")
+        (self.b / "other.txt").write_text("b\n")
+        self.merge(self.b, "b2")
+        (self.a / "other.txt").write_text("a\n")  # not merged yet, and it goes against what was merged meanwhile
+        g.collapse(self.a, "a", "integ")
+        last = self.git("rev-parse", "a")
+        g.add_copy(self.root, out, "integ")
+        g.take_out(out, [first], "x")
+        self.assertFalse(g.keep_whole(out, "a"))
+        self.assertEqual((self.git("show", "a:new.txt"), self.git("show", "a:other.txt"), self.git("rev-parse", "a-rest")), ("a", "b", last))
+
     def test_only_approved_commits_count_as_checked(self):
         first = self.git("rev-parse", "HEAD")
         self.assertEqual(g.unchecked_base(self.root, first), g.EMPTY_TREE)
@@ -2997,7 +3067,7 @@ class BoardTests(Base):
         r = Record().all()
         self.assertEqual((r["sonnet"]["tokens"], r["sonnet"]["counted"], r["sonnet"]["priced"], r["astra"]["priced"]), (10, 1, 1, 0))
         phases = self.by_id(s)["a"]["phases"]
-        self.assertEqual([p for p, _ in phases], ["running", "testing", "reviewing", "merging", "done"])
+        self.assertEqual([p for p, _ in phases], ["running", "merging", "testing", "reviewing", "done"])
         self.assertEqual([t for _, t in phases], sorted(t for _, t in phases))
 
     def test_a_marked_task_waits_for_you(self):
@@ -3162,7 +3232,7 @@ class MainlineTests(Base):
     def test_work_that_only_breaks_together_is_caught_before_it_is_merged(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", f"SH: {self.LATER}echo 1 > b.txt"))],
                      tests=[NO_TESTS, tests("t.sh", "test ! -f a.txt || test -f fixed.txt || { echo 'SH: echo 1 > fixed.txt'; exit 1; }"), tests("ti.sh", "true")])
-        s = self.go(self.marked(self.make()))
+        s = self.go(self.marked(self.make(merge="checked")))
         self.assertEqual(s["status"], "done", s["error"])
         self.assertTrue(any("together with work merged in the meantime" in x for x in self.said("revise")), self.said("revise"))
         self.assertTrue((self.root / "fixed.txt").exists())
@@ -3234,7 +3304,7 @@ class MainlineTests(Base):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))],
                      tests=[tests("ta.sh", "test ! -f b.txt || test ! -f here"), NO_TESTS, tests("ti.sh", "test ! -f b.txt"), NO_TESTS, tests("ti2.sh", "true")],
                      final=[{**DONE, "done": False, "rollback": "PUT", **staffed([task("c", "SH: echo 1 > c.txt")])}, DONE])
-        orch, real = self.make(), Orchestrator.think
+        orch, real = self.make(merge="checked"), Orchestrator.think
 
         async def think(self_, prompt, schema, *a, **k):
             d = await real(self_, prompt, schema, *a, **k)
@@ -3324,6 +3394,300 @@ class MainlineTests(Base):
         orch.cfg.checks["min_coverage"] = 50
         s = self.go(orch)
         self.assertEqual((s["status"], s["landed"], s["coverage"]["new"], s["coverage"]["was"]), ("partial", "", 0, 33.3))
+
+
+class EarlyTests(Base):
+    """Work goes into the product as soon as it passes its own check. Its tests and the review follow while the others build on it."""
+
+    drive = lambda self, *a: MainlineTests.drive(self, *a)
+    said = lambda self, kind: MainlineTests.said(self, kind)
+    until = staticmethod(lambda name: f"for i in $(seq 400); do [ -f $FAKE/{name} ] && break; sleep 0.1; done")  # a command that waits for a file of this name
+    no = staticmethod(lambda feedback, **more: {"verdict": "revise", "feedback": feedback, "decisions": [], "talk_with": [], "fixer": "", **more})
+
+    def at(self, tid, text):
+        """Where in the run this was said about a task."""
+        return next(i for i, e in enumerate(self.store.events) if e["task"] == tid and text in e["text"])
+
+    def signal(self, orch, **when):
+        """Leaves a file as soon as something is said about a task: name=(task, text)."""
+        tell = orch.on_event
+
+        def on(e):
+            for name, (tid, text) in when.items():
+                if e["task"] == tid and text in e["text"]:
+                    (self.fake / name).touch()
+            tell(e)
+        orch.on_event = on
+        return orch
+
+    def versions(self, s):
+        return [(c["title"], c["good"]) for c in s["commits"] if not c["undone"]]
+
+    def again(self, **replies):
+        """New answers, from the first one on."""
+        for kind in replies:
+            for f in self.fake.glob(f"{kind}.[0-9]*"):
+                f.unlink()
+        self.replies(**replies)
+
+    def resume(self, s):
+        store = Store.open(runs_dir(self.root) / s["id"])
+        self.stores.append(store)
+        self.store = store
+        O.ready_to_resume(store.state)
+        return Orchestrator(self.root, config.load(self.root), store, auto_approve=True)
+
+    def files(self, at="HEAD"):
+        return self.git("ls-tree", "-r", "--name-only", at).split()
+
+    def test_the_others_go_on_while_it_is_reviewed(self):
+        """B needs the work of A, and the review of A waits here until B is at it."""
+        parts = lambda n: plan(task("a", f"SH: echo {n} > a.txt"), task("b", "SH: cat a.txt > b.txt; touch $FAKE/go", deps=["a"]))
+        self.replies(plan=[parts(1), parts(2)], review=[{**OK, "SH": self.until("go")}, OK])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], (self.root / "b.txt").read_text(), self.versions(s)), ("done", "1\n", [("A", True), ("B", True)]), s["error"])
+        self.assertLess(self.at("a", "merged: A. Its tests and the review follow"), self.at("b", "started: B"))
+        self.assertLess(self.at("b", "started: B"), self.at("a", "approved: fine"))
+        self.assertLess(self.at("a", "approved: fine"), self.at("a", "tested and approved"))
+        self.assertEqual([t["status"] for t in s["tasks"]], ["done", "done"])
+        s = self.go(self.make(merge="checked"))  # nothing that nobody has approved gets in
+        self.assertEqual((s["status"], (self.root / "b.txt").read_text(), self.versions(s)), ("done", "2\n", [("A", True), ("B", True)]), s["error"])
+        self.assertLess(self.at("a", "approved: fine"), self.at("a", "merged: A"))
+        self.assertLess(self.at("a", "merged: A"), self.at("b", "started: B"))
+        self.assertFalse(any("Its tests and the review follow" in e["text"] for e in self.store.events))
+
+    def test_how_the_versions_are_shown(self):
+        """Tests that came in later don't make another product of it, so they aren't versions of their own, and what they say counts for the one before."""
+        v = lambda sha, onto, what="", good=None, whole=False, undone=False, **more: {"sha": sha, "parent": onto, "title": sha.upper(), "what": what, "good": good, "whole": whole, "undone": undone, **more}
+        shown = lambda *list_: [(c["sha"], c["good"], c["whole"], bool(c.get("open"))) for c in mainline.editions([*list_])]
+        self.assertEqual(shown(v("a", "0", open=True), v("t", "a", "tests", True), v("b", "t", open=True), v("u", "b", "tests", open=True)), [("a", True, False, False), ("b", None, False, True)])
+        self.assertEqual(shown(v("a", "0"), v("b", "a", "corrections", False), v("t", "b", "tests", True), v("u", "t", "tests", True, whole=True)), [("a", None, False, False), ("b", False, True, False)])
+        self.assertEqual(shown(v("a", "0"), v("b", "a", undone=True), v("t", "b", "tests", True, True, True), v("c", "a", "out")), [("a", None, False, False), ("b", None, False, False), ("c", None, False, False)])
+        self.assertEqual(shown(v("t", "0", "tests", True), v("a", "t", good=True)), [("a", True, False, False)])
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt", deps=["a"]))], tests=[tests("a.sh", "true"), tests("b.sh", "true"), tests("c.sh", "true")])
+        s = self.go(self.make())
+        self.assertEqual([c["title"] for c in mainline.editions(s["commits"])], ["A", "B"], [c["title"] for c in s["commits"]])
+        run = lambda *args: subprocess.run([sys.executable, "-m", "agentos", *args], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL).stdout
+        graph = run("graph")
+        self.assertNotIn("A: tests", graph)
+        self.assertRegex(graph, r"B  \w{7}  all checks passed  builds on A\n.*A  \w{7}  its checks passed")
+        self.store.state["tasks"][0].update(status="reviewing")  # as if the run was still on
+        for c in s["commits"]:
+            if c["task"] == "a":  # its tests too, whether they came in before B or after it
+                c.update(good=None, open=True)
+        self.store.state.update(ended=None, landed="")
+        self.store.save()
+        self.assertRegex(run("graph"), r"A  \w{7}  still being tested")
+        self.assertIn("a (merged)", run("status"))
+        self.assertIn("a was merged as " + s["tasks"][0]["sha"][:10] + ", and is not approved yet", run("checks"))
+
+    def test_what_is_sent_back_is_corrected_in_there(self):
+        """That is a commit of its own. The versions before it aren't known to work, and whoever corrects it is told that others have it already."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt", commit="feat(api): add a"), task("b", "SH: echo 1 > b.txt; touch $FAKE/go", deps=["a"]))],
+                     tests=[{**tests("a.sh", "grep 2 a.txt || { echo 'SH: echo 2 > a.txt'; exit 1; }"), "SH": self.until("go")}, NO_TESTS])
+        s = self.go(self.make())
+        self.assertEqual((s["status"], [t["revisions"] for t in s["tasks"]], (self.root / "a.txt").read_text()), ("done", [1, 0], "2\n"), s["error"])
+        self.assertEqual(self.versions(s), [("A", None), ("B", None), ("A: corrections", True)])
+        self.assertEqual([bool(c.get("mended")) for c in s["commits"]], [True, True, False])
+        self.assertEqual(self.git("log", "--format=%s", "-3").splitlines(), ["fix(api): add a", "Add b", "feat(api): add a"])
+        [fix] = [c for c in self.calls() if "SH: echo 2 > a.txt" in c["prompt"] and "--resume" in c["args"]]
+        self.assertIn("is in the product, so that the others could go on, but it isn't approved yet", fix["prompt"])
+        self.assertEqual(s["commits"][-1]["whole"], True)
+
+    def test_what_never_passes_comes_out_again(self):
+        """With everything it did, also to files of others. It's kept, and can be finished later."""
+        commit_files(self, seed_DOT_txt="0\n")
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", f"SH: {self.until('go')}; echo 1 > b.txt; echo 1 >> seed.txt"), task("c", "SH: echo 1 > c.txt", deps=["b"]))],
+                     review=[{**OK, "SH": "touch $FAKE/go"}, self.no("SH: echo 2 >> b.txt")], final=[{**DONE, "done": False}])
+        orch = self.make(max_revisions=1, max_handovers=0)
+        real = orch.launch
+        orch.launch = lambda: real() if not (b := orch.task("b")) or not b.get("sha") or b["status"] not in O.OPEN else None  # nobody is free to go on with C meanwhile
+        s = self.go(orch)
+        t = self.by_id(s)
+        self.assertEqual((s["status"], {i: x["status"] for i, x in t.items()}), ("partial", {"a": "done", "b": "failed", "c": "blocked"}), s["error"])
+        self.assertEqual(self.versions(s), [("A", True), ("B", None), ("B: taken out again", True)])
+        self.assertEqual((self.files(s["integ"]), self.git("show", f"{s['integ']}:seed.txt")), (["a.txt", "seed.txt"], "0"))
+        self.assertEqual((t["b"]["sha"], t["b"]["kept_branch"]), ("", f"agentos/{s['id']}/b"))
+        self.assertEqual([self.git("show", f"{t['b']['kept_branch']}:{f}").split() for f in ("b.txt", "seed.txt", "a.txt")], [["1", "2"], ["0", "1"], ["1"]])
+        self.assertIn("out of the product again: B. It was never approved. Its work is kept on", " ".join(self.said("step")))
+        self.assertNotIn("never approved", s["result"])
+        self.assertEqual(self.files("HEAD"), ["seed.txt"])  # a run that isn't complete doesn't land
+        self.again(review=[OK], final=[DONE])
+        s = self.go(self.resume(s))
+        self.assertEqual((s["status"], self.files(), self.versions(s)[-2:]), ("done", ["a.txt", "b.txt", "c.txt", "seed.txt"], [("B", True), ("C", True)]), s["error"])
+        self.assertEqual(self.git("show", "HEAD:seed.txt").split(), ["0", "1"])
+
+    def test_it_stays_if_others_have_built_on_it(self):
+        """Then it's for the last review to say what becomes of it."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: cat a.txt > b.txt; touch $FAKE/go", deps=["a"]))], review=[self.no("never", SH=self.until("go")), OK])
+        s = self.go(self.make(max_revisions=0, max_handovers=0))
+        t = self.by_id(s)["a"]
+        self.assertEqual((s["status"], t["status"], t["error"], t["kept_branch"], self.files()), ("done", "done", "", "", ["a.txt", "b.txt"]), s["error"])
+        self.assertIn("it stays in the product, because others have built on it", " ".join(self.said("warn")))
+        self.assertIn("approved after all, in the last review", self.said("review"))
+        [last] = [c["prompt"] for c in self.calls() if "The current directory has the combined" in c["prompt"]]
+        self.assertIn("- This is in the product, but it was never approved: A.", last)
+        self.assertEqual(self.git("branch", "--format=%(refname:short)"), "main")
+        self.again(plan=[plan(task("a", "SH: echo 2 > a.txt"), task("b", "SH: cat a.txt > b.txt", deps=["a"]))], final=[{**DONE, "done": False}], review=[self.no("never", SH=self.until("went")), OK])
+        s = self.go(self.signal(self.make(max_revisions=0, max_handovers=0), went=("b", "started: B")))
+        self.assertEqual((s["status"], self.by_id(s)["a"]["status"], self.git("show", "HEAD:a.txt")), ("partial", "failed", "1"), s["error"])
+        self.assertIn("In the product, but never approved: A.", s["result"])
+
+    def test_it_stays_if_others_need_it(self):
+        """Even if they never said so: then a test of theirs or the project's own check fails without it, or what they changed is in the way."""
+        commit_files(self, seed_DOT_txt="0\n")
+        need = [(dict(), "the tests of \"B\" fail without it", "echo 1 > b.txt", tests("b.sh", "test -f a.txt")),
+                (dict(verify="test ! -f b.txt || test -f a.txt"), "the project's own check fails without it: test ! -f b.txt || test -f a.txt", "echo 1 > b.txt", NO_TESTS),
+                (dict(), "what was merged after it changes the same places", "echo b >> seed.txt", NO_TESTS)]
+        for n, (kw, why, work, own) in enumerate(need):
+            with self.subTest(why):
+                for f in self.fake.glob("in"):
+                    f.unlink()
+                self.again(plan=[plan(task("a", "SH: echo 1 > a.txt; echo a >> seed.txt"), task("b", f"SH: {self.until('in')}; {work}"), **kw)],
+                           tests=[NO_TESTS, own, NO_TESTS], review=[self.no("never", SH=self.until("over")), OK], work=["true"], final=[{**DONE, "done": False}])
+                (self.fake / "over").unlink(missing_ok=True)
+                s = self.go(self.signal(self.make(max_revisions=0, max_handovers=0), **{"in": ("a", "merged: A"), "over": ("b", "tested and approved")}))
+                t = self.by_id(s)["a"]
+                self.assertEqual((s["status"], t["status"], t["stays"], bool(t["sha"]), (self.git("show", f"{s['integ']}:a.txt"))), ("partial", "failed", why, True, "1"), s["error"])
+
+    def test_cancelled_while_it_is_reviewed(self):
+        """It comes out too, and nobody waits for that."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", f"SH: {self.until('go')}; echo 1 > b.txt"))], review=[{**OK, "SH": self.until("never")}, OK], steer=[{**STEER, "cancel": ["a"]}])
+        orch = self.make()
+        s = self.drive(orch, (lambda: any("Its tests and the review follow" in x for x in self.said("done")), lambda: orch.submit("message", "drop a")),
+                       (lambda: self.by_id(orch.s)["a"]["status"] == "cancelled" and not self.by_id(orch.s)["a"]["sha"], lambda: (self.fake / "go").touch()))
+        self.assertEqual((s["status"], self.files(), self.versions(s)), ("done", ["b.txt"], [("A", None), ("A: taken out again", True), ("B", True)]), s["error"])
+        self.assertEqual(self.git("show", f"{self.by_id(s)['a']['kept_branch']}:a.txt"), "1")
+        self.assertEqual(orch.leaving, set())
+
+    def test_stopped_before_it_was_out(self):
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))])
+        s = self.go(self.make(land="manual"))
+        a = self.by_id(s)["a"]
+        a.update(status="cancelled", error=O.DROPPED, approved="")
+        self.store.save()
+        s = self.go(self.resume(s))
+        self.assertEqual((s["status"], self.files(), self.by_id(s)["a"]["sha"]), ("done", ["b.txt"], ""), s["error"])
+
+    def test_cut_off_while_it_is_taken_out(self):
+        """Once the project has moved, that is written down. And before that, nothing has happened."""
+        for where, out in (("take_out", False), ("advance", True), ("keep_whole", True)):
+            with self.subTest(where):
+                orch = self.make(merge="checked", land="manual")
+                self.again(plan=[plan(task("a", "SH: date > a.txt"), task("b", "SH: date > b.txt"))], review=[OK])
+                s = self.go(orch)
+                self.stores[-1].state.update(status="running", ended=None)
+                a, real, began, go = self.by_id(s)["a"], getattr(g, where), threading.Event(), threading.Event()
+
+                def slow(*args, **kw):
+                    began.set()
+                    go.wait(20)
+                    return real(*args, **kw)
+
+                async def main():
+                    orch.leaving.add("a")
+                    job = asyncio.create_task(orch.give_up(a))
+                    while not began.is_set():
+                        await asyncio.sleep(0.02)
+                    job.cancel()
+                    await asyncio.sleep(0.1)
+                    go.set()
+                    await asyncio.gather(job, return_exceptions=True)
+                with mock.patch.object(g, where, slow):
+                    asyncio.run(within(main(), 60))
+                self.assertEqual((self.files(s["integ"]), bool(a["sha"]), s["commits"][-1].get("what", ""), orch.leaving), (["b.txt"], False, "out", set()) if out else (["a.txt", "b.txt"], True, "", set()))
+                self.assertEqual(self.git("rev-parse", s["integ"]), s["commits"][-1]["sha"])
+                self.assertFalse((orch.home / "_out").exists())
+                if out:
+                    self.assertEqual(self.files(a["kept_branch"]), ["a.txt", "b.txt"])
+
+    def test_stopped_while_it_is_tested(self):
+        """Its agent was done, so nobody starts over when the run goes on."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 >> a.txt"))], review=[{**OK, "SH": f"touch $FAKE/asked; {self.until('never')}"}, OK])
+        orch = self.make()
+
+        async def main():
+            job = asyncio.create_task(orch.execute())
+            while not (self.fake / "asked").exists():
+                await asyncio.sleep(0.02)
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        asyncio.run(within(main(), 60))
+        self.store.close()
+        a = orch.s["tasks"][0]
+        self.assertEqual((orch.s["status"], a["status"], a["ours"], bool(a["sha"])), ("stopped", "pending", True, True))
+        s = self.go(self.resume(orch.s))
+        self.assertEqual((s["status"], (self.root / "a.txt").read_text(), self.versions(s)), ("done", "1\n", [("A", True)]), s["error"])
+        self.assertEqual(len([c for c in self.calls() if "--json-schema" not in c["args"]]), 1)
+
+    def test_corrections_wait_for_a_place(self):
+        """Once its work is in, an agent makes room for the next task. So what is sent back waits until there is room again, and goes before what hasn't started."""
+        alone = lambda x, then="true": f"mkdir $FAKE/busy || touch $FAKE/both; echo {x} >> $FAKE/order; {then}; rmdir $FAKE/busy; echo {x} >> {x[0]}.txt"
+        self.replies(plan=[plan(task("a", f"SH: {alone('a')}"), task("b", f"SH: {alone('b', 'touch $FAKE/go; ' + self.until('back') + '; sleep 1')}", deps=["a"]), task("c", f"SH: {alone('c')}", deps=["a"]))],
+                     review=[self.no(f"SH: {alone('a2')}", SH=self.until("go")), OK])
+        s = self.go(self.signal(self.make(max_agents=1), back=("a", "sent back")))
+        self.assertEqual((s["status"], (self.fake / "order").read_text().split(), (self.fake / "both").exists()), ("done", ["a", "b", "a2", "c"], False), s["error"])
+        self.assertEqual((self.root / "a.txt").read_text().split(), ["a", "a2"])
+
+    def test_code_nobody_has_tested_never_lands(self):
+        """If others need it there, it gets its tests at the end. Without, nothing lands."""
+        work, real = lambda n: plan(task("a", f"SH: echo 'x = {n}' > a.py"), {**task("b", f"SH: echo {n} > b.txt", deps=["a"]), "difficulty": "easy"}), Orchestrator.design_tests
+
+        async def design(self_, t, wt, *args, **kw):
+            if t["id"] == "a" and wt.name == "a":
+                while not self_.task("b")["started"]:
+                    await asyncio.sleep(0.02)
+                raise faults.RunFailed("no usable tests")
+            return await real(self_, t, wt, *args, **kw)
+        for n, last, status in ((1, tests("a.sh", "test -f a.py"), "done"), (2, NO_TESTS, "partial")):
+            self.again(plan=[work(n)], tests=[tests(f"all{n}.sh", "true"), last])
+            with mock.patch.object(Orchestrator, "design_tests", design):
+                s = self.go(self.make())
+            self.assertEqual((s["status"], self.git("show", "HEAD:a.py"), self.by_id(s)["a"]["status"]), (status, "x = 1", "done" if n == 1 else "failed"), s["error"])
+        self.assertIn("a.sh", self.files())
+        self.assertTrue(any("nobody has tested them, so it can't land like this: A" in c["prompt"] for c in self.calls()))
+
+    def test_time_is_up(self):
+        """What is in the product by then counts. It's only said that it wasn't approved."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"))], review=[{**OK, "SH": f"touch $FAKE/asked; {self.until('never')}"}], final=[DONE])
+        orch = self.make(minutes=60)
+        s = self.drive(orch, (lambda: (self.fake / "asked").exists(), lambda: orch.s.update(deadline=time.time() - 1)))
+        self.assertEqual((s["status"], s["tasks"][0]["status"], self.files(s["integ"]), self.versions(s)[0][0]), ("partial", "cancelled", ["a.txt"], "A"), s["error"])
+        self.assertIn("In the product, but never approved: A.", s["result"])
+
+    def test_going_back_to_before_the_corrections(self):
+        """Then it's tested and reviewed again, because it was only approved with them."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt; touch $FAKE/go", deps=["a"]))], review=[self.no("SH: echo 2 > a.txt", SH=self.until("go")), OK])
+        orch = self.make(land="manual")
+        s = self.go(orch)
+        self.assertEqual(self.versions(s), [("A", None), ("B", None), ("A: corrections", True)], s["error"])
+        orch.go_back(s["commits"][0])
+        t = self.by_id(s)
+        self.assertEqual([(t[i]["status"], t[i]["sha"]) for i in "ab"], [("pending", s["commits"][0]["sha"]), ("cancelled", "")])
+        self.store.save()
+        self.again(review=[self.no("SH: echo 3 > a.txt"), OK])
+        s = self.go(self.resume(s))
+        self.assertEqual((s["status"], self.git("show", "HEAD:a.txt"), self.git("show", "HEAD:b.txt")), ("done", "3", "1"), s["error"])
+
+    def test_what_comes_at_the_end_begins_early(self):
+        """QA looks at it while the last review still runs, and what it says counts as long as nothing new comes in."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", f"SH: {self.until('first')}; echo 1 > b.txt"))], review=[OK, {**OK, "SH": self.until("go")}],
+                     qa=[{**TeamworkTests.report, "problems": [], "SH": "touch $FAKE/go"}])
+        s = self.go(self.signal(self.make(qa="always"), first=("a", "tested and approved")))
+        self.assertEqual(s["status"], "done", s["error"])
+        asked = [i for i, c in enumerate(self.calls()) if "You are the QA engineer" in c["prompt"]]
+        self.assertEqual(len(asked), 1)
+        self.assertLess(self.at("", "QA"), self.at("b", "approved: fine"))
+
+    def test_too_early_after_all(self):
+        """Something new comes in, so QA looks at it again once that is done."""
+        self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], review=[OK, {**OK, "SH": self.until("go")}, OK],
+                     qa=[{**TeamworkTests.report, "problems": [], "SH": f"touch $FAKE/asked; {self.until('never')}"}, {**TeamworkTests.report, "problems": [], "summary": "all of it"}],
+                     steer=[{**STEER, **staffed([task("c", "SH: echo 1 > c.txt; touch $FAKE/go")])}])
+        orch = self.make(qa="always")
+        s = self.drive(orch, (lambda: (self.fake / "asked").exists(), lambda: orch.submit("message", "add c")))
+        self.assertEqual((s["status"], self.files(), s["qa"]["summary"]), ("done", ["a.txt", "b.txt", "c.txt"], "all of it"), s["error"])
+        self.assertEqual(len([c for c in self.calls() if "You are the QA engineer" in c["prompt"]]), 2)
 
 
 class FileTests(Base):
@@ -3797,6 +4161,43 @@ class CommandLineTests(Base):
         self.assertIn("a-dev expert (sonnet)", out)
         self.assertIn("The run has ended: done", out)
         self.assertEqual(self.run_cli("watch", "nobody")[0], 1)
+
+    def test_a_race_from_the_command_line(self):
+        """With --yes nobody may be there to pick one, so the orchestrator does. What is put aside doesn't count as work that is missing."""
+        self.run_cli("init")
+        own = {"owner": "builder", "model": "", "ask_first": False, "minutes": 3, "difficulty": "easy", "lead": ""}
+        self.replies(pick=[{"pick": "race-b", "why": "It works."}], rest=[{**REST, "tasks": [{**task("more", "touch b.txt"), **own}]}])
+        code, out = self.run_cli("run", "--yes", "--no-open", "--race", "opus,sonnet", "SH: [ -f a.txt ] || echo 1 > a.txt; echo 1 >> more.txt")
+        self.assertEqual(code, 0, out)
+        for says in ("2 builders each make the whole first version at the same time, on opus and sonnet", "done: 2/2 tasks merged", "landed on main"):
+            self.assertIn(says, out)
+        self.assertEqual(sum(c["prompt"].startswith(P.race("", "", "", "", 0, 1, "", False)[:60]) for c in self.calls()), 2)
+        code, out = self.run_cli("run", "--yes", "--no-open", "--race", "4", "x")
+        self.assertEqual((code, "there can be 1 to 3 versions at the same time" in out), (1, True), out)
+
+    def test_who_builds_a_version(self):
+        cfg = config.load(self.root)
+        usual = cli.versions(cfg)
+        for said, want in ((None, (None, "")), ("", ({"many": usual, "on": []}, "")), ("1", ({"many": 1, "on": []}, "")), ("opus,astra", ({"many": 2, "on": ["opus", "astra"]}, "")), ("sonnet", ({"many": 1, "on": ["sonnet"]}, "")),
+                           ("a map, of rooms", ({"many": usual, "on": []}, "a map, of rooms"))):
+            self.assertEqual(cli.racers(cfg, said), want, said)
+        for bad in ("0", "4", "opus,opus,opus,opus"):
+            self.assertRaises(cli.Fail, cli.racers, cfg, bad)
+        self.assertRaises(config.ConfigError, cli.racers, cfg, "opus,nobody")
+        self.assertTrue(2 <= usual <= race.MOST)
+
+    def test_picking_in_the_terminal(self):
+        way = lambda n, ready=True, group="race", picked=False, **more: {"id": f"{group}-{n}", "status": "deciding" if ready else "running", "way": {"group": group, "n": n, "of": 2, "ready": ready, "picked": picked}, **more}
+        s = {"tasks": [way(1, race=True), way(2, False, race=True)], "asks": [{"id": "7", "kind": "ways", "group": "race"}]}
+        for said, want in (("1", {"group": "race", "ok": True, "pick": "race-1", "text": ""}), (" 2: a darker  header ", {"group": "race", "ok": True, "pick": "race-2", "text": "a darker  header"}),
+                           ("none", {"group": "race", "ok": False, "text": ""}), ("None: too crowded", {"group": "race", "ok": False, "text": "too crowded"}),
+                           ("3", "Number 3 is not one of them."), ("yes", None), ("2 of them are fine", None), ("how far are you?", None)):
+            self.assertEqual(cli.picked(s, said), want, said)
+        self.assertEqual(cli.questions(s, "yes"), [])  # which one is the question, so a yes says nothing
+        self.assertEqual(cli.picked({"tasks": [way(1), way(2, False)]}, "2"), "Number 2 is not ready yet.")  # only a whole version can be taken unfinished
+        self.assertIn("in the window", cli.picked({"tasks": [way(1), way(1, group="pin-2")]}, "1"))
+        self.assertIsNone(cli.picked({"tasks": [way(1, picked=True), {"id": "a", "status": "running"}]}, "1"))
+        self.assertEqual([t["id"] for t in pins.counted([way(1), way(2, aside=True), {"id": "a"}])], ["race-1", "a"])
 
     def test_say_stop_and_resume_from_another_process(self):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt; sleep 45"))])
@@ -5330,6 +5731,21 @@ class PaneTests(Base):
 
 
 class MiscTests(Base):
+    def test_no_part_of_the_orchestrator_hides_anothers(self):
+        """It's made of several parts that all work on the same object. So a name can only mean one thing, also if it's an attribute here and a method there."""
+        parts, seen = [c for c in Orchestrator.__mro__ if c is not object], {}
+        for c in parts:
+            for n in vars(c):
+                if not n.startswith("__"):
+                    seen.setdefault(n, []).append(c.__name__)
+        self.assertEqual({n: c for n, c in seen.items() if len(c) > 1}, {})
+        kept = {n for c in parts for n in re.findall(r"self\.(\w+)(?:: [^=\n]+)? = ", Path(sys.modules[c.__module__].__file__).read_text(encoding="utf-8"))}
+        self.assertEqual(kept & {*seen}, set())
+
+    def test_a_stop_is_never_lost(self):
+        """On Python 3.11 asyncio.wait_for swallows it if a task is stopped in the very moment its wait is over. Then it goes on, and whoever waits for its end waits forever."""
+        self.assertEqual([p.name for p in Path(live.__file__).parent.glob("*.py") if re.search(r"asyncio\.wait_for|import wait_for", p.read_text(encoding="utf-8"))], [])
+
     def test_config_errors_are_explained(self):
         for bad, msg in [({"run": {"max_agent": 3}}, "max_agent"), ({"run": {"review": False}}, "no longer exists"), ({"run": {"autonomy": "x"}}, "guarded"),
                          ({"agents": {"z": {"cli": "zed"}}}, "zed"), ({"orchestrator": {"agent": "zz"}}, "zz"),
@@ -5432,6 +5848,53 @@ class SimulateTests(Base):
         style = system.read(root / "style.css")
         self.assertTrue(pretend.COLOURS["green"] in style and pretend.COLOURS["blue"] in style, style[-900:])
         self.assertEqual(self.calls(), [])
+
+    def test_a_race(self):
+        """Pretend builders each make a version of their own, hear what one says meanwhile, and the team takes over what the others did better."""
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
+            root, orch = self.simulated("")
+            orch.auto_approve = False  # else nobody would be asked
+            O.start_race(root, orch.s, json.dumps({"text": "Second Fridge\nA web app where neighbours post food", "many": 3, "on": []}), orch.cfg)
+
+            async def run():
+                job = asyncio.create_task(orch.execute())
+                ask, page_ = lambda: next((a for a in orch.s["asks"] if a["kind"] == "ways" and a.get("all")), None), lambda t: orch.home / t["id"] / "index.html"
+                while not ask():
+                    await asyncio.sleep(0.02)
+                first = {t["id"]: system.read(orch.home / t["id"] / "style.css") for t in orch.s["tasks"]}
+                orch.submit("answer", json.dumps({"id": ask()["id"], "ok": False, "text": "darker"}))
+                while len(orch.s["tasks"]) < 6 or not ask():
+                    await asyncio.sleep(0.02)
+                orch.submit("message", "make it green")
+                while not all(page_(t).is_file() and "Then you asked for: make it green" in system.read(page_(t)) for t in orch.s["tasks"][3:]) or not ask():
+                    await asyncio.sleep(0.02)
+                second = {t["id"]: system.read(orch.home / t["id"] / "style.css") for t in orch.s["tasks"][3:]}
+                orch.submit("answer", json.dumps({"id": ask()["id"], "ok": True, "pick": "race-2-b", "text": 'call it "Too good"'}))
+                await job
+                return first, second
+            first, second = asyncio.run(within(run(), 60))
+        s = self.by_id(orch.s)
+        self.assertEqual((orch.s["status"], orch.s["error"], self.calls()), ("done", "", []))
+        self.assertEqual([t["status"] for t in s.values()][:6], ["cancelled"] * 4 + ["done", "cancelled"])
+        self.assertEqual((len({*first.values()}), len({*second.values()}), {*first.values()} & {*second.values()}), (3, 3, set()))
+        self.assertTrue(all(pretend.DARK.split(";")[0] in x for x in second.values()))
+        style, page_ = system.read(root / "style.css"), system.read(root / "index.html")
+        self.assertTrue(pretend.COLOURS["green"] in style and "Everything in sight at once" in style and "More room around everything" in style, style[-1500:])
+        self.assertIn("Then you asked for: call it \"Too good\"", page_)
+        self.assertEqual(([t["title"] for t in s.values()][6:], len(list((root / "docs").glob("guide-*.md")))), (["Everything in sight at once", "More room around everything", "A guide for the first visit"], 1))
+
+    def test_a_race_from_a_sketch(self):
+        """All of them start from it, and a single builder needs no choice."""
+        with mock.patch.dict(os.environ, {simulate.PACE: "0"}):
+            root, orch = self.simulated("")
+            (root / files.PLACE).mkdir(parents=True, exist_ok=True)
+            system.write(root / files.PLACE / "sketch.html", pretend.sketch("Shift Swap\nNurses swap shifts", 1).replace("Shift Swap", "Swap it"))
+            O.start_race(root, orch.s, json.dumps({"text": files.attach("Shift Swap\nNurses swap shifts", ["sketch.html"]), "many": 1, "on": []}), orch.cfg)
+            orch.s["files"] = ["sketch.html"]
+            s = self.go(orch)
+        self.assertEqual((s["status"], s["error"], [t["id"] for t in s["tasks"]][:1], len(s["tasks"])), ("done", "", ["race"], 2))
+        self.assertIn('<a class="brand" href="">Swap it</a>', system.read(root / "index.html"))
+        self.assertEqual(system.read(root / "style.css"), pretend.BOLD)
 
     @unittest.skipUnless(BROWSER, "needs Chrome or Edge")
     def test_the_pretend_product_opens(self):
@@ -5708,7 +6171,13 @@ class ProjectTests(Base):
         self.replies(plan=[plan(task("a", "SH: echo 1 > a.txt"), task("b", "SH: echo 1 > b.txt"))], docs=[{"text": "# How it works"}], tests=[NO_TESTS, NO_TESTS, tests("t.sh", "true")])
         s = self.go(self.make(docs="auto"))
         self.assertEqual([(c["title"][:3], c["good"]) for c in s["commits"][2:]], [("How", None), ("Tes", True)], s["error"])
-        shown = subprocess.run([sys.executable, "-m", "agentos", "graph"], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL).stdout
+        graph = lambda: subprocess.run([sys.executable, "-m", "agentos", "graph"], cwd=self.root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL).stdout
+        self.assertRegex(graph(), r"How the project is built +\w{7} +all checks passed")  # what came in on top of it are only tests of the same
+        store = Store.open(runs_dir(self.root) / s["id"])
+        store.state["commits"].pop()
+        store.save()
+        store.close()
+        shown = graph()
         self.assertRegex(shown, r"How the project is built +\w{7} +not checked by itself")
         self.assertNotIn("doesn't pass here", shown)
 
@@ -6267,6 +6736,24 @@ def serving(tmp, port, seconds=""):
     """A command that serves the folder it's started in. Python's own first looks up the computer's name, which can take half a minute on a Mac."""
     (tmp / "serve.py").write_text(SERVE)
     return f'"{Path(sys.executable).as_posix()}" "{(tmp / "serve.py").as_posix()}" {port} {seconds}'.strip()
+
+
+APP = '''"""What looks like a project whose start can be guessed:
+import gradio
+"""
+import http.server, os, socketserver
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<title>Served</title><h1>Served</h1>")
+    def log_message(self, *a):
+        pass
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = os.name != "nt"
+Server(("127.0.0.1", int(os.environ.get("GRADIO_SERVER_PORT") or os.environ["PORT"])), Page).serve_forever()
+'''
 
 
 class RehearsalTests(Base):
@@ -7970,6 +8457,62 @@ class LiveTests(Base):
         (self.root / "index.html").write_text("what the user is in the middle of")
         self.assertIn("<title>One</title>", self.text(self.until(self.shows(c))["main"]))
 
+    def test_it_is_closed_in_the_moment_something_comes_in(self):
+        async def run(n):
+            v = types.SimpleNamespace(key="main", poke=asyncio.Event())
+            with mock.patch.object(live, "BEAT", 30), mock.patch.object(self.live, "_waits", mock.AsyncMock(return_value=True)):
+                job = asyncio.create_task(self.live._keep(v))
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                v.poke.set()
+                for _ in range(n):
+                    await asyncio.sleep(0)
+                job.cancel()
+                await asyncio.wait([job], timeout=2)
+                return job.cancelled()
+        for n in range(6):
+            self.assertTrue(asyncio.run(run(n)), n)
+
+    def test_a_whole_version_that_is_being_built(self):
+        """Nobody has to agree to how it's started again. It's shown as it looks until its builder says more, and it doesn't start over with every file."""
+        a = self.commit(README_DOT_md="# hi")
+        wt = g.worktree_home(self.root, "r1") / "race-a"
+        g.add_copy(self.root, wt, a)
+        t = {"id": "race-a", "race": True, "status": "running", "way": {"group": "race", "n": 1, "of": 2, "ready": False, "picked": False}}
+
+        def now(**more):
+            t.update(more)
+            self.state.update(tasks=[t])
+            self.dash.store.snapshot = json.dumps(self.state)
+        now()
+        see = "task:race-a"
+        state = lambda d: (d["views"].get(see) or {"state": ""})["state"]
+        with mock.patch.object(live, "CALM", 0.5):
+            self.until(lambda d: state(d) == "none" and d["views"][see]["says"], see)
+            (wt / "index.html").write_text(page("One"))
+            d = self.until(lambda d: state(d) == "on", see)
+            self.assertIn("One", self.text(d["views"][see]))
+            n = d["views"][see]["n"]
+            for i in range(8):
+                (wt / "style.css").write_text("h1{top:%dpx}" % i)
+                time.sleep(0.06)
+                self.live.view(True, see)
+            d = self.until(lambda d: "top:7px" in self.text(d["views"][see], "/style.css"), see)
+            self.assertLessEqual(d["views"][see]["n"] - n, 3)
+            (wt / "index.html").unlink()
+            (wt / "app.py").write_text(APP)
+            d = self.until(lambda d: state(d) == "on" and "Served" in self.text(d["views"][see]), see)
+            self.assertEqual((d["views"][see]["how"]["ok"], "GRADIO" in d["views"][see]["how"]["start"]), (True, True))
+        up = f'"{Path(sys.executable).as_posix()}" app.py'
+        now(how={"start": up, "setup": "", "ok": True}, status="deciding")
+        d = self.until(lambda d: state(d) == "on" and d["views"][see]["how"]["start"] == up, see)
+        self.assertIn("Served", self.text(d["views"][see]))
+        now(how={"start": "exit 3", "setup": "", "ok": True})
+        d = self.until(lambda d: state(d) == "on" and self.live.views[see].tried["start"] == "exit 3", see)  # that's wrong, so it goes on as it came up before
+        self.assertEqual((d["views"][see]["how"]["start"], "Served" in self.text(d["views"][see])), (up, True))
+        time.sleep(0.3)
+        self.assertEqual(self.live.view(True, see)["views"][see]["n"], d["views"][see]["n"])  # and it isn't tried again and again
+
     def test_closed_while_it_already_stops(self):
         """Nothing may be left running, and nobody wants to see an error after they have quit."""
         a = self.commit(index_DOT_html=page("One"))
@@ -8373,6 +8916,7 @@ class SightTests(Base):
         return [c["prompt"] for c in self.calls() if "reviewing one agent" in c["prompt"]]
 
     FINE = "opens in a browser, on a computer and on a phone"
+    again = lambda self, **replies: EarlyTests.again(self, **replies)
 
     def test_what_no_longer_opens_goes_back(self):
         s, orch = self.work(page("One"), page("Two", "<!-- blank -->"), fixes=[self.writes(page("Three"))], max_revisions=1)
@@ -8456,11 +9000,29 @@ class SightTests(Base):
         good, bad = (self.tmp / "serve.py").as_posix(), self.tmp / "bad.py"
         start = serving(self.tmp, "$PORT").replace(good, "server.py")
         bad.write_text("print('no DATABASE_URL')\nraise SystemExit(1)\n")
-        self.replies(tests=[tests("tests/a.sh", "true", "sh tests/a.sh")])
+        self.replies(tests=[tests(f"tests/{x}.sh", "true", f"sh tests/{x}.sh") for x in ("a", "b", "all")])
         s, orch = self.work(f"cp '{good}' server.py; {self.writes(page('One'))}", f"cp '{bad.as_posix()}' server.py", fixes=[f"cp '{good}' server.py; echo 1 > b.txt"], start=start)
-        self.assertEqual((s["status"], s["plan"]["start"]), ("done", start), s["error"])
+        self.assertEqual((s["status"], s["plan"]["start"], [t["status"] for t in s["tasks"]]), ("done", start, ["done", "done"]), s["error"])
         self.assertRegex(self.said(orch)[1][1], "doesn't any more: .* ends right away$")
         self.assertIn("no DATABASE_URL", self.sent_back()[0])
+
+    def test_what_it_needs_to_open_stays(self):
+        """Work that was never approved comes out of the product again. Not if that doesn't open without it, though nobody has said they need it."""
+        good = (self.tmp / "serve.py").as_posix()
+        for first, title in ((f"cp '{good}' server.py; {self.writes(page('One'))}", "One"), ("echo 1 > a.txt", "Zero")):
+            needed = title == "One"
+            if not needed:
+                commit_files(self, server_DOT_py=Path(good).read_text(), index_DOT_html=page("Zero"))
+            self.again(plan=[plan(task("a", "SH: " + first), task("b", f"SH: {EarlyTests.until('in')}; echo {title} > b.txt"), start=serving(self.tmp, "$PORT").replace(good, "server.py"))],
+                       tests=[NO_TESTS if not needed else tests(f"tests/{x}.sh", "true") for x in "abc"], review=[EarlyTests.no("never", SH=EarlyTests.until("over")), OK], work=["true"], final=[{**DONE, "done": False}])
+            for f in ("in", "over"):
+                (self.fake / f).unlink(missing_ok=True)
+            orch = EarlyTests.signal(self, self.make(max_revisions=0, max_handovers=0), **{"in": ("a", "merged: A"), "over": ("b", "tested and approved")})
+            orch.cfg.checks["browser"] = "auto"
+            s = self.go(orch)
+            a, album = s["tasks"][0], eyes.Album(self.root)
+            self.assertEqual((a["status"], a.get("stays"), bool(a["sha"])), ("failed", "the product doesn't open in a browser without it" if needed else None, needed), s["error"])
+            self.assertEqual(album.picture(s["commits"][-1]["sha"], "desk"), f"{title} on desk".encode())
 
     def test_when_nobody_can_look(self):
         with mock.patch.object(eyes.Eyes, "look", side_effect=viewer.NoPicture("there is no Chrome or Edge on this computer")):
@@ -8754,6 +9316,321 @@ class WaysTests(PinTests):
         self.assertEqual(orch.others_open(orch.s["tasks"][0]), ["b", "pin-1-b"])
 
 
+class RaceTests(WaysTests):
+    """Several models each build the whole first version at the same time, without a plan. The user takes one, and the team goes on from it."""
+    for name in [n for n in vars(WaysTests) if n.startswith("test_")]:
+        locals()[name] = None  # those have run
+    del name
+    MORE = staffed([task("more", "SH: cat who.txt > more.txt", "astra")])
+
+    def goal(self, before="", check="test -f who.txt", after=""):
+        """Each builder leaves its name, a page, and says how its version is checked."""
+        made = self.tmp / "made.html"
+        made.write_text(page("One"))
+        return f"""A thing.\nSH: {before}test -e who.txt || basename "$PWD" > who.txt; cp '{made.as_posix()}' index.html; printf 'A thing that works.\\n\\nSetup: none\\nStart: none\\nCheck: {check}\\n' > note.tmp{after}"""
+
+    def line_up(self, many=2, goal="", on=(), auto=False, last=None, minutes=None, rest=REST, **run):
+        self.replies(rest=rest if isinstance(rest, list) else [rest], tests=[tests(f"tests/{x}.sh", "test -f who.txt", f"sh tests/{x}.sh") for x in "abcd"])
+        g.ensure_commit(self.root)
+        g.add_excludes(self.root)
+        cfg = config.load(self.root)
+        cfg.run.update(run)
+        state = new_state(self.root, "", minutes)
+        O.start_race(self.root, state, json.dumps({"text": goal or self.goal(), "many": many, "on": [*on]}), cfg)
+        if last:
+            O.go_on(state, last)
+        self.store = Store(runs_dir(self.root) / state["id"], state)
+        self.stores.append(self.store)
+        return Orchestrator(self.root, cfg, self.store, auto_approve=auto)
+
+    def who(self):
+        return (self.root / "who.txt").read_text().split()
+
+    def told(self, part):
+        return [c["prompt"] for c in self.calls() if part in c["prompt"]]
+
+    def status(self, s):
+        return {t["id"]: t["status"] for t in s["tasks"]}
+
+    def test_one_is_taken_and_the_team_goes_on_from_it(self):
+        s, asked = self.choose(self.line_up(rest={**REST, **self.MORE, "conventions": "one page", "verify": "test -f who.txt && test -f index.html", "better": [{"version": "Version 1", "what": "the colours", "taken": False, "why": "they clash"}]}),
+                               {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], self.status(s), self.who(), (self.root / "more.txt").read_text()), ("done", {"race-a": "cancelled", "race-b": "done", "more": "done"}, ["race-b"], "race-b\n"), s["error"])
+        self.assertEqual((asked[0][1], len({t["agent"] for t in s["tasks"][:2]})), ([("race-a", True, "deciding"), ("race-b", True, "deciding")], 2))  # as different as possible
+        self.assertEqual((self.told("SH:")[0].startswith("You build the whole first version"), s["goal"], s["approved"]), (True, self.goal(), True))  # the first thing that happens is that someone builds
+        first, second = [p for p in self.told("You build the whole first version") if p.startswith("You build")]
+        self.assertNotEqual(first, second)  # each has an idea of its own
+        self.assertIn("1 other builds the same at the same time, alone too.", first)
+        then = self.told("Find out what comes next")[0]
+        for part in ("## Version 1, by ", "A thing that works.", "Its files are on the branch `agentos/", "checked: `test -f who.txt`"):
+            self.assertIn(part, then)
+        self.assertEqual((s["plan"]["verify"], s["plan"]["conventions"], s["tasks"][2]["depends_on"], s["race"]["rest"]), ("test -f who.txt && test -f index.html", "one page", ["race-b"], "planned"))
+        said = s["chat"][-1]["text"] if s["chat"][-1]["who"] != "you" else ""
+        self.assertEqual(said, "The main path works.\n\nWhat the others did better:\n- Version 1: the colours (not taken over: they clash)")
+        self.assertEqual([(m["id"], bool(m.get("gone"))) for m in s["team"]], [("builder", True), ("builder-2", False), ("more-dev", False)])
+        self.assertEqual([x for x in self.git("log", "--reverse", "--format=%s").splitlines() if "test" not in x.lower()], ["Initial commit", "Build the first version", "Add more"])  # which says nothing about versions
+        self.assertEqual([b.rpartition("/")[2] for b in self.git("branch", "--format=%(refname:short)").split() if "race" in b], ["race-a"])  # it can still be looked at
+        self.assertEqual(P_known(self.root), {"start": "", "setup": ""})
+
+    def test_taken_before_it_is_ready(self):
+        """Nobody has to wait until all of them are finished. The others stop right away, and what was said with it is done while the team goes on."""
+        slow = """case "$PWD" in *race-a) while ! test -e "$FAKE/go"; do sleep 0.05; done;; esac; """
+        orch = self.line_up(3, self.goal(slow), rest={**REST, **self.MORE})
+        self.replies(work=["echo darker >> who.txt"])
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while len(orch.jobs) < 3:
+                await asyncio.sleep(0.02)
+            orch.submit("answer", json.dumps({"group": "race", "ok": True, "pick": "race-a", "text": "but darker"}), "Bo")
+            while self.status(orch.s)["race-c"] != "cancelled" or self.status(orch.s)["race-b"] != "cancelled":
+                self.assertFalse(job.done(), orch.s["error"])
+                await asyncio.sleep(0.02)
+            self.assertEqual(self.status(orch.s)["race-a"], "running")
+            (self.fake / "go").touch()
+            await within(job, 40)
+        asyncio.run(run())
+        s = orch.s
+        self.assertEqual((s["status"], self.who(), self.status(s)["more"], self.by_id(s)["race-a"]["revisions"]), ("done", ["race-a", "darker"], "done", 0), s["error"])
+        self.assertIn("The user has picked your version out of several, and says: but darker", " ".join(self.told("says: but darker")))
+        self.assertIn("The user took it, and said this about it, which its builder is doing right now: but darker", self.told("Find out what comes next")[0])
+        self.assertTrue(s["goal"].endswith("Later request from the user, about the version they took: Bo, a teammate of the user, says: but darker"))
+        self.assertEqual(s["asks"], [])
+
+    def test_none_of_them_but_others(self):
+        """What they miss goes to the next ones, who start from nothing again."""
+        s, _ = self.choose(self.line_up(), {"ok": False, "text": "too crowded"}, {"ok": True, "pick": "race-2-b"})
+        self.assertEqual((s["status"], self.who(), self.status(s)), ("done", ["race-2-b"], {"race-a": "cancelled", "race-b": "cancelled", "race-2-a": "cancelled", "race-2-b": "done"}), s["error"])
+        again = [p for p in self.told("You build the whole first version") if "They liked none of them: too crowded" in p]
+        self.assertEqual((len(again), len(self.crew(s))), (2, 1))
+        self.assertIn("Later request from the user, who has seen 2 versions and liked none of them: Bo, a teammate of the user, says: too crowded", s["goal"])
+        then = self.told("Find out what comes next")[0]
+        self.assertEqual((then.count("## Version "), "race-a" in then, "race-2-a" in then), (1, False, True))  # nothing is brought over from those they didn't like
+
+    def test_none_of_them(self):
+        s, _ = self.choose(self.line_up(), {"ok": False})
+        self.assertEqual((s["status"], s["result"], self.git("log", "--format=%s"), s["asks"]), ("done", "Nothing was changed.", "Initial commit", []), s["error"])
+
+    def test_the_only_one_that_was_finished(self):
+        """Then there is nothing to choose from, so nobody is asked."""
+        nothing = """case "$PWD" in *race-a) exit 0;; esac; """
+        s = self.go(self.line_up(goal=self.goal(nothing), max_revisions=0, max_handovers=0))
+        self.assertEqual((s["status"], self.who(), self.status(s)), ("done", ["race-b"], {"race-a": "failed", "race-b": "done"}), s["error"])
+        self.assertEqual((self.says("ask"), [x for x in self.says("step") if "only one" in x]), ([], ["Version 2 is the only one that was finished, so it's that one"]))
+
+    def test_one_that_looks_like_before(self):
+        """Every version gets its pictures, or nobody could compare them."""
+        commit_files(self, index_DOT_html=page("One"))
+        orch = self.line_up(goal=self.goal().replace("who.txt", "README.md"))
+        self.replies(tests=[tests(f"tests/{x}.sh", "test -f README.md", f"sh tests/{x}.sh") for x in "abcd"])
+        orch.cfg.checks["browser"] = "auto"
+        with mock.patch.object(eyes.Eyes, "look", glimpse):
+            s, _ = self.choose(orch, {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], [bool(orch.album.picture(t["look"]["sha"], "phone")) for t in s["tasks"]], len({t["look"]["sha"] for t in s["tasks"]})), ("done", [True, True], 2), s["error"])
+
+    def test_none_was_finished(self):
+        s = self.go(self.line_up(goal="A thing.\nSH: true", max_revisions=0, max_handovers=0))
+        self.assertEqual((s["status"], s["error"], self.git("log", "--format=%s")), ("failed", "no version was finished, so there is nothing to land", "Initial commit"))
+
+    def test_a_single_builder(self):
+        """For something small. Nobody has to choose."""
+        s = self.go(self.line_up(1, rest={**REST, **self.MORE}))
+        self.assertEqual((s["status"], self.who(), self.status(s), self.says("ask")), ("done", ["race"], {"race": "done", "more": "done"}, []), s["error"])
+        self.assertNotIn("You are one of several", self.told("You build the whole first version")[0])
+        self.assertNotIn("The versions that weren't taken", self.told("Find out what comes next")[0])
+        self.assertEqual([m["role"] for m in s["team"]], ["Builder", "more-dev expert"])
+
+    def test_nobody_picks_one(self):
+        """After a while the orchestrator does, so that it's not for nothing if they are asleep."""
+        self.replies(pick=[{"pick": "race-b", "why": "It has a map."}])
+        s = self.go(self.line_up(pick_minutes=0.01))
+        self.assertEqual((s["status"], self.who()), ("done", ["race-b"]), s["error"])
+        self.assertEqual(s["chat"][0]["text"], "You didn't pick one within 1 second, so I took version 2, by astra. It has a map.")
+        asked = self.told("the user was to take the one they like best, but hasn't")[0]
+        for part in ("## race-a: Version 1, by opus", "## race-b: Version 2, by astra", "A thing that works."):
+            self.assertIn(part, asked)
+        self.assertEqual([e["pick"] for e in self.store.events if e["kind"] == "ask"], [0.01])
+
+    def test_nobody_picks_one_and_the_orchestrator_cannot_either(self):
+        self.replies(pick=[{"pick": "nonsense"}])
+        s = self.go(self.line_up(pick_minutes=0.01))
+        self.assertEqual((s["status"], self.who()), ("done", ["race-a"]), s["error"])
+        self.assertIn("so it takes the first one that was ready", " ".join(self.says("warn")))
+
+    def test_they_need_longer(self):
+        orch = self.line_up(pick_minutes=0.03)
+        s, asked = self.choose(orch, {"longer": True, "last": False}, {"ok": True, "pick": "race-a"})
+        self.assertEqual((s["status"], self.who(), asked[0][0]["minutes"]), ("done", ["race-a"], 0.03), s["error"])
+        self.assertIn("Bo needs longer to pick one, so nobody else does", self.says("step"))
+        self.assertEqual(self.told("the user was to take the one they like best"), [])
+
+    def hold(self, which="*"):
+        """Builders who wait for a sign before they do anything."""
+        return f"""case "$PWD" in *race-{which}) while ! test -e "$FAKE/go"; do sleep 0.05; done;; esac; """
+
+    def meanwhile(self, orch, *steps):
+        """Run it, and take these steps one after the other: what has to be the case, and what is done then."""
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            for when, do in steps:
+                while not when(orch.s):
+                    self.assertFalse(job.done(), orch.s["error"])
+                    await asyncio.sleep(0.02)
+                do()
+            await within(job, 40)
+        asyncio.run(run())
+        return orch.s
+
+    def take(self, orch, pick, **more):
+        return lambda: orch.submit("answer", json.dumps({"group": pick.rpartition("-")[0], "ok": True, "pick": pick, **more}))
+
+    def test_what_is_said_meanwhile_reaches_all_of_them(self):
+        orch = self.line_up(goal=self.goal(self.hold()))
+        self.replies(steer=[{"reply": "Both of them know.", "allow": [], "efforts": [], "remove": [], "change": [], "decisions": [], "ask": [], "builders": "SH: echo blue >> colour.txt"}])
+        busy = lambda s: len(orch.jobs) == 2 and len(self.told("You build the whole first version")) == 2
+        again = lambda s: [len(t["spans"]) for t in s["tasks"]] == [2, 2]
+        ready = lambda s: all(t["way"]["ready"] for t in s["tasks"])
+        s = self.meanwhile(orch, (busy, lambda: orch.submit("message", "It has to be blue", "Bo")), (again, (self.fake / "go").touch), (ready, self.take(orch, "race-a")))
+        self.assertEqual((s["status"], (self.root / "colour.txt").read_text(), self.status(s)), ("done", "blue\n", {"race-a": "done", "race-b": "cancelled"}), s["error"])
+        self.assertIn("Later request from the user: Bo, a teammate of the user, says: It has to be blue", s["goal"])
+        self.assertEqual(len(self.told("While you were building, the user has said something that matters for your version")), 2)
+        self.assertEqual({"team", "tasks", "builders"} & {*P.racing(P.STEER)["required"]}, {"builders"})  # there is nothing to split up yet
+
+    def test_it_goes_on_after_it_was_stopped(self):
+        """What was picked stays picked, and what was put aside doesn't come back."""
+        orch = self.line_up(goal=self.goal(self.hold("a")))
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while len(orch.jobs) < 2:
+                await asyncio.sleep(0.02)
+            orch.submit("answer", json.dumps({"group": "race", "ok": True, "pick": "race-a"}))
+            while self.status(orch.s)["race-b"] != "cancelled":
+                await asyncio.sleep(0.02)
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        asyncio.run(run())
+        (self.fake / "go").touch()
+        state = json.loads(json.dumps(orch.s))
+        O.ready_to_resume(state)
+        self.assertEqual((state["status"], self.status(state)), ("running", {"race-a": "pending", "race-b": "cancelled"}))
+        self.store.close()
+        self.store = Store(runs_dir(self.root) / state["id"], state)
+        self.stores.append(self.store)
+        s = self.go(Orchestrator(self.root, config.load(self.root), self.store))
+        self.assertEqual((s["status"], self.who()[:1], self.status(s), s["race"]["rest"]), ("done", ["race-a"], {"race-a": "done", "race-b": "cancelled"}, "nothing"), s["error"])
+
+    def test_it_was_stopped_before_anyone_picked(self):
+        orch = self.line_up()
+
+        async def run():
+            job = asyncio.create_task(orch.execute())
+            while not orch.s["asks"]:
+                await asyncio.sleep(0.02)
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        asyncio.run(run())
+        state = json.loads(json.dumps(orch.s))
+        O.ready_to_resume(state)
+        self.store.close()
+        self.store = Store(runs_dir(self.root) / state["id"], state)
+        self.stores.append(self.store)
+        s, _ = self.choose(Orchestrator(self.root, config.load(self.root), self.store), {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], {*self.who()}, self.status(s)), ("done", {"race-b"}, {"race-a": "cancelled", "race-b": "done"}), s["error"])
+
+    def test_what_comes_next_cannot_be_planned(self):
+        """Then the version they have is the result, which is better than nothing."""
+        s, _ = self.choose(self.line_up(rest={**REST, "tasks": [{"id": "x"}]}), {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], self.who(), s["race"]["rest"], bool(s["landed"])), ("done", ["race-b"], "failed", True), s["error"])
+        self.assertIn("so the version you have is the result", " ".join(self.says("warn")))
+        self.assertIn("What was wrong with your last answer", self.told("Find out what comes next")[1])
+
+    def test_there_is_no_time_for_more(self):
+        s, _ = self.choose(self.line_up(minutes=11), {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], self.who(), s["race"]["rest"], self.told("Find out what comes next")), ("done", ["race-b"], "skipped", []), s["error"])
+        self.assertRegex(self.told("You build the whole first version")[0], r"- It's \d\d:\d\d now, and everything has to be finished at \d\d:\d\d\. So be done with this by \d\d:\d\d")
+
+    def test_its_check_keeps_failing(self):
+        """It can still be worth looking at, so it's shown, and the review hears about it."""
+        s, asked = self.choose(self.line_up(goal=self.goal(check="sh never.sh"), max_revisions=1), {"ok": True, "pick": "race-b"})
+        self.assertEqual(asked[0][1], [("race-a", True, "deciding"), ("race-b", True, "deciding")])
+        self.assertIn("FAILED, also after 1 corrections", next(p for p in self.told("Design the tests") if "Under test" in p))
+
+    def test_its_time_is_over(self):
+        """What there is by then counts, because the team needs the rest of the time."""
+        orch = self.line_up(goal=self.goal(after="; sleep 30"), minutes=60)
+        began = time.time()
+        with mock.patch.object(race.Race, "longest", lambda self, t: float("inf") if mainline.there(t) else 0.05):
+            s, asked = self.choose(orch, {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], self.who(), [x for x in self.says("warn") if "its time is over" in x]), ("done", ["race-b"], ["its time is over, so what there is now counts"] * 2), s["error"])
+        self.assertLess(time.time() - began, 29)
+        left = lambda minutes, t={"race": True}: (orch.s.update(deadline=time.time() + minutes * 60), round(orch.longest(t), 1))[1]
+        self.assertEqual((left(60), left(24), left(13), left(8), left(5), left(60, {}), left(60, {"race": True, "sha": "x"})), (31.5, 12.6, 7.0, 2.0, 1.5, float("inf"), float("inf")))
+
+    def test_someone_is_taken_off_the_team(self):
+        """The others build one too, so nobody has to go on with theirs. The last one's goes to somebody else."""
+        orch = self.line_up(goal=self.goal(self.hold()))
+        started = lambda s: len(self.told("You build the whole first version")) == 2
+        gone = lambda s: self.status(s)["race-a"] == "cancelled"
+        s = self.meanwhile(orch, (started, lambda: orch.submit("team", json.dumps({"op": "remove", "id": "builder"}))), (gone, lambda: orch.submit("team", json.dumps({"op": "add", "role": "Helper", "model": "sonnet"}))),
+                           (lambda s: "helper" in self.crew(s), (self.fake / "go").touch))
+        self.assertEqual((s["status"], self.who(), self.status(s), self.says("ask")), ("done", ["race-b"], {"race-a": "cancelled", "race-b": "done"}, []), s["error"])
+        self.assertEqual(self.told("I added"), [])  # there is nothing to give them yet, and they are asked about what comes next
+        self.assertIn("Helper", self.told("Find out what comes next")[0])
+
+    def test_every_merge_is_approved_by_the_user(self):
+        """What they picked they have seen, so they aren't asked about it again."""
+        s, _ = self.choose(self.line_up(approve="all"), {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], self.who(), [x[:17] for x in self.says("ask")]), ("done", ["race-b"], ["Pick the one you "]), s["error"])
+
+    def test_nothing_is_merged_before_it_was_checked(self):
+        """If they have set it that way. What they said with it is done first then."""
+        orch = self.line_up(merge="checked", rest={**REST, **self.MORE})
+        self.replies(work=["echo darker >> who.txt"])
+        s, _ = self.choose(orch, {"ok": True, "pick": "race-b", "text": "darker"})
+        self.assertEqual((s["status"], self.who(), (self.root / "more.txt").read_text()), ("done", ["race-b", "darker"], "race-b\ndarker\n"), s["error"])
+        kinds = [e["kind"] for e in self.store.events if e["task"] == "race-b"]
+        self.assertLess(kinds.index("test"), kinds.index("done"))
+
+    def test_several_orchestrators(self):
+        orch = self.line_up(rest={**REST, **self.MORE})
+        orch.s["leads"] = [{"id": "orchestrator-2", "area": "Backend", "agent": "astra", "effort": "", "instructions": "", "only": [], "by": "user", "on": ""}]
+        self.replies(part=[{"ready": True, "says": "all good"}], review=[{**OK, "tell": []}], final=[{**DONE, "tell": []}])
+        s, _ = self.choose(orch, {"ok": True, "pick": "race-b"})
+        self.assertEqual((s["status"], self.who(), self.status(s)["more"]), ("done", ["race-b"], "done"), s["error"])
+
+    def test_who_builds(self):
+        def models(**kw):
+            orch = self.line_up(**kw)
+            orch.line_up()
+            return [t["agent"] for t in orch.s["tasks"]]
+        self.assertEqual((models(many=3), models(many=3, on=["sonnet"]), models(many=2, on=["fable", "fable"]), models(many=1)), (["opus", "astra", "grok"], ["sonnet", "opus", "astra"], ["fable", "fable"], ["opus"]))
+        self.assertEqual(models(many=2, only=["sonnet"]), ["sonnet", "sonnet"])  # the same one twice is still two ideas
+        self.assertEqual(models(many=2, on=["fable"], only=["sonnet"]), ["sonnet", "sonnet"])  # what may not be used isn't
+        for bad, why in (("x", "can't be read"), ("[]", "can't be read"), ("{}", "say what to build"), ('{"text": " "}', "say what to build"), ('{"text": "x", "many": 0}', "up to 3"), ('{"text": "x", "many": true}', "up to 3"), ('{"text": "x", "many": 4}', "up to 3"),
+                         ('{"text": "x", "on": 3}', "can't be read"), ('{"text": "x", "on": ["a", "b", "c", "d"]}', "up to 3")):
+            with self.assertRaisesRegex(ValueError, why):
+                race.tidy(bad)
+        self.assertEqual(race.tidy('{"text": " x ", "on": ["a", "b"], "many": 1}'), {"text": "x", "many": 2, "on": ["a", "b"]})
+
+    def test_what_a_note_says_about_it(self):
+        say = lambda text: race.commands(f"Built it.\n\n{text}")
+        for text, expected in (("Setup: npm install\nStart: npm start\nCheck: npm test", {"setup": "npm install", "start": "npm start", "check": "npm test"}),
+                               ("**Setup:** `npm install`\n- **Start:** `npm run dev -- --port $PORT` (serves it)\n* Check: none", {"setup": "npm install", "start": "npm run dev -- --port $PORT", "check": ""}),
+                               ("Start: open index.html\nSetup: None needed.\nCheck: node --test", {"start": "", "setup": "", "check": "node --test"}),
+                               ("Setup: <pip install -r requirements.txt>\nStart: $ python app.py (on PORT)\nCheck: n/a", {"setup": "pip install -r requirements.txt", "start": "python app.py", "check": ""}),
+                               ("nothing of that", {}), ("Setup:\nStart:\nCheck:", {"setup": "", "start": "", "check": ""}), ("Start: ./index.html", {"start": ""}), ("Start: node notes.js", {"start": "node notes.js"}),
+                               ("Check: (cd web && npm test)", {"check": "(cd web && npm test)"})):
+            with self.subTest(text):
+                self.assertEqual(say(text), expected)
+
+    def test_without_anyone_to_ask(self):
+        """With --yes the orchestrator picks right away."""
+        self.replies(pick=[{"pick": "race-b", "why": ""}])
+        s = self.go(self.line_up(auto=True))
+        self.assertEqual((s["status"], self.who(), s["chat"][0]["text"]), ("done", ["race-b"], "So that it goes on, I took version 2, by astra."), s["error"])
+
+
 class SketchTests(Base):
     """Clickable drafts of an idea by different models, before anything is built."""
 
@@ -9004,6 +9881,29 @@ class ProductAccessTests(ShareTests):
         self.assertEqual(self.call(self.dash.url, "/api/product", body={"op": "off"})["on"], False)
         self.assertEqual(len(self.sent), 2)
 
+    def test_who_may_start_a_race(self):
+        """Nobody looks at a plan before it starts, so that takes the same permission as saying that a plan is good."""
+        what = lambda **kw: json.dumps({"text": "Nurses swap shifts", "many": 2, "on": ["opus", "sonnet"], **kw})
+        self.refused(404, self.dash.url, "/api/race", text=what())  # there is a run already
+        self.assertRaises(ValueError, self.dash.entry, {"many": 1}, "x")
+        self.dash.lobby = {"models": {"opus": "", "sonnet": "", "astra": ""}}
+        self.dash.files = self.tmp / "sent"
+        self.dash.files.mkdir()
+        (self.dash.files / "plan.md").write_text("A plan")
+        self.call(self.bo, "/api/race", body={"text": what(), "files": ["plan.md"]}, name="Bo")
+        kind, text, by = self.sent[-1]
+        said = race.tidy(text)
+        self.assertEqual((kind, by, said["many"], said["on"], files.split(said["text"])), ("race", "Bo", 2, ["opus", "sonnet"], ("Nurses swap shifts", ["plan.md"])))
+        self.call(self.dash.url, "/api/race", text=what(on=[], many=1))
+        self.assertEqual(race.tidy(self.sent[-1][1]), {"text": "Nurses swap shifts", "many": 1, "on": []})
+        for bad in ("{", "[]", "", what(text=" "), what(many=4), what(many="2"), what(on=["opus"] * 4), what(on=["nobody"])):
+            self.refused(400, self.dash.url, "/api/race", text=bad)
+        self.refused(400, self.dash.url, "/api/race", body={"text": what(), "files": ["../plan.md"]})
+        self.refused(403, self.jury, "/api/race", text=what())
+        self.dash.share.allow(next(p for p in self.dash.share.guests.values() if p.name == "Bo").id, ["chat"])
+        self.refused(403, self.bo, "/api/race", text=what())
+        self.assertEqual(len(self.sent), 2)
+
     def test_teammates_sketch_too(self):
         (self.tmp / "drawn").write_text(page("Shift swap"))
         self.replies(work=[f"cp '{(self.tmp / 'drawn').as_posix()}' sketch.html"])
@@ -9016,7 +9916,15 @@ class ProductAccessTests(ShareTests):
         self.refused(400, self.bo, "/api/sketch", body={"op": "take", "id": sid, "n": 7})
         self.call(self.bo, "/api/sketch", name="Bo", body={"op": "take", "id": sid, "n": 1})
         self.assertEqual((self.sent[-1][0], self.sent[-1][2], files.split(self.sent[-1][1])[1][0]), ("message", "Bo", "sketch.html"))
-        person = next(p for p in self.dash.share.guests.values() if p.name == "Bo")
+        person, take = next(p for p in self.dash.share.guests.values() if p.name == "Bo"), {"op": "take", "id": sid, "n": 1}
+        self.refused(400, self.bo, "/api/sketch", body={**take, "race": {"many": 2}})  # there is a run already
+        self.dash.lobby = {"models": {"opus": "", "sonnet": ""}}
+        self.refused(400, self.bo, "/api/sketch", body={**take, "race": {"many": 9}})
+        self.call(self.bo, "/api/sketch", name="Bo", body={**take, "race": {"many": 2, "on": ["sonnet", "opus"]}})
+        said = race.tidy(self.sent[-1][1])
+        self.assertEqual((self.sent[-1][0], self.sent[-1][2], said["on"], files.split(said["text"])[0].split("\n")[0], files.split(said["text"])[1][0][:6]), ("race", "Bo", ["sonnet", "opus"], "Nurses swap shifts", "sketch"))
+        self.dash.share.allow(person.id, ["chat"])
+        self.refused(403, self.bo, "/api/sketch", body={**take, "race": {"many": 2}})
         self.dash.share.allow(person.id, ["approve"])  # the host decides what each may do
         for path, body in (("/api/sketch", {"op": "drop", "id": sid}), ("/api/pin", {"text": pin("x")[1]})):
             self.refused(403, self.bo, path, body=body)
@@ -9198,6 +10106,135 @@ class PointingTests(ShareTests):
         self.js("[...$('prodsays').querySelectorAll('button')].find(b => b.textContent === 'Undo what came after?').click()")
         self.until("prod.see === 'main'")
         self.assertEqual(self.got(1), [("rollback", self.sha, "")])
+        self.assertEqual(self.v.seen["errors"], [])
+
+
+@unittest.skipUnless(BROWSER, "needs Chrome or Edge")
+class AtWorkTests(PointingTests):
+    """The window itself while there is work going on: a race for the first version, and what is in the product before it's approved."""
+    for name in [n for n in vars(PointingTests) if n.startswith("test_")]:
+        locals()[name] = None  # those have run
+    del name
+
+    def press(self, says, within="document"):
+        """The button that says this, as soon as it can be pressed."""
+        self.until(f"[...{within}.querySelectorAll('button')].filter(b => b.textContent === {json.dumps(says)} && b.getClientRects().length && !b.disabled).slice(0, 1).map(b => b.click() || 1).length")
+
+    def now(self, **state):
+        self.store.state.update(state)
+        self.store.save()
+
+    def open(self, **state):
+        self.now(**state)
+        self.dash.at(self.root)
+        self.v.ask("Page.navigate", url=self.dash.url)
+        self.until("S && prod.d && !!document.querySelector('.views')")
+
+    def version(self, n, ready=False, **more):
+        """One of two that are being built, each in its own copy of the project."""
+        tid, who = f"race-{'ab'[n - 1]}", "builder" + "-2" * (n == 2)
+        g.add_copy(self.root, g.worktree_home(self.root, self.store.state["id"]) / tid, "HEAD")
+        return new_task(tid, f"Version {n}", "", owner=who, agent=("opus", "sonnet")[n - 1], race=True, started=True, status="deciding" if ready else "running", way={"group": "race", "n": n, "of": 2, "ready": ready, "picked": False},
+                        spans=[{"owner": who, "agent": "opus", "start": time.time() - 65, "end": None}], **more)
+
+    def race(self, *versions, **more):
+        team = [{"id": t["owner"], "role": f"Builder {i + 1}", "agent": t["agent"], "effort": "", "instructions": "", "race": True} for i, t in enumerate(versions)]
+        return dict(status="running", goal="Nurses swap shifts", race={"many": 2, "on": [], "rest": ""}, team=team, tasks=[*versions], **more)
+
+    def test_what_is_in_before_it_is_approved(self):
+        """Everyone sees that it's merged, and what still happens with it."""
+        t0, team = time.time() - 9, [{"id": x, "role": role, "agent": "opus", "effort": "", "instructions": ""} for x, role in (("x", "Foundation engineer"), ("y", "Interface designer"), ("z", "Application engineer"))]
+
+        def job(tid, owner, status, *phases, **more):
+            return new_task(tid, f"Task {tid}", "", owner=owner, agent="opus", status=status, started=True, phases=[[what, t0 + at] for what, at in phases], spans=[{"owner": owner, "agent": "opus", "start": t0 + 1, "end": None}], **more)
+        new = commit_files(self, index_DOT_html=self.HTML.format("Second"))
+        one = {"parent": "", "from": "", "t": t0 + 4, "good": None, "open": True, "whole": False, "undone": False}
+        tasks = [job("a", "x", "testing", ("running", 1), ("merging", 4), ("testing", 4.1), sha=self.sha), job("b", "y", "running", ("running", 1), ("merging", 5), ("running", 5.1), sha=new), job("c", "z", "merging", ("running", 1), ("merging", 7))]
+        self.open(status="running", goal="Nurses swap shifts", created=t0, team=team, tasks=tasks, commits=[{**one, "sha": self.sha, "title": "Task a", "task": "a"}, {**one, "sha": new, "title": "Task b", "task": "b"}])
+        self.assertEqual(self.js("crew().map(m => seatOf(m.id).querySelector('.dial small').textContent)"), ["in testing", "improving", "merging"])
+        self.assertEqual(self.js("S.tasks.map(state)"), ["merged, in testing", "merged, being improved", "merging"])
+        out = """[...document.querySelectorAll('.dial')].filter(d => d.getClientRects().length).flatMap(d => {
+            const o = d.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(d.querySelector('small'))
+            const far = b => Math.max(...[b.left, b.right].flatMap(x => [b.top, b.bottom].map(y => Math.hypot(x - o.left - o.width / 2, y - o.top - o.height / 2))))
+            return [...words.getClientRects()].some(b => b.width && far(b) > o.width / 2 - 2) ? [d.textContent] : [] })"""
+        self.assertEqual(self.js(out), [])  # every word is inside its dial
+        self.js("$('dash').click(); board.tab = 'time'; board.key = ''; boardDraw()")
+        self.until("!!document.querySelector('.plot')")
+        took = self.js("[...document.querySelectorAll('.wide-table tbody tr')].map(r => r.cells[3].textContent)")
+        self.assertEqual(took[1:], ["–", "–"])
+        self.assertLessEqual(int(re.fullmatch(r"(?:(\d+)m )?(\d+)s", took[0])[2]), (time.time() - t0) % 60 - 3)  # not longer than it has been going on
+        self.assertEqual(self.v.seen["errors"], [])
+
+    def test_how_it_starts(self):
+        """As many as one wants build what is written there, and they come into view by themselves."""
+        self.dash.lobby = {**cli.choices(self.cfg), "crew": cli.who_leads(self.cfg, argparse.Namespace(orchestrators=None, orchestrator="", lead="")), "repo": "x", "team": [], "size": 0, "templates": [], "simulated": False}
+        self.open(status="idle", goal="")
+        self.press("Race")
+        self.assertEqual(self.js("[$('racing').open, document.activeElement.id]"), [False, "text"])  # there is nothing to build yet
+        self.v.ask("Input.insertText", text="Nurses swap shifts")
+        self.press("Race")
+        self.until("$('racing').open")
+        self.assertEqual(self.js("[...document.querySelectorAll('#raceon select')].map(s => s.value)"), self.dash.lobby["race"]["on"][:self.dash.lobby["race"]["many"]])
+        self.js("document.querySelector('#racemany input[value=\"1\"]').click()")
+        self.assertEqual(self.js("[document.querySelectorAll('#raceon select').length, $('racenote').textContent.includes('as much of your plans')]"), [1, False])
+        self.js("document.querySelector('#racemany input[value=\"2\"]').click()")
+        self.assertIn("about twice as much of your plans", self.js("$('racenote').textContent"))
+        self.js("(s => { s.value = 'astra'; s.onchange() })(document.querySelectorAll('#raceon select')[1])")
+        self.press("Start the race")
+        (kind, text, by), = self.got(1)
+        said = race.tidy(text)
+        self.assertEqual((kind, said["text"], said["many"], len(said["on"]), said["on"][1]), ("race", "Nurses swap shifts", 2, 2, "astra"))
+        self.until("!$('racing').open && !$('text').value")
+        self.dash.lobby = None
+        self.now(**self.race(self.version(1), self.version(2)))
+        self.until("prod.on && prod.see === 'ways:race' && document.querySelectorAll('#prodmany .option').length === 2")
+
+    def test_one_that_is_still_growing(self):
+        """It can be seen before it's finished, and be taken like that if one says so twice. Then it stays in view until it's the product."""
+        a, b = self.version(1), self.version(2)
+        self.open(**self.race(a, b, commits=[{"sha": self.sha, "parent": "", "from": "", "t": 1.0, "good": True, "whole": False, "undone": False, "title": "Before", "task": "x"}]))
+        self.js("prodGo('ways:race')")
+        self.until("document.querySelectorAll('#prodmany .option .pane iframe').length === 2")
+        self.assertIn("Both are still being built.", self.js("$('prodsays').textContent"))
+        self.assertRegex(self.js("document.querySelector('#prodmany .option p').textContent"), r"^Building, 1m \d+s")
+        first = "document.querySelector('#prodmany .option')"
+        self.press("Take this one", first)
+        self.press("Take it unfinished?", first)
+        (kind, text, _), = self.got(1)
+        self.assertEqual((kind, {k: v for k, v in json.loads(text).items() if v is not None}), ("answer", {"group": "race", "ok": True, "pick": "race-a"}))
+        self.until("prod.see === 'task:race-a'")
+        a.update(title="Build the first version", way={**a["way"], "picked": True})
+        b.update(status="cancelled", aside=True)
+        self.now()
+        self.until("$('prodsays').textContent === 'As the Builder 1 has it right now. Nobody has checked this yet.' && !$('prodframe').hidden")
+        seen = self.js("window.empty = 0; window.looking = setInterval(() => { if (!$('prodempty').hidden) window.empty++ }, 20); 1")
+        new = commit_files(self, index_DOT_html=self.HTML.format("New"))
+        a.update(sha=new, status="testing")
+        self.now(commits=[*self.store.state["commits"], {**self.store.state["commits"][0], "sha": new, "parent": self.sha, "title": a["title"], "task": "race-a", "good": None, "open": True}])
+        self.until(f"prod.see === 'main' && prodView().sha === '{new}'")
+        self.assertEqual((seen, self.js("window.empty"), self.v.seen["errors"]), (1, 0, []))  # there was always something to see
+
+    def test_the_time_to_pick_one(self):
+        """One sees how long there is, can have longer, and say what is missing if none of them is right."""
+        a, b = (self.version(n, True, note=f"Number {n} works.\n\nStart: none\nCheck: none") for n in (1, 2))
+        ask = {"id": "7", "kind": "ways", "group": "race", "task": "race-a", "t": time.time(), "minutes": 10, "until": time.time() + 600, "turn": "", "all": True}
+        self.open(**self.race(a, b, asks=[ask]))
+        self.until("$('asks').textContent.includes('Both versions are ready to be tried out. The team goes on from the one you take.')")
+        self.assertRegex(" ".join(self.js("$('asks').querySelector('.left').innerText").split()), r"^(10:00|9:\d\d) to pick one\. Then the orchestrator does\.$")
+        self.press("I need longer", "$('asks')")
+        self.assertEqual((self.got(1)[0][0], json.loads(self.sent[0][1])), ("answer", {"id": "7", "longer": True}))
+        ask.update(until=None)
+        self.now(asks=[{**ask, "minutes": 0}])
+        self.until("$('asks').querySelector('.left').hidden")
+        self.press("Look at them", "$('asks')")
+        self.until("document.querySelectorAll('#prodmany .option').length === 3")
+        self.assertEqual(self.js("[...document.querySelectorAll('#prodmany .option p')].map(p => p.textContent)"), ["Number 1 works.", "Number 2 works."])
+        self.press("Build 2 new ones")
+        self.js("document.querySelector('#prodmany textarea').value = 'Brighter'")
+        self.press("Build 2 new ones")
+        self.assertEqual(json.loads(self.got(2)[1][1]), {"id": "7", "group": "race", "ok": False, "text": "Brighter"})  # and nothing was sent without words
+        self.press("Take this one", "document.querySelectorAll('#prodmany .option')[1]")
+        self.assertEqual(json.loads(self.got(3)[2][1]), {"id": "7", "group": "race", "ok": True, "pick": "race-b"})
         self.assertEqual(self.v.seen["errors"], [])
 
 

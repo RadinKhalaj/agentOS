@@ -64,6 +64,19 @@ const barred = () => {
   for (const id of ["prodpath", "prodpoint"]) if (!on.includes($(id))) bad.push(`no ${id}`)
   return bad.join(", ")
 }
+/** Are the versions next to each other or below each other, with everything that belongs to them, and nothing cut off? */
+const beside = many => {
+  const box = $("prodmany"), at = e => e.getBoundingClientRect(), b = at(box), cards = [...box.children], bad = []
+  if (cards.filter(c => c.matches("article")).length !== many) return `${cards.length} cards`
+  if (document.documentElement.scrollWidth > innerWidth || box.scrollWidth > box.clientWidth) bad.push("they are too wide")
+  if (innerWidth >= 1280 && new Set(cards.filter(c => c.matches("article")).map(c => Math.round(at(c).top))).size > 1) bad.push("they aren't next to each other")
+  if (b.height < 150 || at($("prodsays")).bottom > Math.max(innerHeight, document.documentElement.scrollHeight) + 1) bad.push(`${Math.round(b.height)} high`)
+  cards.forEach((c, i) => {
+    const a = at(c); if (a.left < b.left || a.right > b.right + 1) bad.push(`number ${i + 1} sticks out`)
+    for (const e of c.querySelectorAll("button, p, .foot, textarea")) { const r = at(e); if (r.width && (r.left < a.left - 1 || r.right > a.right + 1 || e.matches(".btn") && e.scrollWidth > e.clientWidth + 1)) bad.push(`${e.textContent.slice(0, 20) || e.tagName} doesn't fit into number ${i + 1}`) }
+    cards.slice(i + 1).forEach((d, j) => { const r = at(d); if (Math.min(a.right, r.right) - Math.max(a.left, r.left) > 1 && Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top) > 1) bad.push(`number ${i + 1} covers ${i + j + 2}`) }) })
+  return bad.join(", ")
+}
 /** So many agents with long names, all of them at work, and the last three talk. Nothing from AgentOS reaches the page any more after that. */
 const crowd = n => {
   window.fetch = () => new Promise(() => {}); const model = Object.keys(S.agents)[0], says = "I can take the shared types and the loader, if you keep the names we have now and tell me before you change any of them"
@@ -158,6 +171,29 @@ try {
   assert(await pc.evaluate(() => S.status === "done" && S.tasks.every(t => t.status === "done")))
   await shot(pc, "4-done")
   ok("the new agent's work is in, too")
+
+  await pc.fill("#text", "Something where neighbours share food")
+  await pc.click("#race")
+  await pc.click("#racemany label:nth-of-type(3)")
+  await good(pc, "the dialog for a race is all in sight", () => [...$("racing").querySelectorAll("button, select, p")].some(e => { const r = e.getBoundingClientRect(); return r.top < 0 || r.bottom > innerHeight }) && "it isn't")
+  await pc.click("#racego")
+  await pc.locator("#prodmany .option iframe").nth(2).waitFor()
+  ok("three versions grow side by side")
+  await everywhere("they fit while they grow", beside, [3])
+  await pc.waitForFunction(() => S.asks.some(a => a.kind === "ways" && a.until))
+  await everywhere("they fit when they are ready", beside, [3])
+  await shot(pc, "5-race")
+  await phone.click("#asks .go")
+  await phone.locator("#prodmany .option img").nth(2).waitFor()
+  await good(phone, "a teammate sees pictures of them on a phone", beside, 3)
+  await shot(phone, "6-race")
+  await phone.locator("#prodmany .option .go").nth(1).click()
+  await pc.waitForFunction(() => S.race.rest && !prodSet("ways:race") && prodView()?.state === "on" && prod.see === "main")
+  ok("the teammate takes one, and it is the product")
+  await pc.waitForFunction(() => S.ended)
+  assert(await pc.evaluate(() => S.status === "done" && inLine().length > 2 && inLine().every(t => t.status === "done")))
+  await shot(pc, "7-done")
+  ok("the team has gone on from it")
   assert.deepEqual(wrong, [])
 } catch (e) {
   await shot(pc, "wrong-pc").catch(() => {})

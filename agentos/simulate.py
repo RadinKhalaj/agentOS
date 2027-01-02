@@ -47,6 +47,10 @@ label { flex: 1 0 100%; }
 input, button { padding: .6rem .9rem; border: 2px solid #b4bbc1; border-radius: .4rem; background: #fff; color: inherit; font: inherit; }
 input { flex: 1; min-width: 0; }
 a { color: inherit; }
+ul { padding: 0; list-style: none; }
+li { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem 1rem; padding: .8rem 0; border-top: 2px dashed #b4bbc1; }
+li b { flex: 1 0 60%; }
+.picture { display: none; }
 """
 LATER = {"style.css": PLAIN, "app.js": "// What it does comes next.\n", "data.js": "// Examples come next.\n"}  # so that the page never asks for a file that isn't there
 
@@ -66,6 +70,42 @@ def settle() -> dict[str, str]:
     both = lambda text: re.sub(r"^<{7}[^\n]*\n(.*?)(?:^\|{7}[^\n]*\n.*?)?^={7}\n(.*?)^>{7}[^\n]*\n", r"\2\1", text, flags=re.M | re.S)
     found = {p.name: system.read(p) for p in Path().iterdir() if p.is_file() and p.suffix in (".html", ".css", ".js", ".md")}
     return {f: both(t) for f, t in found.items() if re.search(r"^<{7} ", t, re.M)}
+
+
+def noted(said: str) -> dict[str, str]:
+    """What the user wants besides, at the end of the page. If a pretend agent understands it, it comes true too."""
+    said = " ".join(said.split())[:200]
+    out = {"index.html": system.read(Path("index.html")).replace("</footer>", f"  <p>{THEN}{html.escape(said, quote=False)}</p>\n</footer>", 1)}
+    if css := pretend.wish(said, "page")[0] if pretend.understood(said) else []:
+        out["style.css"] = pretend.restyled(system.read(Path("style.css")) if Path("style.css").is_file() else "", "body", css, said)
+    return out
+
+
+def whole(prompt: str, look: int, step, write) -> str:
+    """A pretend builder makes a whole version, one piece after the other, so that one can watch it grow. Returns its note. What a real one would still know, it has written down."""
+    memo = Path(g.out(Path(), "rev-parse", "--git-path", "pretend-version"))
+    memo.parent.mkdir(parents=True, exist_ok=True)
+    done, goal = json.loads(system.read(memo)) if memo.is_file() else (0, "a small project")
+    goal = between(prompt, "# What the user wants\n") or goal
+    picked = next((Path(p) for p in re.findall(rf"^- ({re.escape(files.PLACE)}/sketch[\w-]*\.html)$", goal, re.M) if Path(p).is_file()), None)
+    made = (pretend.apart(system.read(picked)) if picked else {}) or pretend.parts(goal, look)
+    if picked and look in (1, 2):  # all of them start from the sketch, each in its own way
+        made["style.css"] = pretend.restyled(made["style.css"], "h1", pretend.wish("", "heading", way=look)[0], "")
+    full, size = made["style.css"], made["style.css"].find(pretend.BASE) + len(pretend.BASE)
+    first = [("Get something on the screen", {"index.html": made["index.html"], **LATER}), ("Pick colours and letters that fit", {"style.css": full[:size]}), ("Put everything in its place", {"style.css": full})]
+    steps = [*first, ("Make the main path work, with examples one can believe", {"data.js": made["data.js"], "app.js": made["app.js"]}),
+             ("Try it on a phone, and with odd input", {"README.md": f"# {pretend.name_of(goal)}\n\nOpen index.html. What is on the board comes from data.js, app.js does what one can click, and style.css is the look.\n",
+                                                        "tests/page.sh": "set -e\nfor f in index.html style.css data.js app.js; do test -s $f; done\n"})]
+    for i, (says, out) in enumerate(steps[done:], done + 1):
+        step(says, 1 if i == 1 else (7, 9, 6, 7)[look])
+        write(out)
+        system.write(memo, json.dumps([i, goal]))
+    missed = between(prompt, "They liked none of them: ", "\n")
+    told = re.search(r"matters for your version:\n\n(.*?)\n\nDo that now|picked your version out of several, and says: (.*?)(?=\n\n|\Z)", prompt, re.S)
+    if said := missed or told and (told[1] or told[2]) or "":
+        step("Do what you've just said", 2)
+        write(noted(said))
+    return f"{SHOWS[look]} What people add is only kept until the page is loaded again, so that still has to become real. (This is a simulation.)\n\nSetup: none\nStart: none\nCheck: sh tests/page.sh"
 
 
 def touch_up(pointed: re.Match | None, prompt: str) -> tuple[dict[str, str], str]:
@@ -204,11 +244,31 @@ def plan(prompt: str, models: list[str]) -> dict:
             "decisions": [{"title": "Frontend", "decision": "Plain HTML, CSS and JavaScript without a build step", "why": "it's a simulation, and it opens in any browser"}]}
 
 
+# What another version is good at, by the idea behind it: what the team takes over from it, and where that is in the page
+GOOD = (("everything that's open is in sight at once", "Everything in sight at once", "`.entry span` (text): bold"), ("its headline can be read from the last row", "A headline for the last row", "`h1` (heading): a lot larger"),
+        ("there is room around everything", "More room around everything", "`#list` (list): more space"))
+
+
+def rest(prompt: str, schema: dict) -> dict:
+    """A version is in the product. What a pretend orchestrator has done next: what the others did better, and a guide."""
+    crew, mark, hired = people(between(prompt, "# Your team\n")), secrets.token_hex(2), schema["properties"]["team"]["items"]["properties"]
+    base = {"depends_on": [], "verify": "", "difficulty": "easy", "minutes": 4, "model": "", "ask_first": False, "lead": ""}
+    others = [(int(n) - 1, name) for name, n in re.findall(r"^## (Version (\d)), by ", prompt, re.M)]
+    tasks = [{**base, "id": f"better-{mark}-{way + 1}", "title": GOOD[way][1], "owner": next((c for c in crew if c == f"builder-{way + 1}"), crew[0]), "prompt": f"In the page, change {GOOD[way][2]}\nIt's an idea from {name}.",
+              "files": ["style.css"], "commit": GOOD[way][1]} for way, name in others]
+    new = {"id": "guide-writer", "role": "Guide writer", "model": next(iter(hired["model"].get("enum") or ["penny"])), "effort": "default", "instructions": "Pretend to work with care.",
+           **{k: v for k, v in (("why", "Nobody here has the time to write it down."), ("user_asked", False)) if k in hired}}
+    guide = {**base, "id": f"guide-{mark}", "title": "A guide for the first visit", "owner": new["id"], "prompt": f"Write docs/guide-{mark}.md for: {between(prompt, '# What the user wants' + chr(10))}", "files": [f"docs/guide-{mark}.md"], "commit": "Add a guide"}
+    return {"says": ("The version you took has what you asked for. The others each had one thing that was better, so those come over now" if others else "The first version has what you asked for") + ", and somebody writes a guide. (Pretend, like everything in a simulation.)",
+            "better": [{"version": name, "what": GOOD[way][0], "taken": True, "why": ""} for way, name in others], "conventions": "Plain HTML, CSS and JavaScript, no build step. What is on the board comes from data.js.", "verify": "", "lint": "", "coverage": "",
+            "decisions": [], "team": [new], "tasks": [*tasks, guide]}
+
+
 def design(prompt: str) -> dict:
-    title = between(prompt, "# Under test: ", "\n")
-    piece, mark = OF.get(title, ""), secrets.token_hex(3)
+    title = between(prompt, "# Under test: ", "\n") or between(prompt, "# Task: ", "\n")
+    piece, mark = "whole" if WHOLE.fullmatch(title) else OF.get(title, ""), secrets.token_hex(3)
     if piece:
-        checks = CHECKS[piece]
+        checks = CHECKS.get(piece) or [c for some in CHECKS.values() for c in some]
     elif title == "How the pieces work together":
         checks = [("the page finds what the others made", "test -f index.html && test -f style.css && test -f app.js"), ("the script uses the page's list", "grep -q '\"list\"' app.js")]
     elif title:
@@ -404,6 +464,8 @@ def steer(prompt: str, schema: dict) -> dict:
         return {**nothing, "reply": "There is another orchestrator now. It brings in whom it needs. (Pretend, like everything here.)",
                 "leads": [{"id": "orchestrator-9", "area": "Extras", "model": schema["properties"]["leads"]["items"]["properties"]["model"]["enum"][-1], "effort": "default", "instructions": "Look after what nobody else has."}]}
     this = f"This is the {me} orchestrator. " if me else ""
+    if "builders" in schema["properties"] and not asks:  # whole versions are being built, and everyone who builds one hears it
+        return {**nothing, "reply": f"{this}Everyone who builds a version knows it now. (Pretend, so they only understand simple wishes: {pretend.KNOWN}.)", "builders": message}
     if re.search(r"(?i)\beffort\b|\bthink", message) and (new := {"efforts": efforts(message, schema), "change": one_of(message, crew, my_id(prompt))}) and any(new.values()):
         return {**nothing, **{k: v for k, v in new.items() if k in nothing}, "reply": this + "Done. It counts from the next step on, and what is being worked on right now goes on as it was."}
     if asks or not crew:
@@ -421,6 +483,7 @@ def steer(prompt: str, schema: dict) -> dict:
 SHOWS = ("What is open is always in sight, and adding something is never more than one field away.", "One sentence fills the screen, so that the last row of the room knows what it's about.",
          "One question, one line to write on, and nothing that has to be explained.", "Everything on it gets a picture of its own, so the board looks full of life from the first entry on.")
 FROM, THEN, TESTER = "The user wants this: ", "Then you asked for: ", "Accessibility tester"
+WHOLE = re.compile(r"(Build the )?(first|next) version|Version \d", re.I)
 
 
 def answer(kind: str, prompt: str, schema: dict) -> dict:
@@ -430,11 +493,16 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
         said = between(prompt, "# What has to change\n") or between(prompt, "# Goal\n")
         allow = only(said, schema)
         return {"allow": allow, "efforts": efforts(said, schema), **plan(prompt, allow or schema["properties"]["team"]["items"]["properties"]["model"].get("enum") or ["atlas"])}
+    if kind == "rest":
+        return rest(prompt, schema)
+    if kind == "pick":
+        return {"pick": schema["properties"]["pick"]["enum"][0], "why": "It shows at first sight what it's for, and everything on it works. (Pretend: a real orchestrator tries out all of them.)"}
     if kind == "tests":
         return design(prompt)
     if kind == "glance":
-        tests = design(prompt) if "no browser has opened it" in prompt else {"cases": [], "files": [], "command": "", "reason": "It only changes how something looks or what it says, and it has been opened in a browser."}
-        return {"verdict": "approve", "feedback": "It does what you said, and everything around it is as it was.", **tests}
+        small = "\n# Task: " in prompt  # a task of the plan, not something they have pointed at
+        tests = design(prompt) if small or "no browser has opened it" in prompt else {"cases": [], "files": [], "command": "", "reason": "It only changes how something looks or what it says, and it has been opened in a browser."}
+        return {"verdict": "approve", "feedback": "It does what the task asks." if small else "It does what you said, and everything around it is as it was.", **tests}
     if kind == "review":
         others = heard(schema)
         failed = re.search(r"^`[^`\n]+` FAILED", between(prompt, "# Your tests\n"), re.M)
@@ -483,10 +551,10 @@ def answer(kind: str, prompt: str, schema: dict) -> dict:
     return {"message": "I'm a pretend agent, so take this as an example of where my answer would be.", "change": ""}
 
 
-KINDS = (("glance", "verdict cases"), ("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
+KINDS = (("rest", "better"), ("pick", "pick"), ("glance", "verdict cases"), ("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"),
          ("final", "done"), ("steer", "reply"), ("docs", "text"), ("answer", "change"), ("part", "ready"), ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"),
          ("start", "start"), ("kit", "tagline"), ("permit", "requests"), ("check", "instead"), ("fit", "chances"), ("deck", "slides"), ("walk", "scenes"), ("grill", "improve"))
-THINKING = {"plan": 3, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "permit": 4, "ideas": 3, "jury": 3, "kit": 3, "fit": 3, "deck": 3, "walk": 2, "grill": 2}
+THINKING = {"plan": 3, "rest": 3, "pick": 2, "tests": 1.5, "review": 1.5, "final": 2, "talk": 1.5, "permit": 4, "ideas": 3, "jury": 3, "kit": 3, "fit": 3, "deck": 3, "walk": 2, "grill": 2}
 
 
 def main() -> None:
@@ -518,6 +586,9 @@ def main() -> None:
     data, text = None, ""
     title = between(prompt, "# Your task: ", "\n")
     piece = OF.get(title, "") or (args.resume.split(".")[1] if args.resume.count(".") == 2 else "") or "other"
+    way = next((i for i, idea in enumerate(prompts.ENTRIES) if idea in prompt), 3)  # of several versions, or the only one
+    if prompt.startswith(prompts.race("", "", "", "", 0, 1, "", False)[:60]):
+        piece = f"race{(way + 3) % 4 if 'They liked none of them: ' in prompt else way}"
     session = args.resume or f"pretend.{piece}.{secrets.token_hex(4)}"
     emit(type="system", subtype="init", session_id=session)
     if args.schema:
@@ -527,13 +598,24 @@ def main() -> None:
         wait(THINKING.get(kind, 1))
         data = answer(kind, prompt, schema)
         text = json.dumps(data)
-    elif prompt.startswith(prompts.look_again()[:40]):
+    elif piece.startswith("race"):
+        def step(says: str, seconds: float) -> None:
+            emit(type="assistant", message={"content": [{"type": "text", "text": says + "."}]})
+            wait(seconds)
+
+        def write(out: dict[str, str]) -> None:
+            for file, written in out.items():
+                do("Write", file_path=file)
+                Path(file).parent.mkdir(parents=True, exist_ok=True)
+                system.write(Path(file), written)
+        text = whole(prompt, int(piece[4:]), step, write)
+    elif any(prompt.startswith(prompts.look_again(inside)[:40]) for inside in (False, True)):
         for step in ("Read the task again", "Try everything once more"):
             emit(type="assistant", message={"content": [{"type": "text", "text": step + "."}]})
             wait(1)
         text = (f"Wrote {PIECES[piece][4]}. " if piece in PIECES else "") + "I went over it once more, and it's all there. This was pretend work, so there is nothing to check by hand."
     else:
-        fixing = "isn't merged yet" in prompt
+        fixing = "isn't merged yet" in prompt or "isn't approved yet" in prompt
         pointed = re.search(r"has pointed at (.+?), and says what should change:\n\n(.*?)\n\n- Page: ", prompt, re.S)
         drawing = next((i for i, d in enumerate(prompts.DIRECTIONS) if d in prompt), 0) if prompt.startswith(prompts.sketch("", "", "", "", False)[:60]) else None
         touching = pointed or prompt.startswith(prompts.resketch("", [""])[:60]) or piece == "other" and "The user has picked your way out of several" in prompt
@@ -544,7 +626,7 @@ def main() -> None:
             wait(1.5)
             do("Bash", command="ls") if step is steps[0] else None
         goal = between(prompt, "do just your task)\n") or "a small project"
-        page, note = re.search(r"^Add it to index\.html: (.*)$", prompt, re.M), ""
+        page, note, place = re.search(r"^Add it to index\.html: (.*)$", prompt, re.M), "", re.search(r"^In the page, change `(.+?)` \((\w+)\): (.*)$", prompt, re.M)
         if out := settle() if fixing else {}:
             note = "Somebody else had changed the same place, so I kept both."
         elif drawing is not None:
@@ -558,10 +640,9 @@ def main() -> None:
         elif piece in PIECES:
             out = content(piece, goal, prompt, fixing)
         elif page and Path("index.html").is_file():
-            old, said = system.read(Path("index.html")), page[1][:200]
-            out = {"index.html": old.replace("</footer>", f"  <p>{THEN}{html.escape(said, quote=False)}</p>\n</footer>", 1)}
-            if css := pretend.wish(said, "page")[0] if pretend.understood(said) else []:
-                out["style.css"] = pretend.restyled(system.read(Path("style.css")) if Path("style.css").is_file() else "", "body", css, said)
+            out = noted(page[1])
+        elif place and Path("style.css").is_file():
+            out = {"style.css": pretend.restyled(system.read(Path("style.css")), place[1], pretend.wish(place[3], place[2], "text 54px" if place[2] == "heading" else "")[0], title)}
         else:
             file = m[1] if (m := re.search(r"Write (\S+) (?:for|about):", prompt)) else "NOTES.md"
             out = {file: (system.read(Path(file)) if fixing and Path(file).is_file() else "") + f"# {' '.join(goal.split())[:200]}\n\nWritten by a simulated agent ({secrets.token_hex(3)}).\n"}

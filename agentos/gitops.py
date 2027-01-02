@@ -67,7 +67,7 @@ def git(cwd: Path, *args: str, check=True, own=False, env: dict | None = None, *
     """Run git. `own=True` when it writes files into the user's own checkout."""
     options = _windows_options(cwd) if system.WINDOWS and not own else ()
     p = subprocess.run(["git", *options, *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-                       stdin=subprocess.DEVNULL, env={**os.environ, "GIT_EDITOR": "true", **(env or {})}, **kw)
+                       env={**os.environ, "GIT_EDITOR": "true", **(env or {})}, **({} if "input" in kw else {"stdin": subprocess.DEVNULL}), **kw)
     if check and p.returncode:
         raise GitError(f"git {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
     return p
@@ -213,12 +213,12 @@ def collapse(wt: Path, branch: str, onto: str) -> str:
     return base
 
 
-def diff(wt: Path, base: str, skip=(), limit: int = 60_000) -> tuple[str, str]:
+def diff(wt: Path, base: str, skip=(), limit: int = 60_000, to: str = "HEAD") -> tuple[str, str]:
     """(stat, patch) of the worktree's commit against base, without the files in `skip`.
     Long patches are cut and say so."""
     paths = ["--", ".", *(f":(exclude,literal){p}" for p in skip)]
-    stat = out(wt, "diff", "--stat=120", base, "HEAD", *paths)
-    patch = git(wt, "diff", base, "HEAD", *paths).stdout
+    stat = out(wt, "diff", "--stat=120", base, to, *paths)
+    patch = git(wt, "diff", base, to, *paths).stdout
     if len(patch) > limit:
         patch = patch[:limit] + f"\n[... cut: {len(patch) - limit} more characters. Read the files directly for the rest.]"
     return stat, patch
@@ -269,6 +269,29 @@ def advance(integ_wt: Path, branch: str) -> str:
     scrub(integ_wt)
     git(integ_wt, "merge", "--ff-only", branch)
     return out(integ_wt, "rev-parse", "HEAD")
+
+
+def take_out(wt: Path, commits: list[str], message: str, author: dict | None = None) -> str:
+    """In a copy of the project: one more commit, which undoes these. The newest of them comes first. Returns it, or nothing if what came later is in the way."""
+    if git(wt, "revert", "--no-commit", *commits, check=False).returncode or not _staged(wt):
+        return ""
+    git(wt, "commit", "--no-verify", *([f"--author={author['name']} <{author['email']}>"] if author else []), "-m", clean_message(message))
+    return out(wt, "rev-parse", "HEAD")
+
+
+def keep_whole(wt: Path, branch: str) -> bool:
+    """After that, in the same copy: the branch gets all of the work again, on top of the project without it, so that it can still be merged. False if what wasn't in the
+    project yet doesn't fit any more. That is kept on a branch of its own then."""
+    without, work = out(wt, "rev-parse", "HEAD"), git(wt, "rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False).stdout.strip()
+    git(wt, "revert", "--no-commit", without)
+    git(wt, "commit", "--no-verify", "-m", f"wip: {branch}")
+    fits = not work or contains(wt, without, work) or not git(wt, "cherry-pick", "--no-commit", work, check=False).returncode
+    if not fits:
+        git(wt, "update-ref", f"refs/heads/{branch}-rest", work)
+    elif _staged(wt):
+        git(wt, "commit", "--no-verify", "--amend", "-m", f"wip: {branch}")
+    git(wt, "update-ref", f"refs/heads/{branch}", "HEAD")
+    return fits
 
 
 def add_copy(root: Path, path: Path, commit: str) -> None:
@@ -402,9 +425,30 @@ def unchecked_base(root: Path, sha: str) -> str | None:
     return EMPTY_TREE
 
 
-def changed(wt: Path, base: str) -> list[str]:
+def changed(wt: Path, base: str, to: str = "HEAD") -> list[str]:
     """Files the worktree's commit adds or changes against base."""
-    return [f for f in git(wt, "diff", "--name-only", "--diff-filter=d", "-z", base, "HEAD").stdout.split("\0") if f]
+    return [f for f in git(wt, "diff", "--name-only", "--diff-filter=d", "-z", base, to).stdout.split("\0") if f]
+
+
+def touched(wt: Path, base: str, to: str = "HEAD") -> list[str]:
+    """Those that are gone too, and both names of one that was renamed."""
+    return [f for f in git(wt, "diff", "--name-only", "--no-renames", "-z", base, to).stdout.split("\0") if f]
+
+
+def only(wt: Path, base: str, files) -> str:
+    """A tree with these files as they are in the worktree's commit, and everything else as it was at `base`. So a diff shows what was done to them, whatever others have done."""
+    index, now = Path(out(wt, "rev-parse", "--path-format=absolute", "--git-path", "index")), {}
+    own, none = index.with_name("index.only"), "0" * len(out(wt, "rev-parse", "HEAD"))
+    for line in git(wt, "ls-tree", "-r", "-z", "HEAD").stdout.split("\0"):
+        about, _, name = line.partition("\t")
+        now[name] = about.split()
+    env = {"GIT_INDEX_FILE": str(own)}
+    try:
+        git(wt, "read-tree", base, env=env)
+        git(wt, "update-index", "-z", "--index-info", env=env, input="".join(f"{now[f][0]} {now[f][2]}\t{f}\0" if f in now else f"0 {none}\t{f}\0" for f in files))
+        return git(wt, "write-tree", env=env).stdout.strip()
+    finally:
+        own.unlink(missing_ok=True)
 
 
 def same(wt: Path, sha: str, skip=()) -> bool:

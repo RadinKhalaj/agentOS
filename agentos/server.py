@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, config, files, hackathon, health, history, maintain, packs, pins, pulls, qr, system
+from . import __version__, config, files, hackathon, health, history, maintain, packs, pins, pulls, qr, race, system
 from . import gitops as g
 from .booth import Booth
 from .front import Server
@@ -59,7 +59,7 @@ class Sent:
 ORIGIN = "/".join(APP.split("/")[:3])
 HOST, TEAM, WATCH = "host", "team", "watch"
 # What each needs. Stopping is for the host only: it's their computer.
-KINDS = {"message": "chat", "talk": "chat", "pin": "chat", "approve": "approve", "team": "team", "lead": "team", "only": "team", "effort": "team", "size": "team", "template": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
+KINDS = {"message": "chat", "talk": "chat", "pin": "chat", "race": "approve", "approve": "approve", "team": "team", "lead": "team", "only": "team", "effort": "team", "size": "team", "template": "team", "answer": "approve", "hold": "approve", "rollback": "approve", "stop": HOST}
 
 
 class Dashboard:
@@ -106,6 +106,16 @@ class Dashboard:
             return info["token"], int(info["base"].rsplit(":", 1)[1])
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
             return None
+
+    def entry(self, d: dict, text: str) -> dict:
+        """What someone wants to have built at once by how many, on which models. Raises ValueError."""
+        have = (self.lobby or {}).get("models")
+        if have is None:
+            raise ValueError("there is a run already")
+        made = race.tidy(json.dumps({**(d if isinstance(d, dict) else {}), "text": text}))
+        if unknown := [n for n in made["on"] if n not in have]:
+            raise ValueError(f"there is no agent called {unknown[0]} here")
+        return made
 
     def at(self, root: Path) -> None:
         """This project is the one on the screen."""
@@ -337,6 +347,13 @@ class Dashboard:
                 if kind == "sketch" and dash.sketches:
                     if self.role not in (HOST, TEAM) or KINDS["message"] not in self.can:
                         return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
+                    if "race" in d:
+                        if KINDS["race"] not in self.can:
+                            return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
+                        try:
+                            d["race"] = dash.entry(d["race"], "as sketched")
+                        except ValueError as e:
+                            return self.json({"error": str(e)}, 400)
                     return self.answer(lambda: dash.sketches.do(d, self.name))
                 if kind == "product" and dash.live:
                     if self.role != HOST:
@@ -353,23 +370,32 @@ class Dashboard:
                     elif isinstance(d.get("can"), list):
                         dash.share.allow(str(d.get("id")), d["can"])
                     return self.json(dash.sharing())
-                if kind not in KINDS or (kind in ("lead", "size", "template") and not dash.lobby):
+                if kind not in KINDS or (kind in ("lead", "size", "template", "race") and not dash.lobby):
                     return self.reply(404, b"{}")
                 if KINDS[kind] not in self.can:
                     return self.json({"error": f"{dash.host} hasn't given you permission for that"}, 403)
                 send = dash.send
                 if send is None:
                     return self.reply(409, b'{"error":"this run is not active"}')
-                if kind == "message":
+                if kind == "race":
+                    try:
+                        entry = json.loads(text)
+                        text = str(entry.get("text") or "").strip()
+                    except (ValueError, AttributeError):
+                        return self.json({"error": "that can't be read"}, 400)
+                if kind in ("message", "race"):
                     names = d.get("files") or []
                     if not isinstance(names, list) or len(names) > files.MANY or not all(isinstance(n, str) and n == files.clean(n) and dash.files and (dash.files / n).is_file() for n in names):
                         return self.reply(400, b'{"error":"no such file"}')
                     if not text and not names:
                         return self.reply(400, b'{"error":"empty message"}')
                     text = files.attach(text, list(dict.fromkeys(names)), *(["Build what the attached files describe."] if dash.lobby else []))
-                if kind == "pin":
+                if kind in ("pin", "race"):
                     try:
-                        pins.tidy(text)
+                        if kind == "pin":
+                            pins.tidy(text)
+                        else:
+                            text = json.dumps(dash.entry(entry, text))
                     except ValueError as e:
                         return self.json({"error": str(e)}, 400)
                 send(kind, text, self.name)

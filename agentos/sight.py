@@ -13,12 +13,14 @@ from pathlib import Path
 from . import gitops as g
 from . import notices
 from . import place as W
+from . import prompts as P
 from .eyes import Album, Eyes, about, small, wrong
 from .front import Front
+from .mainline import there
 from .running import site
 from .viewer import NoPicture
 
-PICTURES = "_screenshots"  # where whoever reviews the work finds them. They never become part of it
+PICTURES = P.SHOTS  # where whoever reviews the work finds them. They never become part of it
 START = 90  # seconds for the command that serves it
 PAGES = 3  # besides the first page, this many
 MOST = 8  # errors that are named
@@ -50,19 +52,19 @@ class Sight:
         self.eyes, self.album, self.blind, self.peeking = Eyes(), Album(self.root), "", asyncio.Lock()
         self.shots: dict[str, list[tuple[str, str, bytes]]] = {}  # by task: the file, what it shows, and the picture
 
-    def serving(self, wt: Path) -> dict | None:
-        """How to open what is in this folder. None if there is nothing to open, nobody has agreed to the command, or nobody can look."""
+    def serving(self, wt: Path, how: dict | None = None) -> dict | None:
+        """How to open what is in this folder, if that isn't said. None if there is nothing to open, nobody has agreed to the command, or nobody can look."""
         left, plan = self.minutes_left(), self.s["plan"] or {}
         if self.cfg.checks["browser"] == "off" or self.blind or left is not None and left < 2:
             return None
-        how = {"start": plan["start"], "setup": plan.get("setup", ""), "ok": True} if plan.get("start") else W.how(self.root, self.cfg.project, wt)
+        how = how or ({"start": plan["start"], "setup": plan.get("setup", ""), "ok": True} if plan.get("start") else W.how(self.root, self.cfg.project, wt))
         if not how["ok"] or not how["start"] and site(wt) is None or how["start"] and self.box.exe and not self.box.network:
             return None
         return how
 
-    async def open(self, wt: Path, pages=()) -> dict | None:
+    async def open(self, wt: Path, pages=(), how: dict | None = None) -> dict | None:
         """Start what is in this folder and look at it: {why, log, how, seen: {desk, phone}, pages}. None if that isn't possible."""
-        if not (how := self.serving(wt)):
+        if not (how := self.serving(wt, how)):
             return None
         async with self.peeking:  # one at a time: each is a server and a browser
             place, front = W.Place(self.root, wt, self.store.path / "running"), Front()
@@ -95,11 +97,12 @@ class Sight:
 
     async def look_at(self, t: dict, wt: Path, base: str, together: bool = False) -> tuple[tuple[str, str] | None, str]:
         """Open a task's work like a visitor would: (what has to be fixed first, notes for the reviewer). `together` is once others' work is in there too."""
-        if all(W.UNSEEN.search(f) for f in g.out(wt, "diff", "--name-only", base, "HEAD").splitlines()):
+        whole = self.own_way(t)  # a whole version, which has to open also if nothing did before it, and is there to be looked at in any case
+        if not whole and all(W.UNSEEN.search(f) for f in g.out(wt, "diff", "--name-only", base, "HEAD").splitlines()):
             return None, ""
         tid, sha = t["id"], g.out(wt, "rev-parse", "HEAD")
         pages = [p for p in [(t.get("pin") or {}).get("page", ""), *NAMED.findall(t["note"])] if p.startswith("/")]
-        now = await self.open(wt, pages)
+        now = await self.open(wt, pages, whole)
         g.scrub(wt)
         if not now:
             return None, ""
@@ -110,17 +113,18 @@ class Sight:
         was = await self.looked_before(base) if bad or errors else self.album.have.get(base)
         known = {plain(e) for e in (was or {}).get("errors", ())}
         new = [e for e in errors if plain(e) not in known]
-        t["look"] = {"sha": sha, "before": base if base in self.album.have else "", "t": round(time.time(), 1), "says": bad, "errors": new[:MOST]}
+        before = (t.get("look") or {}).get("before", "") if there(t) else base if base in self.album.have else ""
+        t["look"] = {"sha": sha, "before": before, "t": round(time.time(), 1), "says": bad, "errors": new[:MOST]}
         self.store.save()
-        opened, waiting = bool(was) and not was["says"], not together and bool(self.others_open(t))
+        opened, waiting = bool(whole) or bool(was) and not was["says"], not together and bool(self.others_open(t))
         serious = [e for e in new if not (waiting and MISSING.search(e))] if opened else []  # what can't be loaded may be what someone else is still working on
         words = self.in_words(now, bad, new, was)
-        tight = small(d) if opened and not bad and not small(was) else ""
+        tight = small(d) if opened and not bad and not (was and small(was)) else ""
         if kind := "broken" if bad and opened else "errors" if serious else "phone" if tight else "":
             sent = t.setdefault("unsightly", {})
             sent[kind] = sent.get(kind, 0) + 1
             head = {"broken": "it opened in a browser before this work, and doesn't any more", "errors": "it has errors in a browser that weren't there before this work",
-                    "phone": f"it fitted on a phone before this work, and now it {tight}"}[kind]
+                    "phone": f"it fitted on a phone before this work, and now it {tight}"}[kind] if was and not was["says"] else {"broken": "it doesn't open in a browser", "errors": "it has errors in a browser", "phone": f"on a phone it {tight}"}[kind]
             self.log("verify", f"FAILED: {head}" + (f": {bad or serious[0]}" if kind != "phone" else ""), tid, sha=sha)
             if sent[kind] <= AGAIN[kind]:
                 return (head, words + ("\nIf something can't be loaded only because others are still working on it, have the page cope without it, and say so in your note." if any(map(MISSING.search, new)) else "")), ""
@@ -145,6 +149,16 @@ class Sight:
             self.s["unopened"].append(base)
         return None
 
+    async def opens_still(self, wt: Path, onto: str) -> bool:
+        """Something was taken out of the project in this copy. Does it open all the same, if it did with it?"""
+        now = await self.open(wt)
+        if not now or now.get("blocked"):
+            return True
+        bad, _ = faults(now)
+        if not bad:
+            self.album.keep(g.out(wt, "rev-parse", "HEAD"), now["seen"])
+        return not bad or not (was := await self.looked_before(onto)) or bool(was["says"])
+
     @staticmethod
     def in_the_way(now: dict) -> str:
         return (f"AgentOS couldn't open it in a browser, because `{now['how']['start']}` always wants the same port, and {now['blocked']}. Several versions run next to each other, so "
@@ -166,10 +180,16 @@ class Sight:
     @contextlib.contextmanager
     def pictures(self, key: str, wt: Path, before: str = ""):
         """For as long as someone reviews it, the pictures lie in the folder they look at. Yields what to tell them about these."""
-        place, shots = wt / PICTURES, [*self.shots.get(key, ())]
+        shots = [*self.shots.get(key, ())]
         if shots and before and (old := self.album.picture(before, "desk")):
             shots.append(("before-computer.jpg", "how it was without this work, on a computer", old))
-        mine = []
+        with self.laid_out(wt, shots) as says:
+            yield says
+
+    @contextlib.contextmanager
+    def laid_out(self, wt: Path, shots):
+        """The same for any pictures: (the file, what it shows, the picture)."""
+        place, mine = wt / PICTURES, []
         try:
             if shots and not place.is_symlink() and not place.exists():
                 place.mkdir()
@@ -187,10 +207,15 @@ class Sight:
     def pictured(self, t: dict, sha: str) -> None:
         """What was merged looks exactly like what we have looked at, so those are the pictures of this version too."""
         look = (t.get("look") or {}).get("sha", "")
+        self.same_look(look, sha)
+
+    def same_look(self, of: str, sha: str) -> None:
+        """If nothing in between shows, the pictures of one version are also those of the other."""
         with contextlib.suppress(g.GitError, OSError):
-            if look in self.album.have and all(W.UNSEEN.search(f) for f in g.out(self.root, "diff", "--name-only", look, sha).splitlines()):
-                self.album.same(look, sha)
-        self.shots.pop(t["id"], None)
+            if "only" in self.album.have.get(sha, ()):  # it was opened just like that before it went in
+                self.album.same(sha, sha)
+            elif of in self.album.have and sha not in self.album.have and all(W.UNSEEN.search(f) for f in g.out(self.root, "diff", "--name-only", of, sha).splitlines()):
+                self.album.same(of, sha)
 
     async def open_result(self, wt: Path) -> str:
         """Everything together, the way people will open it. For the last review, which decides what it means if that doesn't work."""

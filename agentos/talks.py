@@ -183,7 +183,7 @@ class Talks:
         """Let a member say something. It can read, but not change anything."""
         o, mine = self.o, [t for t in self.o.s["tasks"] if t["owner"] == m["id"]]
         # Their own checkout if they have one, so they can look at what they've built so far.
-        at = next((t for t in mine if t["status"] in OPEN and (o.home / t["id"] / ".git").exists()), None)
+        at = next((t for t in sorted(mine, key=lambda t: bool(t.get("sha"))) if t["status"] in OPEN and (o.home / t["id"] / ".git").exists()), None)
         prompt, cwd, tid = ask(mine), o.home / at["id"] if at else o.integ_wt, at["id"] if at else ""
         for name in dict.fromkeys([m["agent"], *o.staff(o.led_by(m))]):
             if not o.usable(name):
@@ -222,7 +222,7 @@ class Talks:
         o.log("talk", f"{'settled' if settled else f'decided by the {o.called(chair)}'}: {talk['outcome']}")
         new, recruits = [], []
         if hands:  # only merged work needs a new task, because anything else its owner still changes. Unless somebody was missing for it
-            merged, missing = any(t["status"] == "done" for t in o.s["tasks"]), {m["id"] for m in d["team"]}
+            merged, missing = any(t["status"] == "done" or t.get("sha") for t in o.s["tasks"]), {m["id"] for m in d["team"]}
             new, recruits = o.adopt([t for t in d["tasks"] if merged or t["owner"] in missing], d["team"], own)
         o.s["tasks"] += new
         o.hire(recruits, new, who=chair)

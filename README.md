@@ -3,15 +3,16 @@
   <img src="assets/logo-light.svg" alt="AgentOS" height="72">
 </picture>
 
-Type an idea, click through a few designs and pick one. A team of coding agents builds it while it runs in the middle of your window, and you
-point at whatever should change. Built for hackathons.
+Type an idea and watch several models build it side by side. Take the version you like, and a team of coding agents goes on from there, while it
+runs in the middle of your window and you point at whatever should change. Built for hackathons.
 
 One orchestrator model leads the team. It can be Claude, GPT, Gemini, Grok or anything else with a CLI, and it decides
 how many agents the job needs and what each one is: its role, model, effort and instructions. They build at the same time,
-each in its own checkout. The orchestrator writes tests for everyone's work, runs them, has the result opened in a browser, reviews it
-and merges only what passes. Then it lands in your branch as commits **by you**.
+each in its own checkout. What passes its check and opens in a browser goes into the product right away, so that others can build on it. Meanwhile
+the orchestrator writes tests for it, runs them and reviews it, and what isn't good enough goes back. Only what it has approved
+lands in your branch, as commits **by you**.
 
-**[The guide (PDF, 45 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
+**[The guide (PDF, 46 pages)](guide/AgentOS-Guide.pdf)** shows how to work fast with it, what every feature is for and when to use it. Its third page has
 the ten habits that save the most time. If this is your first hackathon, start with [Path](#at-a-hackathon), which has every step with a time.
 
 ![A simulated run: the product runs in the middle of the window, a heading in it is pointed at, and the chat with the orchestrator is next to it](assets/window.png)
@@ -23,7 +24,9 @@ the ten habits that save the most time. If this is your first hackathon, start w
      realtime backend     frontend & design     data import       demo & docs      one git worktree each
        on astra              on fable            on sonnet          on neon
            └───────────────────┴─────────┬─────────┴──────────────────┘
-  check ► open it in a browser ► orchestrator's edge-case tests ► its review ► merge ◄── sent back with feedback if it fails
+               check ► open it in a browser ► merge, and others build on it
+                                         │
+          orchestrator's edge-case tests ► its review ► approved ◄── sent back with feedback if it fails
                                          │
                   test and review the whole ──► your branch ──► push (only what was approved)
 ```
@@ -122,6 +125,27 @@ bold one and a simple one. That usually takes a few minutes. They stand next to 
 
 A sketch is one page with made-up contents. Nothing in your project changes until you have one built.
 
+### Race for the first version
+
+Type your idea and press **Race**, and nobody waits for a plan. Two or three models each build the whole first version at the same time, in a way
+of their own: a natural one, a bold one and a simple one. They grow next to each other, running, and you can open any of them and try it out while it's being built.
+
+![Three versions of the whole product side by side, each by another model. One is ready, two are still being built, and under each is a button to take it](assets/race.png)
+
+- **Take this one** whenever you like, even if it isn't finished yet. The others stop. The team tests and checks the one you took like any other
+  work, goes on from there, and brings over what the others did better.
+- **Say something** in the chat while they build, and all of them hear it.
+- **None of these?** Say what you miss, and you get new ones.
+- **You don't have to be there.** Once all of them are ready, you have ten minutes to pick one. Then the orchestrator does. **I need longer** stops the clock.
+- **One builder** is the quickest way to something small: it builds the whole thing in one go, and the team goes on from there.
+
+It works from a sketch too (**Race to build it**), and for the next version of something that exists already. Until you take one, three builders use about three times
+as much of your plans as one. What they made is kept on branches. In a terminal it's `agentos run --race "a habit tracker"`, and you can say how many, or who:
+
+```bash
+agentos run --race "opus, astra" "a habit tracker with streaks"
+```
+
 ### Watch it grow
 
 Press **Product**. From the first piece that opens in a browser, what is merged runs in the middle of the window, and after every merge the newest
@@ -147,7 +171,7 @@ date". An agent gets that with everything it needs: what you pointed at, where i
 - **It doesn't wait for the plan.** While the team is busy, whoever built that part does it if they are free, or someone joins just for that.
   After a run, no plan is needed at all. It's tested and checked like everything else, only in one go, so it usually takes minutes.
 - **Show me 3 ways** is for when you don't know what would be better. Three models do it, each in its own way, and you try them out in place. Only the
-  one you take is tested and merged, also with a change if you say one.
+  one you take is tested and merged, also with a change if you say one. If you don't pick one within ten minutes, the orchestrator does.
 - **A number** marks the place until it's done.
 
 ![Three ways to do the same thing, by three models, each running in place, with a button under each to take it](assets/ways.png)
@@ -546,6 +570,9 @@ use up all of your time and money. If nobody on the team has the skill, it can h
 
 ### Who does what, and when
 
+- **Nobody waits in line.** Finished work goes into the product as soon as it passes its own check and opens in a browser, and whoever needs it starts
+  right then. Its tests and the review run meanwhile. What they find is put right on top, and what is never approved comes out again. The checks of the
+  whole start as soon as everything is in. `merge = "checked"` under `[run]` has everything approved before it goes in, which takes longer.
 - **The longest chain goes first.** The orchestrator estimates each task, and whatever the most work is waiting for starts
   first. Those tasks are underlined at the bottom of the window: they decide when everything is done.
 - **Nobody sits idle.** Someone with nothing left to do takes a waiting task from a busy teammate, unless it could touch files that
@@ -693,8 +720,8 @@ Use `agentos panes`. To always have them, set `panes = true` under `[run]`.
 The panes only watch, so you can close them freely. To talk to the team, type where you started the run. For a single
 agent without a multiplexer, use `agentos watch NAME`.
 
-Useful flags for `run`: `--time 3h` scopes the plan to fit and wraps up when time runs out, `--yes` skips plan approval,
-`-v` prints everything the agents do.
+Useful flags for `run`: `--time 3h` scopes the plan to fit and wraps up when time runs out, `--race` has several models [build the whole first
+version](#race-for-the-first-version) at once, `--yes` skips plan approval, `-v` prints everything the agents do.
 
 **Tips.** Put real detail in the brief: must-have features, stack, design taste. What the event asks for goes [here](#at-a-hackathon), once. Put API keys in `.env`
 before starting; every agent gets a copy and it is never committed. Commit your own changes first, because agents start
@@ -707,15 +734,20 @@ from your last commit.
   it down with its other decisions, so nobody sees it differently later.
 - **Agents go over their work once more** before anyone else looks at it, unless it was easy. They still have everything in mind, so that's quick,
   and it finds what was forgotten. `self_review = "always"` or `"off"` changes that.
+- **Every task passes two gates.** To get into the product, its own check has to pass together with everyone else's work, and it has to open in a
+  browser. To get into your branch, the orchestrator's tests have to pass too, and its review has to approve it. In between, others can build on it
+  already, and corrections are put on top. **Versions** shows which of them are still being tested.
+- **What is never approved comes out again**, and stays on a branch of its own. If others have built on it by then, the last review decides what
+  becomes of it. A run that ends with something in it that wasn't approved doesn't land by itself.
 - **Every task** gets edge-case tests written by the orchestrator, from what was asked for and not just from what was
-  built. It tries them out while it writes them. Code without tests is never merged, and a failing test can't be overruled by a good
+  built. It tries them out while it writes them. Code without tests never lands, and a failing test can't be overruled by a good
   review. The agents can't change these tests: the originals are put back before every run. They are committed with the work, so you keep them.
 - **It's opened in a browser** that nobody sees, on a computer and on a phone, before it's merged. Work that stops the product from opening, leaves it
   empty or adds errors goes straight back with what went wrong, and so does work after which it no longer fits a phone. The orchestrator gets the
   pictures for its review, and a "before" and "after" to compare. It needs Chrome or Edge. `browser = "off"` under `[checks]` switches it off.
-- **Tasks line up to be merged.** Whoever is first gets everyone else's finished work, and its checks run again on exactly that. So
-  work that only breaks together with someone else's never gets in, and every version of the project was tested as it is.
-- **What works has to keep working.** Once the project's own check and its linters pass, work that breaks them is sent back.
+- **Tasks line up to be merged.** Each one gets everyone else's finished work first, and what has been checked by then is checked again on exactly that.
+  So work that only breaks together with someone else's is found right there.
+- **What works has to keep working.** Once the project's own check and its linters pass, work that breaks them isn't merged but sent back.
 - **Pieces built side by side** get tests of how they work together, and every task's tests run again on the merged result, in a
   fresh checkout with nothing left over from earlier work (and in a container, if you have Docker or Podman).
 - **Dependencies are looked up** at [osv.dev](https://osv.dev) by their exact version in the lock file (npm, yarn, pnpm, Python, Rust, Go, Ruby, PHP).
@@ -733,7 +765,7 @@ from your last commit.
   as your own commits, is tested and reviewed first, which takes a few minutes. If it isn't approved, the push is blocked
   and you're told why.
 - **Every result is tied to a commit.** `agentos checks` lists each check and test with the exact commit it ran on.
-- **If the orchestrator can't answer**, work waits for it or its fallback. Nothing is merged without it.
+- **If the orchestrator can't answer**, work waits for it or its fallback. Nothing lands without it.
 
 It's still a model's judgement plus the tests it thought of, so look at the result yourself too. The hook can't be made
 absolute: `git push --no-verify` skips it when you're at the deadline, and pushes made outside this clone don't see it.
@@ -748,7 +780,7 @@ Set `check_pushes = false` to turn it off.
   how it was resolved and decide whether it's merged. The others work on meanwhile. With `--yes` or `conflicts = "auto"` you aren't asked.
 - **The project took a wrong turn:** press **Versions** and go back to one from before. What came after is kept on a branch, unfinished
   work comes along, and the orchestrator plans again what's still needed. It can also decide to go back by itself.
-- **A task still fails:** whatever depends on it is held, the partial work stays on a branch, and the orchestrator plans a follow-up.
+- **A task still fails:** whatever depends on it is held, the partial work stays on a branch and comes out of the product, and the orchestrator plans a follow-up.
 - **The orchestrator's own test or check command is wrong:** it corrects it and runs it again, and the agent isn't blamed. That goes for every test it
   has written, also for those of earlier work that a follow-up shows to be wrong.
 - **AgentOS or the computer crashes:** start `agentos` again in the project, and it picks the run up where it was. `--fresh` starts
@@ -784,8 +816,10 @@ answer_minutes = 5                    # how long the timer runs when one asks fo
 max_agents = 8                        # the most the orchestrator may hire
 only = ["astra", "opus", "sonnet"]    # nobody else gets work
 max_handovers = 4                     # fresh starts for a task that keeps failing
+merge = "checked"                     # test and approve everything before it goes into the product. "early" is faster, and the default
 approve = "all"                       # show me every task before it's merged
 conflicts = "auto"                    # don't ask me about resolved merge conflicts
+pick_minutes = 0                      # never pick a version or a way for me. 10 unless you change it
 spend = "low"                         # the cheapest model that can do each task. Or "balanced", "best"
 live = false                          # don't run the product in the window while it's being built
 
@@ -830,6 +864,9 @@ Every task costs at least three model calls (build, write tests, review), and on
 QA adds a call, and a second reviewer adds one each time a task is reviewed. To spend less, set `spend = "low"`, lead with a cheaper model (`-o sonnet`), [rule out](#your-team-your-call) expensive ones, or lower `max_agents`. `max_cost_usd` stops new tasks past a limit,
 but it only counts what the CLIs report in dollars: Claude, Grok and opencode do, Codex, Gemini and Antigravity don't.
 
+A [race](#race-for-the-first-version) takes one long call for each version and one that plans what comes next, and one more if the orchestrator has to pick for you. The version that's taken is then tested
+and reviewed like any task.
+
 A [sketch](#see-it-before-its-built) takes one call, one more if it opens with errors, and one for each change. What you [point at](#point-at-it) takes two: one to change it, and one to test and
 check it. Three ways take four.
 
@@ -852,6 +889,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `product.js` | the Product side of the window |
 | `pins.py` | what you point at becomes a task, and several ways to do it |
 | `sketch.py` | clickable sketches of an idea |
+| `race.py` | several models each build the whole first version, and the team goes on from one of them |
 | `eyes.py`, `sight.py` | opening every result in a browser, the pictures, and what goes back because of it |
 | `talks.py` | conversations between agents |
 | `app.py`, `home.html` | the desktop app: icon, window, start screen |
@@ -883,7 +921,7 @@ Tests use fake CLIs that speak each vendor's real output format, so they are fre
 | `rehearse.py`, `viewer.py` | going through the demo, in a real browser |
 | `booth.py`, `event.js` | the Hackathon tab |
 | `qr.py` | QR codes |
-| `mainline.py` | the merge queue, resolved conflicts, going back to an earlier version |
+| `mainline.py` | the merge queue, resolved conflicts, what comes out again, going back to an earlier version |
 | `audit.py` | vulnerable dependencies and test coverage |
 | `memory.py` | what is remembered between runs |
 | `gate.py` | the check before a push |

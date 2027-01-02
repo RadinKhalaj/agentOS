@@ -500,12 +500,6 @@ async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dic
     group = system.Group(proc.pid, notes)
     err: list[str] = []
 
-    async def exited() -> int:
-        # Not proc.wait(): on Python 3.11 that also waits for our pipes, which a leftover child can hold open.
-        while proc.returncode is None:
-            await asyncio.sleep(0.05)
-        return proc.returncode
-
     async def ended() -> None:
         """Let all of it end by itself, for some seconds: a dev server tidies up first, and the next one in the same folder is refused if this one couldn't."""
         group.ask()
@@ -539,10 +533,11 @@ async def _spawn(argv, cwd, stdin: str | None, on_line, timeout: float, env: dic
 
     tasks = [asyncio.create_task(c) for c in (pump(proc.stdout, on_line), pump(proc.stderr, keep_err), feed())]
     try:
-        try:
-            code = await asyncio.wait_for(exited(), timeout)
-        except asyncio.TimeoutError:
-            code = None
+        until = time.monotonic() + timeout
+        while proc.returncode is None and time.monotonic() < until:  # not proc.wait(): on Python 3.11 that also waits for our pipes, which a leftover child can hold open
+            await asyncio.sleep(0.05)
+        code = proc.returncode
+        if code is None:
             group.ask()
         # Normally the pipes close with the process; a leftover child can hold them open.
         await asyncio.wait(tasks, timeout=2)

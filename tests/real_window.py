@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         if found := [w for w in line.split() if w.startswith("http://127.0.0.1")]:
             url = found[0]
             break
-    code = subprocess.run(["node", str(HERE / "real_window.mjs"), engine, url, str(Path(tmp) / "known"), str(shots)], timeout=300).returncode if url else 1
+    code = subprocess.run(["node", str(HERE / "real_window.mjs"), engine, url, str(Path(tmp) / "known"), str(shots)], timeout=600).returncode if url else 1
     run.terminate()
     if code:
         print("", "The run said:", *said, run.communicate(timeout=30)[0], sep="\n")

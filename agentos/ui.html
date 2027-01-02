@@ -99,7 +99,7 @@ dialog label { display: block; margin-top: 12px; font-weight: 600; } dialog .row
 .stop::after { content: ""; position: absolute; left: 0; top: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); border: 2px solid var(--line); }
 .stop.good::before { background: var(--good); } .stop.good::after { background: var(--good); border-color: var(--good); }
 .stop.work::after { border-color: var(--work); background: var(--work); } .stop.check::after { border-color: var(--check); background: var(--check); }
-.stop.merge::after { border-color: var(--good); } .stop.bad::after { border-color: var(--bad); background: var(--bad); }
+.stop.in::before { background: var(--good); } .stop.merge::after { border-color: var(--good); } .stop.bad::after { border-color: var(--bad); background: var(--bad); }
 .stop b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; }
 .stop i { display: block; font-style: normal; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .stop:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .stop.crit b { border-bottom: 2px solid var(--work); padding-bottom: 1px; } .stop.end { flex: 0 0 auto; padding-right: 0; cursor: default; } .stop.end::before { width: 14px; } .stop.end::after { border-radius: 3px; }
@@ -175,6 +175,7 @@ button.tick:hover { color: var(--ink); }
 #tree { position: relative; } #tree svg { position: absolute; left: 0; top: 0; } #tree path { fill: none; stroke: var(--line); stroke-width: 2; } #tree path.own { stroke: var(--soft); } #tree path.busy { stroke: var(--work); stroke-dasharray: 4 4; }
 #tree circle { fill: var(--panel); stroke: var(--soft); stroke-width: 2.4; } #tree circle.good { fill: var(--good); stroke: var(--good); } #tree circle.busy { stroke: var(--work); } #tree circle.warn { stroke: var(--work); } #tree circle.gone { stroke: var(--line); } #tree circle.base { fill: var(--ink); stroke: var(--ink); }
 .ver { height: 56px; display: flex; align-items: center; gap: 12px; } .ver > div { flex: 1; min-width: 0; } .ver b, .ver i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ver b { font-weight: 600; } .ver i { font-style: normal; font-size: 12.5px; color: var(--soft); } .ver code { font: 12px var(--mono); color: var(--soft); } .ver .btn { flex: none; padding: 4px 10px; font-size: 13px; }
+@media (max-width: 559px) { .ver:has(.btn) { height: 86px; flex-wrap: wrap; align-content: center; gap: 4px 12px; } .ver:has(.btn) > div { flex: 1 0 calc(100% - 86px); } .ver > .was { order: 1; } .ver > .btn { order: 2; } .ver code { display: none; } }
 .was { flex: none; width: 74px; height: 46px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: none; color: var(--soft); font-size: 12px; } button.was { box-shadow: 0 0 0 1px var(--line); background: var(--raise); } button.was:hover { box-shadow: 0 0 0 2px var(--check); } .was img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .ver.gone b { text-decoration: line-through; color: var(--soft); }
 #alarm { grid-column: 1 / -1; order: -1; padding: 8px 18px; background: var(--bad); color: var(--onbad); font-weight: 600; }
@@ -232,7 +233,7 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <section id="talk" aria-label="Conversation with the orchestrator">
   <div id="allbar" hidden>All messages <select id="only" aria-label="Whose messages"></select></div>
   <div id="feed" role="log"></div><div id="mail" role="log" hidden></div><div id="busy" hidden></div><div id="asks" aria-live="polite"></div>
-  <form id="say"><div id="clips" class="clips" aria-live="polite"></div><div class="box"><button type="button" id="clip" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.6 8.6a5.6 5.6 0 0 1-7.9-7.9l8.9-8.9a3.7 3.7 0 0 1 5.3 5.3l-8.9 8.9a1.9 1.9 0 0 1-2.7-2.7l8-8"/></svg></button><input type="file" id="pick" multiple hidden><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button type="button" class="btn" id="sketch" title="A few models each make a clickable sketch of it. You pick the one the team builds" hidden>Sketch it first</button><button class="btn go" id="send">Send</button></div>
+  <form id="say"><div id="clips" class="clips" aria-live="polite"></div><div class="box"><button type="button" id="clip" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.6 8.6a5.6 5.6 0 0 1-7.9-7.9l8.9-8.9a3.7 3.7 0 0 1 5.3 5.3l-8.9 8.9a1.9 1.9 0 0 1-2.7-2.7l8-8"/></svg></button><input type="file" id="pick" multiple hidden><textarea id="text" rows="1" aria-label="Message the orchestrator"></textarea><button type="button" class="btn" id="sketch" title="A few models each make a clickable sketch of it. You pick the one the team builds" hidden>Sketch it first</button><button type="button" class="btn" id="race" title="Several models each build the whole first version at once. You watch, and take the one you like" aria-haspopup="dialog" hidden>Race</button><button class="btn go" id="send">Send</button></div>
     <small><span id="hint"></span><select id="from" aria-label="Who replies" hidden></select><select id="leads" aria-label="Who orchestrates" hidden></select><select id="leadeffort" aria-label="How hard the first orchestrator thinks" hidden></select><button type="button" id="headsopen" aria-haspopup="dialog" title="How many orchestrators, and who leads the others" hidden></button><select id="size" aria-label="Team size" hidden><option value="0">any team size</option></select><button type="button" id="use" aria-haspopup="dialog" title="Which agents may be used" hidden></button><select id="crews" aria-label="Start with a saved team" hidden></select><button type="button" id="all" aria-pressed="false">Show all messages</button></small></form>
 </section>
 <dialog id="sharing" aria-labelledby="sharetitle"><h2 id="sharetitle">Work on this together</h2>
@@ -259,10 +260,12 @@ body:has(#alarm:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
 <dialog id="versions" aria-labelledby="vertitle"><div class="top"><h2 id="vertitle">Versions</h2><button class="btn" id="verdone">Close</button></div><p id="verabout"></p><div id="tree"></div></dialog>
 <dialog id="using" aria-labelledby="usingtitle"><form method="dialog"><h2 id="usingtitle">Agents that may be used</h2><p>Only these get work: as team members, stand-ins, second reviewers and testers. <span id="usehard">Effort is how hard one thinks. More takes longer and costs more. </span>It stays like this for this project, and you can change it at any time.</p>
   <label id="useforbox" hidden>For<select id="usefor"></select></label><div id="uselist"></div><p id="usenote" role="alert"></p><div class="acts"><button class="btn go" id="usesave">Save</button><button class="btn" type="button" id="useall">Tick all</button><button class="btn last" id="usecancel">Cancel</button></div></form></dialog>
-<dialog id="heads" aria-labelledby="headstitle"><form method="dialog"><h2 id="headstitle">Orchestrators</h2><fieldset id="howmany"></fieldset><p id="headssay"></p>
+<dialog id="heads" aria-labelledby="headstitle"><form method="dialog"><h2 id="headstitle">Orchestrators</h2><fieldset id="howmany" class="howmany"></fieldset><p id="headssay"></p>
   <div id="headbox"><label for="headwho">Who leads the others</label><select id="headwho"></select><p id="headsays"></p></div>
   <div id="headrows"></div><button class="btn" type="button" id="headadd"></button>
   <p id="headsnote" role="alert"></p><div class="acts"><button class="btn go" id="headsave">Save</button><button class="btn last">Cancel</button></div></form></dialog>
+<dialog id="racing" aria-labelledby="racehead"><form method="dialog"><h2 id="racehead">Race for the first version</h2><p id="racesays"></p><fieldset id="racemany" class="howmany"></fieldset><div id="raceon"></div><p id="racenote"></p>
+  <div class="acts"><button class="btn go" id="racego">Start the race</button><button class="btn last" formnovalidate>Cancel</button></div></form></dialog>
 <dialog id="assign" aria-labelledby="assignhead"><h2 id="assignhead"></h2><p id="assignsays"></p><div class="acts" id="assignacts"></div></dialog>
 <dialog id="note" aria-labelledby="notetext"><p id="notetext"></p><form method="dialog" class="acts"><button class="btn last">OK</button></form></dialog>
 <script src="board.js"></script>
@@ -276,7 +279,8 @@ const kept = (where, name, value) => { try { const s = window[where + "Storage"]
 let token = kept("session", "agentos-key:" + invite) || invite
 const TONE = { running: "work", verifying: "check", testing: "check", reviewing: "check", deciding: "work", merging: "merge", done: "good", failed: "bad", blocked: "bad", cancelled: "bad" }
 const DOING = { running: "building", verifying: "in check", testing: "in testing", reviewing: "in review", deciding: "needs you", merging: "merging" }
-const doing = t => t.status === "merging" && S.queue?.indexOf(t.id) > 0 ? "in line to merge" : t.status === "pending" && hoped().some(m => m.id === t.owner) ? "waits for a yes" : DOING[t.status]
+const isIn = t => t.status === "done" || !!t.sha  // its work is in the product. That can be before it's tested and approved
+const doing = t => t.status === "merging" && S.queue?.indexOf(t.id) > 0 ? "in line to merge" : t.status === "pending" && hoped().some(m => m.id === t.owner) ? "waits for a yes" : t.sha && t.status === "running" ? "improving" : DOING[t.status]
 const SAYS = { idle: "ready", planning: "planning", approval: "plan ready", running: "running", done: "finished", partial: "finished with gaps", failed: "failed", stopped: "stopped", answered: "answered" }
 let S = null, live = false, lobby = null, events = [], look = null, openTask = "", connected = false, drawn = "", fed = 0, logged = 0, sentBack = {}, waiting = false, asked = [], greeted = false, mailed = 0, role = "", host = "The host", here = [], share = null, can = [], lends = false, home = "", app = "", repo = "", leaving = false, skew = 0, due = null, me = kept("local", "agentos-name") || ""
 
@@ -303,6 +307,8 @@ const name = id => isLead(id) ? titled(id) : id === "all" ? "all orchestrators" 
 const mine = by => role === "host" ? !by : by === me
 const person = by => mine(by) ? "You" : by || host
 const active = t => t.status in DOING
+const atWork = list => list.find(t => t.status === "running") || list.find(active)  // what somebody is busy with, rather than what others are still testing
+const aside = t => active(t) && !!t.from && !(t.sha && ["testing", "reviewing"].includes(t.status))  // there is something of it that isn't in the product yet
 const undone = t => t.status === "cancelled" && t.error.startsWith("undone"), shade = t => undone(t) ? "" : TONE[t.status] || ""
 // Agents only ever talk and use tools. Everything else, and all testing and reviewing, is the orchestrator.
 const by = e => ["text", "tool", "out"].includes(e.kind) && !e.lead && task(e.task)?.owner || seat(heads().includes(e.boss) ? e.boss : LEAD)
@@ -331,7 +337,7 @@ function rail() {
   const stop = t => {
     if (t.way && !t.way.picked) return prodStop(t)
     const tests = t.tests?.paths.length ? `, ${t.tests.cases.length} test${t.tests.cases.length === 1 ? "" : "s"}` : ""
-    const b = el("button", "stop " + shade(t), el("b", "", t.title), el("i", "", (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
+    const b = el("button", "stop " + shade(t) + (isIn(t) ? " in" : ""), el("b", "", t.title), el("i", "", state(t) + tests + (t.revisions ? `, sent back ${t.revisions}×` : "")))
     if (!S.ended && S.critical?.length > 1 && S.critical.includes(t.id)) { b.classList.add("crit"); b.title = "On the longest chain of work that depends on each other, so it decides when everything is done" }
     const i = b.lastChild; i.title = i.textContent; b.onclick = () => openOne(t.owner, t.id); return b
   }
@@ -363,8 +369,8 @@ function closer() {
   $("introduce").hidden = !m || m.gone || !canTalk(); $("askabout").hidden = !m || !live || S.status === "idle"
   const fold = (title, note, tone, isOpen, ...kids) => { const d = el("details", tone, el("summary", "", title + " ", el("i", "", note)), ...kids); d.open = isOpen; return d }
   const p = text => text && el("p", "", text)
-  const about = t => fold(t.title, (t.status === "done" ? "merged" : undone(t) ? "undone" : doing(t) || t.status), shade(t), t.id === openTask || opened.has(t.title),
-    p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.difficulty && t.difficulty !== "normal" ? `The orchestrator thinks this is ${t.difficulty}.` : ""), holdBox(t), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
+  const about = t => fold(t.title, state(t), shade(t), t.id === openTask || opened.has(t.title),
+    p(t.error && t.status !== "done" ? t.error + (t.kept_branch ? `\nIts work is kept on ${t.kept_branch}` : "") : ""), p(t.stays && t.status !== "done" ? `It was never approved, but it stays in the product, because ${t.stays}.` : ""), p(t.difficulty && t.difficulty !== "normal" ? `The orchestrator thinks this is ${t.difficulty}.` : ""), holdBox(t), p(t.prompt), ...proof(t), p(t.note && "Handoff note: " + t.note))
   const proof = t => !t.tests ? [] : !t.tests.paths.length ? [p("No tests: " + t.tests.reason)] : [el("p", "", `The orchestrator's tests, ${t.tests.passed == null ? "not run yet" : t.tests.passed ? "all passing" : "failing"}:`), el("ul", "", ...t.tests.cases.map(c => el("li", "", el("b", "", c.name), ": " + c.checks)))]
   const opened = new Set([...$("more").querySelectorAll("details[open]")].map(d => d.dataset.key)), scroll = $("more").scrollTop
   const kids = adding ? [] : m ? [m.instructions && !able && fold("Its brief", "", "", opened.has("Its brief"), p(m.instructions)), ...S.tasks.filter(t => t.owner === m.id).map(about)]
@@ -475,7 +481,7 @@ const follow = () => { for (const id of ["feed", "mail"]) $(id).scrollTop = $(id
 function contest() { const b = el("button", "btn contest", "At a hackathon? Set it up first"); b.onclick = () => boardOpen("hackathon"); return el("div", "", b) }
 function says(t, text) {
   text = line(text); if (!t) return text[0].toUpperCase() + text.slice(1)
-  return t.title + (/^(started|merged): /.test(text) ? " " + text.split(":")[0] : ": " + text)
+  return t.title + (/^(started|merged|goes on): /.test(text) ? " " + text.split(":")[0] : ": " + text)
 }
 function feed() {
   const box = $("feed"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, add = []
@@ -516,20 +522,20 @@ const wish = a => a ? `The ${called(a.boss)} asks for this agent${a.why ? ": " +
 const timed = () => S && !S.ended ? (S.asks || []).filter(a => a.until).sort((a, b) => a.until - b.until) : []
 const leftFor = a => a.until - clock()
 /** Whose turn it is since your time was up. Nobody's as long as it's yours. */
-const passed = a => a.turn || (a.until && leftFor(a) <= 0 ? a.then : "")
+const passed = a => a.turn || (a.until && leftFor(a) <= 0 ? a.then || chair() : "")
 const ticking = a => leftFor(a) < 3600 ? clock_(Math.ceil(leftFor(a))) : span(leftFor(a))
 const hurry = a => passed(a) ? " passed" : leftFor(a) <= 30 ? " soon" : ""
 let handed = ""
 /** Everything that counts down: on top of the question, on the agent in the picture, on top of the window and in the title of its tab. */
 function timers() {
   const mine = toDecide(), first = timed().find(a => mine.includes(a)), top = $("yours"), whose = timed().map(a => a.id + passed(a)).join()
-  for (const a of (S.asks || []).filter(a => a.member)) {
-    const who = passed(a), e = [...$("asks").children].find(d => d.dataset.id === a.id)?.querySelector(".left"), tag = seatOf(a.member)?.querySelector(".timer")
+  for (const a of (S.asks || []).filter(a => a.member || a.kind === "ways")) {
+    const who = passed(a), e = [...$("asks").children].find(d => d.dataset.id === a.id)?.querySelector(".left"), tag = a.member && seatOf(a.member)?.querySelector(".timer"), pick = !a.member
     if (e) e.hidden = !a.until; if (!a.until) { if (tag) set(tag, ""); continue }
-    if (e) { e.className = "left" + hurry(a); set(e.children[0], who ? "" : ticking(a)); set(e.children[1], who ? `The ${called(who)} is deciding now. If you're quicker, your answer counts.` : `to answer. Then the ${called(a.then)} decides.`); e.children[2].style.width = who ? "100%" : `${100 * leftFor(a) / a.minutes / 60}%` }
+    if (e) { e.className = "left" + hurry(a); set(e.children[0], who ? "" : ticking(a)); set(e.children[1], who ? `The ${called(who)} is ${pick ? "picking one" : "deciding"} now. If you're quicker, ${pick ? "that" : "your answer"} counts.` : pick ? `to pick one. Then the ${called(chair())} does.` : `to answer. Then the ${called(a.then)} decides.`); e.children[2].style.width = who ? "100%" : `${100 * leftFor(a) / a.minutes / 60}%` }
     if (tag) { tag.className = "timer" + hurry(a); set(tag, who ? "" : ticking(a)) }
   }
-  top.hidden = !first; if (first) { top.className = hurry(first).trim(); set(top.children[0], passed(first) ? "" : ticking(first)); set(top.children[1], passed(first) ? `The ${called(passed(first))} is deciding` : "to answer"); top.title = `The ${called(first.boss)} asks for another agent. Go to the question` }
+  top.hidden = !first; if (first) { top.className = hurry(first).trim(); set(top.children[0], passed(first) ? "" : ticking(first)); set(top.children[1], passed(first) ? `The ${called(passed(first))} is deciding` : first.member ? "to answer" : "to pick one"); top.title = (first.member ? `The ${called(first.boss)} asks for another agent` : "There are several to pick from") + ". Go to the question" }
   const says = (first && !passed(first) ? ticking(first) + " " : "") + (S.status === "approval" || mine.length ? "Your call: " : S.status === "done" ? "Done: " : "") + (S.goal ? line(runName(), 60) : "AgentOS"); if (document.title !== says) document.title = says
   if (handed !== whose) { handed = whose; stage() }  // it's somebody else's turn, which the cards show too
   makeRoom()
@@ -556,7 +562,7 @@ function another(a) {
   return el("div", "another", left, el("b", "", `The ${called(a.boss)} asks for another agent`), el("div", "whom", el("b", "", m.role), on, hard), a.why && el("p", "", a.why), work, word, el("div", "acts", yes, no, el("small", "", "Everything else goes on meanwhile.")))
 }
 function asks() {
-  const box = $("asks"), list = toDecide(), key = list.map(a => a.id + (a.kind === "ways" ? S.tasks.map(t => t.way?.group === a.group ? +t.way.ready + t.status : "").join("") : "")).join()
+  const box = $("asks"), list = toDecide(), key = list.map(a => a.id + (a.kind === "ways" ? S.tasks.map(t => t.way?.group === a.group ? +t.way.ready + t.status : "").join("") + !!a.until + a.turn : "")).join()
   document.body.classList.toggle("asking", list.length > 0)
   if (box.dataset.for !== key) questions(box, list, key)  // only then, or it would undo what's being typed
 }
@@ -580,20 +586,31 @@ function questions(box, list, key) {
 /* ---- the project's versions ---- */
 const ROW = 56, LANE = 18
 /** Can the project go back to this version? */
-const mayUndo = c => live && connected && may("approve") && S.status === "running" && !c.undone && c !== S.commits.findLast(x => !x.undone)
+const mayUndo = c => live && connected && may("approve") && S.status === "running" && !c.undone && c.sha !== editions().findLast(x => !x.undone)?.sha
+/** The versions, oldest first. Tests that came in after the work they are for don't make another product of it, so what they say about it counts for the one before. */
+function editions() {
+  const out = [], is = {}
+  for (const c of S.commits || []) {
+    const parent = is[c.parent] || c.parent; if (c.what !== "tests") { const { open, ...v } = c; out.push({ ...v, unsure: !!open, parent, from: is[c.from] || c.from }); continue }
+    const last = out.find(x => x.sha === parent); is[c.sha] = parent; if (!last || c.undone) continue
+    last.whole ||= c.whole; if (c.good && last.good === null) { last.good = true; last.unsure = false }
+  }
+  return out
+}
 /** It asks once more, because it undoes what came after. */
 function goBack(c, then) { const b = el("button", "btn", "Go back to this"); b.onclick = () => { if (b.dataset.sure) { post("rollback", c.sha); then() } else { b.dataset.sure = 1; set(b, "Undo what came after?"); setTimeout(() => { delete b.dataset.sure; set(b, "Go back to this") }, 5000) } }; return b }
 function openVersions() { $("tree").dataset.for = ""; $("versions").showModal(); versions() }
 function versions() {
-  const all = S.commits || []; $("history").hidden = !all.length && !S.tasks.some(active)
+  const all = editions(); $("history").hidden = !all.length && !S.tasks.some(active)
   if (!$("versions").open) return
-  const open_ = S.tasks.filter(t => active(t) && t.from), able = live && connected && may("approve") && S.status === "running"
+  const open_ = S.tasks.filter(aside), able = live && connected && may("approve") && S.status === "running"
   const pics = new Set(prod.d?.pictures?.map(p => p.sha)), runs = role === "host" && !!prod.d?.main?.sha, seen_ = all.some(c => runs || pics.has(c.sha))  // which of them can be looked at
-  const key = JSON.stringify([all, open_.map(t => [t.id, t.status, S.queue]), able, S.landed, S.ended, runs, all.map(c => pics.has(c.sha))]); if ($("tree").dataset.for === key) return
+  const narrow = innerWidth < 560, key = JSON.stringify([all, open_.map(t => [t.id, t.status, S.queue]), able, S.landed, S.ended, runs, all.map(c => pics.has(c.sha)), narrow]); if ($("tree").dataset.for === key) return
   $("tree").dataset.for = key
   // Newest on top: unfinished work, then each version, then where it all started.
   const rows = [...open_.map(t => ({ open: t, from: t.from, title: t.title, task: t.id })), ...all.slice().reverse(), { base: true, sha: S.base_sha, title: S.base_branch }]
-  const at = sha => { const i = rows.findIndex(r => r.sha === sha); return i < 0 ? rows.length - 1 : i }, y = i => i * ROW + ROW / 2, x = l => 9 + l * LANE
+  const back = r => r.sha && !r.base && mayUndo(r), tops = rows.reduce((t, r) => [...t, t.at(-1) + ROW + (narrow && back(r) ? 30 : 0)], [0])  // on a phone the button goes below the title
+  const at = sha => { const i = rows.findIndex(r => r.sha === sha); return i < 0 ? rows.length - 1 : i }, y = i => tops[i] + ROW / 2, x = l => 9 + l * LANE
   const s = svg("svg", { "aria-hidden": "true" }), lanes = [], dots = [], held = {}; let most = 0
   const alive = rows.map((r, i) => (r.sha && !r.undone) ? i : -1).filter(i => i >= 0)
   s.append(svg("path", { class: "own", d: `M${x(0)} ${y(alive[0])}V${y(rows.length - 1)}` }))
@@ -607,17 +624,17 @@ function versions() {
     }
     dots.push(svg("circle", { cx: x(lane), cy: y(i), r: 5.5, class: r.base ? "base" : r.open ? "busy" : r.undone ? "gone" : r.good ? "good" : r.good === null ? "" : "warn" }))
   })
-  s.append(...dots); const w = x(most) + 14; s.setAttribute("width", w); s.setAttribute("height", rows.length * ROW)
+  s.append(...dots); const w = x(most) + 14; s.setAttribute("width", w); s.setAttribute("height", tops.at(-1))
   $("tree").replaceChildren(s, ...rows.map(r => {
     const needs = task(r.task)?.depends_on.map(d => task(d)?.title || d).join(", ")
-    const note = r.base ? S.landed || "where this run started" : r.open ? doing(r.open) : r.undone ? "undone" : r.whole ? "everything passed" : r.good ? "its checks passed" : r.good === null ? "not checked by itself" : "the project's check doesn't pass here"
+    const note = r.base ? S.landed || "where this run started" : r.open ? doing(r.open) : r.undone ? "undone" : r.whole ? "everything passed" : r.good ? "its checks passed" : r.what === "out" ? "it was never approved" : r.unsure ? S.ended ? "not approved" : "still being tested" : r.mended ? "corrected later" : r.good === null ? "not checked by itself" : "the project's check doesn't pass here"
     const d = el("div", "ver" + (r.undone ? " gone" : ""), el("div", "", el("b", "", r.title), el("i", "", r.sha && el("code", "", r.sha.slice(0, 7) + " "), note + (needs ? `, builds on ${needs}` : ""))))
     d.style.paddingLeft = w + "px"
-    if (r.sha && !r.base && mayUndo(r)) d.append(goBack(r, () => $("versions").close()))
+    if (back(r)) d.append(goBack(r, () => $("versions").close()))
     if (seen_) { const has = r.sha && !r.base && (runs || pics.has(r.sha)), b = el(has ? "button" : "span", "was", has && (pics.has(r.sha) ? prodShot(r.sha, "small") : "Look at it")); if (has) { b.title = b.ariaLabel = `Look at the product after “${r.title}”`; b.onclick = () => { $("versions").close(); prodGo("at:" + r.sha) } }; d.append(b) }
     return d
   }))
-  set($("verabout"), "Each version adds one task's work, tested on top of everything before it." + (able && all.filter(c => !c.undone).length > 1 ? " If you go back, the later work is kept on a branch and the orchestrator plans again what's still needed." : ""))
+  set($("verabout"), "Each version adds one task's work to everything before it." + (able && all.filter(c => !c.undone).length > 1 ? " If you go back, the later work is kept on a branch and the orchestrator plans again what's still needed." : ""))
 }
 
 function draw() {
@@ -629,7 +646,7 @@ function draw() {
   $("pretend").hidden = !(S.simulated || lobby?.simulated)
   const idle = S.status === "idle", listening = live && connected && may("chat") && (!S.ended || !!lobby)
   stat("status", SAYS[S.status] || S.status); for (const id of ["count", "clock", "cost"]) $(id).hidden = idle
-  stat("count", `${S.tasks.filter(t => t.status === "done").length}/${inLine().length}`, "merged")
+  stat("count", `${S.tasks.filter(isIn).length}/${inLine().length}`, "merged")
   if (S.deadline && !S.ended) stat("clock", span(S.deadline - now()), "left"); else stat("clock", span(now() - S.created), "elapsed")
   stat("cost", "$" + S.cost.toFixed(2), `reported, ${amount(S.tokens)} tokens`)
   countdown(due); $("ends").disabled = role === "watch" || $("tab-hackathon").hidden
@@ -639,9 +656,9 @@ function draw() {
   const crowd = here.filter(p => !(p.role === "host" ? role === "host" : p.name === me && p.role === role)), chips = JSON.stringify([here.length > 1, crowd])
   if ($("here").dataset.for !== chips) { $("here").dataset.for = chips; $("here").replaceChildren(...crowd.map(p => { const c = el("span", p.role, p.name); c.title = p.name + { host: " runs the session", team: " is here", watch: " is watching" }[p.role]; return c })) }
   $("stop").hidden = role !== "host" || !live || !connected || !!S.ended || !!lobby; 
-  $("text").disabled = $("send").disabled = $("clip").disabled = !listening; $("sketch").hidden = !lobby || !listening || role === "watch" || !prod.d; $("sketch").parentNode.classList.toggle("first", !$("sketch").hidden)
+  $("text").disabled = $("send").disabled = $("clip").disabled = !listening; $("sketch").hidden = !lobby || !listening || role === "watch" || !prod.d; $("race").hidden = $("sketch").hidden || !raceMay(); $("sketch").parentNode.classList.toggle("first", !$("sketch").hidden)
   $("text").placeholder = role === "watch" ? "You're watching" : !may("chat") ? `${host} hasn't given you permission to write` : !listening ? "This run is over" : idle ? "Describe what to build" : lobby ? "What should we build next?" : S.status === "approval" ? "Change the plan" : "Ask for something, or change course"
-  set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? lobby.crew.many === 1 || !lobby.crew.leads.length && !lobby.crew.many ? "Led by" : "Planned by" : running() && several() ? "Goes to" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(t => t.status === "done") ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
+  set($("hint"), role === "watch" ? "" : role === "team" && S.ended && !lobby ? `${host} can continue it` : lobby ? lobby.crew.many === 1 || !lobby.crew.leads.length && !lobby.crew.many ? "Led by" : "Planned by" : running() && several() ? "Goes to" : canAsk() ? "Reply from" : live && !S.ended ? "Goes to the orchestrator." : S.landed ? "" : S.ended && S.tasks.some(isIn) ? "Not in your branch yet. To merge it anyway: agentos land" : S.ended ? "To continue: agentos resume" : "")
   const from = $("from"), more = several(), first = more && headOf(), able = ["", ...more ? first ? ["all", ...heads().filter(i => i !== first)] : heads() : [], ...crew().map(m => m.id)], says = w => w === "all" || !w && more && !first ? "all orchestrators" : w && !isLead(w) ? name(w) : "the " + called(w || first || LEAD)
   from.hidden = !(more ? running() : canAsk()); from.setAttribute("aria-label", more ? "Who it goes to" : "Who replies")
   if (from.dataset.for !== able.map(says).join()) { const v = from.value; from.dataset.for = able.map(says).join(); from.replaceChildren(...able.map(w => new Option(says(w), w))); from.value = able.includes(v) ? v : "" }
@@ -791,14 +808,16 @@ $("crews").onchange = e => { const v = e.target.value; e.target.value = ""; if (
 $("leads").onchange = e => post("lead", e.target.value)
 $("leadeffort").onchange = e => { post("team", JSON.stringify({ op: "change", id: LEAD, effort: e.target.value })); e.target.blur() }
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit() } }
-$("sketch").onclick = () => { if ($("text").value.trim()) tellThem(true); else $("text").focus() }
+$("sketch").onclick = () => { if ($("text").value.trim()) tellThem("sketch"); else $("text").focus() }
+$("race").onclick = () => { if ($("text").value.trim() || sending.length) raceOpen(); else $("text").focus() }
+$("racego").onclick = e => { e.preventDefault(); $("racing").close(); if (entry.sketch) raceStart().then(prodDraw, err => tell(capital(err.message))); else tellThem("race") }
 $("say").onsubmit = e => { e.preventDefault(); tellThem() }
-/** What is written there, for the orchestrator. Or to see it as `sketches` first. */
-const tellThem = async sketches => { const text = $("text").value.trim(), going = [...sending]; if (!text && !going.length || $("send").disabled) return
+/** What is written there, for the orchestrator. Or to see it as a "sketch" first, or to have it built by several at once in a "race". */
+const tellThem = async as => { const text = $("text").value.trim(), going = [...sending]; if (!text && !going.length || $("send").disabled) return
   const to = $("from").hidden ? "" : $("from").value
   $("send").disabled = true
   try { await Promise.all(going.map(f => f.done)); const files = going.filter(f => sending.includes(f)).map(f => f.name); if (!text && !files.length) return
-    if (sketches) { await prodSketch(text, files); sending = sending.filter(f => !going.includes(f)); tray(); $("text").value = ""; return }
+    if (as) { await (as === "race" ? raceStart(text, files) : prodSketch(text, files)); sending = sending.filter(f => !going.includes(f)); tray(); $("text").value = ""; return }
     await api("/api/message", { text: to ? `@${to}: ${text || "Look at the attached files."}` : text, files }); sending = sending.filter(f => !going.includes(f)); tray(); follow(); $("text").value = ""; if (!several() || !isLead($("from").value) && $("from").value !== "all") $("from").value = ""; waiting = true } catch (err) { tell("Not sent: " + err.message) } finally { $("send").disabled = false; draw() } }
 
 /* ---- attaching files ---- */
@@ -847,7 +866,7 @@ addEventListener("dragenter", e => { if (dragged(e)) { over++; document.body.cla
 addEventListener("dragleave", e => { if (dragged(e) && --over <= 0) { over = 0; document.body.classList.remove("drop") } })
 addEventListener("dragover", e => { if (dragged(e)) e.preventDefault() })
 addEventListener("drop", e => { if (dragged(e)) { e.preventDefault(); over = 0; document.body.classList.remove("drop"); attach([...e.dataTransfer.files]) } })
-addEventListener("resize", () => S && stage())
+addEventListener("resize", () => { if (S) { stage(); versions() } })
 // The link only lets us in. What we get for it is a key of our own.
 const enter = async () => {
   for (let in_ = false; !in_;) try { const d = await api("/api/join", { name: me }); token = d.token; me = d.name; kept("session", "agentos-key:" + invite, token); in_ = true } catch (e) { if (e.status < 500) break; nobody(); await later(1500) }

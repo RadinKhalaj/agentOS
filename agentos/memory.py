@@ -64,7 +64,7 @@ def account(s: dict, said=(), files=None) -> dict:
     return {"id": s["id"], "t": time.time(), "goal": s["goal"][:3000], "result": s["result"][:2500] or s.get("error", "")[:600], "status": s["status"], "landed": bool(s["landed"]),
             "said": [str(x)[:700] for x in said][-12:], "rules": ((s.get("plan") or {}).get("conventions") or "")[:3000],
             "built": [{"title": t["title"][:120], "by": role.get(t["owner"], ""), "files": [*(files or {}).get(t["id"], t["files"])][:12], "note": short(t["note"], 800)} for t in s["tasks"] if t["status"] == "done"],
-            "left": [{"title": t["title"][:120], "why": short(t["error"], 200)} for t in s["tasks"] if t["status"] != "done"][:12],
+            "left": [{"title": t["title"][:120], "why": ("It's in the project, but was never approved. " if t.get("sha") else "") + short(t["error"], 200)} for t in s["tasks"] if t["status"] != "done"][:12],
             "team": [{"role": m["role"], "agent": m["agent"], "leads": [n for i in m.get("leads") or () if (n := part.get(i))]} for m in s["team"] if not m.get("gone")]}
 
 

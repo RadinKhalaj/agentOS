@@ -7,27 +7,27 @@ const BARS = 44, BUCKET = 3  // a dial shows the last couple of minutes. Like on
 /** With whom. Where one orchestrator leads the others, they talk through it. */
 const others_ = (talk, id) => listed(talk.members.filter(i => i !== id && !(headOf() && isLead(id) && isLead(i) && ![id, i].includes(headOf()) && !direct(id).includes(i))).map(i => isLead(i) ? i === headOf() ? "the lead" : leadOf(i).area || `the ${nth(i)}` : name(i)))
 function leadDoes(id) {
-  const own = S.tasks.filter(t => bossOf(t) === id), tests = own.filter(t => ["testing", "reviewing"].includes(t.status)), many = several(), on = S.status === "running", talk = many && talks().find(k => k.members.includes(id))
-  const whole = on && S.tasks.length && S.tasks.every(t => !active(t) && t.status !== "pending"), wanted = waiting && (!asked.length || asked.includes(id)), at = own.filter(active).length, kind = tests.every(t => t.status === "testing") ? "in testing" : "in review"
-  const busy = S.status === "planning" && id === LEAD || tests.length || wanted || whole || on && !many, tone = S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" && id === LEAD ? "work" : talk ? "chat" : busy ? "check" : ""
+  const own = S.tasks.filter(t => bossOf(t) === id), tests = own.filter(t => ["testing", "reviewing"].includes(t.status)), yours = own.filter(t => t.status === "deciding").length, many = several(), on = S.status === "running", talk = many && talks().find(k => k.members.includes(id))
+  const next_ = on && S.race && !S.race.rest && S.tasks.some(t => t.race && isIn(t)), whole = on && !next_ && S.tasks.length && S.tasks.every(t => !active(t) && t.status !== "pending"), wanted = waiting && (!asked.length || asked.includes(id)), at = own.filter(active).length - yours, kind = tests.every(t => t.status === "testing") ? "in testing" : "in review"
+  const busy = S.status === "planning" && id === LEAD || tests.length || wanted || whole || on && !many, tone = S.status === "failed" ? "bad" : S.status === "done" ? "good" : S.status === "approval" && id === LEAD || on && yours && !at ? "work" : talk ? "chat" : busy ? "check" : ""
   if (!many) {
     const chat = talks().length && !S.tasks.some(active) ? new Set(talks().flatMap(k => k.members)).size : 0
-    const [big, what] = !on ? ["", SAYS[S.status]] : whole ? ["", "testing it all together"] : tests.length ? [tests.length, kind] : chat ? [chat, "talking"] : [at, "at work"]
+    const [big, what] = !on ? ["", SAYS[S.status]] : next_ ? ["", "planning what's next"] : whole ? ["", "testing it all together"] : yours && !at ? ["", "waits for you"] : tests.length ? [tests.length, kind] : chat ? [chat, "talking"] : [at, "at work"]
     return { tone, big, what }
   }
   const about = on && (S.asks || []).find(a => a.member && passed(a) === id); if (about) return { tone: "check", what: `decides about the ${name(about.member)}` }
   const quiet = id === headOf() && !crewOf(id).length ? "waiting for reports" : own.length && own.every(t => t.status === "done") ? "its part is merged" : "waiting"
   return { tone, what: { planning: id === LEAD ? "designing the team" : "waiting for the plan", approval: id === LEAD ? "plan ready" : "ready to start", idle: id === LEAD ? "makes the plan" : leadOf(id).area ? "" : $("hall").clientWidth < 640 ? "part from the plan" : "gets its part from the plan" }[S.status]
-    ?? (!on ? SAYS[S.status] : whole ? id === chair() ? "testing it all together" : "looking at its part" : talk ? `talking with ${others_(talk, id)}` : tests.length ? `${tests.length} ${kind}` : wanted ? "answering you" : at ? `${at} at work` : quiet) }
+    ?? (!on ? SAYS[S.status] : next_ && id === chair() ? "planning what's next" : whole ? id === chair() ? "testing it all together" : "looking at its part" : yours && !at ? "waits for you" : talk ? `talking with ${others_(talk, id)}` : tests.length ? `${tests.length} ${kind}` : wanted ? "answering you" : at ? `${at} at work` : quiet) }
 }
 function agentDoes(m) {
   if (m.asked) {
     const wish_ = (S.asks || []).find(a => a.member === m.id), who = wish_ && passed(wish_)
     return { tone: who ? "check" : "work", on: onModel(m, m.agent), big: "", what: who ? `${who === headOf() ? "the lead" : "the " + called(who)} decides` : toDecide().includes(wish_) ? "needs your yes" : "asked for", more: S.tasks.find(t => t.owner === m.id)?.title || "" }
   }
-  const mine = S.tasks.filter(t => t.owner === m.id), t = mine.find(active), next = mine.filter(t => t.status === "pending"), done = mine.length > 0 && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
+  const mine = S.tasks.filter(t => t.owner === m.id), t = atWork(mine), next = mine.filter(t => t.status === "pending"), done = mine.length > 0 && mine.every(t => t.status === "done"), broke = !t && !next.length && mine.some(t => shade(t) === "bad")
   const talk = talks().find(k => k.members.includes(m.id)), spoke = talk?.messages.findLast(x => x.from === m.id), s = t?.spans.at(-1), model = (t || mine.findLast(t => t.spans.length))?.agent || m.agent, a = S.agents[model]
-  const after = next.length && next[0].depends_on.map(d => task(d)).filter(d => d && d.status !== "done").map(d => d.title)
+  const after = next.length && next[0].depends_on.map(d => task(d)).filter(d => d && !isIn(d)).map(d => d.title)
   const off = a && a.state !== "ready" ? `, ${a.state}` : ""
   return { t, talk, done, says: !!spoke, on: onModel(m, model) + off, short: (model || "") + off, tone: S.before ? "" : talk ? "chat" : t ? TONE[t.status] : broke ? "bad" : done ? "good" : "", big: talk ? "" : s ? span(now() - s.start) : done ? "✓" : "",
     what: S.before ? "was there last time" : talk ? several() ? `talking with ${others_(talk, m.id)}` : "talking" : t ? doing(t) : broke ? "stuck" : done ? "merged" : next.length ? "waiting" : S.status === "idle" ? "ready" : "free",

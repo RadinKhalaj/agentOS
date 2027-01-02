@@ -94,7 +94,7 @@ class Sketches:
                     item.update(state="busy", t=time.time(), doing="", agent="")
                     self._start(s, [item], first)
         elif op == "take":
-            self._take(s, item, by)
+            self._take(s, item, by, d.get("race"))
         else:
             raise ValueError("unknown request")
         return self.view()
@@ -141,8 +141,8 @@ class Sketches:
                 system.write(tmp, json.dumps(s, indent=1))
                 system.swap_in(tmp, path)
 
-    def _take(self, s: dict, item: dict, by: str) -> None:
-        """The team builds this one: it gets the page and a picture of it."""
+    def _take(self, s: dict, item: dict, by: str, race: dict | None = None) -> None:
+        """The team builds this one: it gets the page and a picture of it. Or several build it at once, as `race` says."""
         page = self.place / s["id"] / str(item["n"]) / "index.html"
         if not item["sha"] or not page.is_file():
             raise ValueError("it isn't ready yet")
@@ -157,7 +157,8 @@ class Sketches:
             raise ValueError(str(e)) from None
         s["taken"] = item["n"]
         self._save(s)
-        send("message", files.attach(P.build_sketch(s["text"], item["title"], names[0]), [*names, *s["files"]]), by)
+        text = files.attach(P.build_sketch(s["text"], item["title"], names[0]), [*names, *s["files"]])
+        send(*(("race", json.dumps({**race, "text": text})) if race else ("message", text)), by)
 
     # ---- making them, in threads of their own ----
 

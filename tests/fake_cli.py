@@ -92,7 +92,7 @@ else:
 note = fake / "note.txt"  # what a worker says at the end, if a test wants something else
 data, text = None, note.read_text(encoding="utf-8") if note.exists() else "handoff: did it"
 if schema:
-    kind = "glance" if {"verdict", "cases"} <= {*schema["required"]} else next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"), ("part", "ready"),
+    kind = "glance" if {"verdict", "cases"} <= {*schema["required"]} else next(k for k, key in (("opinion", "findings"), ("qa", "tried"), ("rest", "better"), ("pick", "pick"), ("plan", "conventions"), ("handover", "advice"), ("talk", "settled"), ("conclude", "outcome"), ("tests", "cases"), ("review", "verdict"), ("final", "done"), ("steer", "reply"), ("answer", "change"), ("docs", "text"), ("part", "ready"),
                                       ("facts", "judged_on"), ("ideas", "ideas"), ("choice", "picked"), ("jury", "marks"), ("todo", "todo"), ("start", "start"), ("kit", "tagline"), ("permit", "requests"),
                                       ("check", "instead"), ("mend", "commands"), ("fit", "chances"), ("deck", "slides"), ("walk", "scenes"), ("grill", "improve"))
                 if key in schema["required"])
@@ -109,6 +109,9 @@ else:
     told = re.findall(r"^SH: (.*)$", prompt, re.M)
     for cmd in told or ([next_reply("work")] if (fake / "work.json").exists() else []):  # what it does if the prompt doesn't say
         subprocess.run([*shell(), cmd])
+    if (own := Path("note.tmp")).exists():  # what it says at the end, if that depends on who it is
+        text = own.read_text(encoding="utf-8")
+        own.unlink()
 
 calls = 1
 if name in ("claude", "codex"):  # like the real ones, they report what the whole session has used

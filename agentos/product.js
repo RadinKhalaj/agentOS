@@ -1,5 +1,5 @@
 /* The product in the middle of the window. On the host's computer it's the product itself, running. Everyone else sees pictures of it, and can point at those the same way. */
-const MAIN = "main", prod = { d: null, on: false, see: MAIN, size: "desk", pointing: false, asked: null, chosen: null, over: null, marks: [], path: "/", errors: [], stuck: "", n: 0, heard: false, newer: 0, url: "", sent: "", shots: {}, map: null, busy: false }
+const MAIN = "main", prod = { d: null, on: false, see: MAIN, size: "desk", pointing: false, asked: null, chosen: null, over: null, marks: [], path: "/", errors: [], stuck: "", n: 0, heard: false, newer: 0, url: "", sent: "", shots: {}, map: null, busy: false, wait: null, until: "", merged: 0 }
 const prodView = (key = prod.see) => key === MAIN ? prod.d?.main : prod.d?.views?.[key]
 const prodLive = (key = prod.see) => role === "host" && !!prodView(key)?.sha
 /** The newest version there is a picture of. */
@@ -9,55 +9,76 @@ const prodTask = () => task(prod.see.replace(/^task:/, ""))
 const prodWas = () => prod.see.startsWith("at:") ? (S.commits || []).find(c => c.sha === prod.see.slice(3)) : null
 const prodPic = () => prod.see.startsWith("at:") ? prod.d?.pictures.find(p => p.sha === prod.see.slice(3)) : prodShown()
 /** What the page adds when it asks how things are. */
-const prodAsks = () => "&see=" + encodeURIComponent(!prod.on ? "" : prodAll() ? prodSet().list.filter(w => w.ready).map(w => w.key).join() : prod.see)
+const prodAsks = () => "&see=" + encodeURIComponent(!prod.on ? "" : prodAll() ? prodSet().list.filter(w => w.ready || w.grows).map(w => w.key).join() : prod.see)
 const prodPins = () => S.tasks.filter(t => t.pin && !t.way)
 
-/* ---- several next to each other: ways to do the same thing, or sketches of an idea ---- */
-const ANGLES = ["Natural", "Bolder", "Simpler"], prodOpenWays = () => [...new Set(S.tasks.filter(t => t.way && !t.way.picked && (active(t) || t.status === "pending") && !S.ended).map(t => t.way.group))]
+/* ---- several next to each other: ways to do the same thing, whole versions of the product, or sketches of an idea ---- */
+const ANGLES = ["Natural", "Bolder", "Simpler"], IDEAS = ["Natural", "Bold", "Simple"]
+const prodOpenWays = () => { const all = S.tasks.filter(t => t.way), over = all.filter(t => t.way.picked).map(t => t.way.group); return S.ended ? [] : [...new Set(all.filter(t => !over.includes(t.way.group) && (active(t) || t.status === "pending")).map(t => t.way.group))] }
 /** The set that is looked at, all of it or one of them. */
 function prodSet(see = prod.see) {
   const [kind, id] = see.split(":"), t = kind === "task" ? task(id) : null, group = kind === "ways" ? id : t?.way?.group
   if (group) {
     if (!prodOpenWays().includes(group)) return null
-    const of = S.tasks.filter(t => t.way?.group === group && !["cancelled", "failed", "blocked"].includes(t.status)), pin = of[0].pin
-    return { key: "ways:" + group, kind: "way", pin, about: pin.text, ask: (S.asks || []).find(a => a.kind === "ways" && a.group === group), list: of.map(t => ({ key: "task:" + t.id, id: t.id, n: t.way.n, as: ANGLES[t.way.n - 1], on: t.agent, ready: t.way.ready, sha: t.look?.sha, says: capital(doing(t) || "waiting to start"), since: t.spans?.at(-1)?.start, errors: t.look?.errors || [] })) }
+    const all = S.tasks.filter(t => t.way?.group === group && t.status !== "cancelled"), race = !!all[0].race, out = t => ["failed", "blocked"].includes(t.status), of = all.filter(t => race || !out(t)), pin = of[0].pin
+    return { key: "ways:" + group, group, kind: race ? "version" : "way", pin, about: pin?.text || "", ask: (S.asks || []).find(a => a.kind === "ways" && a.group === group), list: of.map(t => ({ key: "task:" + t.id, id: t.id, n: t.way.n, as: (race ? IDEAS : ANGLES)[t.way.n - 1], on: t.agent, ready: t.way.ready, sha: t.look?.sha, says: out(t) ? "This one didn't work out: " + t.error : capital(doing(t) || "waiting to start"), since: prodSince(t), errors: t.look?.errors || [],
+      ...race && { failed: out(t), grows: !t.way.ready && !out(t), note: prodNote(t) } })) }
   }
   const s = kind === "sketch" && prodSketches().find(s => s.id === id.split("/")[0]); if (!s) return null
   return { key: "sketch:" + s.id, kind: "sketch", about: s.text, sketch: s, list: s.items.map(i => ({ ...i, key: `sketch:${s.id}/${i.n}`, on: i.agent, ready: !!i.sha, note: i.sha && i.says, says: i.state === "failed" ? "This one didn't work out: " + i.error : i.doing || "Thinking about it", failed: i.state === "failed", busy: i.state === "busy", since: i.t })) }
 }
+/** When they began, even if the user has said something in between that they had to hear. */
+const prodSince = t => { const all = t.spans || []; let i = all.length - 1; while (i > 0 && all[i].start - all[i - 1].end < 5) i--; return all[i]?.start }
+/** So many of them. */
+const prodCount = (n, of, what = "") => (n < of ? `${n} of ${of}` : of === 1 ? "The one" : of === 2 ? "Both" : `All ${of}`) + what
+/** About a version: what its builder says about it, or what they are doing right now. */
+const prodNote = t => t.way.ready ? line(t.note.replace(/^[\W_]*(setup|start|check)[\W_]*:.*$/gim, "").trim(), 240) : line(events.findLast(e => e.task === t.id && by(e) === t.owner)?.text || "", 90)
 const prodSketches = () => prod.d?.sketches || []
 const prodAll = () => !!prod.d && !!S && prodSet()?.key === prod.see
 const prodOne = () => prodSet()?.list.find(w => w.key === prod.see)
 /** Who may choose: the same people who may say that a plan is good, or whoever may say what to build. */
-const prodMay = of => live && connected && (of.kind === "way" ? may("approve") && !S.ended : may("chat") && (!S.ended || !!lobby))
+const prodMay = of => live && connected && (of.kind !== "sketch" ? may("approve") && !S.ended : may("chat") && (!S.ended || !!lobby))
+/** What there is to see of it: a version can be watched while it grows, on the computer it runs on. */
+const prodOpens = w => !!w.ready || !!w.grows && prodLive(w.key)
 
 /** All of them, small and running. On a click one fills the whole room, where it can be used. */
 function prodMany(of) {
   const box = $("prodmany"), phone = prod.size === "phone", old = Object.fromEntries([...box.children].map(c => [c.dataset.key, c])), can = prodMay(of), Kind = capital(of.kind)
   const cards = of.list.map(w => {
     const c = old[w.key] || el("article", "option", el("button", "preview", el("div", "pane"), el("div", "cover", el("div", "spin"), el("span"), el("i"))), el("div", "foot", el("b"), el("span"), el("button", "btn go")), el("p"))
-    const [shot, foot, about] = c.children, [pane, wait] = shot.children, [spin, says, since] = wait.children, [n, by_, take] = foot.children, v = prodView(w.key), busy = !w.failed && (!w.ready || w.busy)
-    c.dataset.key = w.key; shot.disabled = !w.ready; shot.onclick = () => { prodSee(w.key); prodDraw() }; shot.ariaLabel = `Look at ${of.kind} ${w.n}`
-    if (prodLive(w.key)) {
-      let f = pane.querySelector("iframe"); if (!f) { f = el("iframe"); f.tabIndex = -1; f.inert = true; f.title = `${Kind} ${w.n}`; f.setAttribute("sandbox", $("prodframe").getAttribute("sandbox")); pane.replaceChildren(f) }
-      if (f.dataset.for !== v.url + v.n) { f.dataset.for = v.url + v.n; prodLoad(f, v.url + prodWhere(w.key)) }
-    } else if (w.ready && w.sha && role !== "host" && pane.dataset.for !== w.sha + prod.size) { pane.dataset.for = w.sha + prod.size; pane.replaceChildren(prodShot(w.sha, prod.size, `${Kind} ${w.n}`)) }
-    wait.hidden = w.ready && !busy && !!pane.firstChild; spin.hidden = !!w.failed; set(says, busy || w.failed ? w.says : "Starting it"); set(since, busy && w.since ? span(clock() - w.since) : "")
-    set(n, String(w.n)); set(by_, [w.as, w.on && `by ${w.on}`].filter(Boolean).join(", ")); set(about, w.note || "")
-    set(take, w.failed ? "Try again" : of.kind === "way" ? "Take this one" : "Build this one"); take.hidden = !can || !w.failed && busy; take.onclick = () => w.failed ? prodDraws({ op: "again", id: of.sketch.id, n: w.n }) : prodTake(of, w, [take])
+    const [shot, foot, about] = c.children, [pane, wait] = shot.children, [spin, says, since] = wait.children, [n, by_, take] = foot.children, v = prodView(w.key), busy = !w.failed && (!w.ready || w.busy), again = w.failed && of.kind === "sketch"
+    c.dataset.key = w.key; shot.disabled = !prodOpens(w); shot.onclick = () => { prodSee(w.key); prodDraw() }; shot.ariaLabel = `Look at ${of.kind} ${w.n}`
+    if (prodLive(w.key) && !w.failed) prodPeek(pane, v, prodWhere(w.key), `${Kind} ${w.n}`)
+    else if (w.ready && w.sha && role !== "host" && pane.dataset.for !== w.sha + prod.size) { pane.dataset.for = w.sha + prod.size; pane.replaceChildren(prodShot(w.sha, prod.size, `${Kind} ${w.n}`)) }
+    const time = busy && w.since ? span(clock() - w.since) : "", none = role === "host" ? v?.state === "none" ? "Nothing in it opens in a browser" : v?.state === "broken" && "It doesn't start" : !w.sha && "There is no picture of it"
+    wait.hidden = (w.grows || w.ready && !busy) && !!pane.firstChild; spin.hidden = !!w.failed || !busy && !!none; set(says, busy || w.failed ? w.says : none || "Starting it"); set(since, time)
+    set(n, String(w.n)); set(by_, [w.as, w.on && `by ${w.on}`].filter(Boolean).join(", ")); about.className = w.grows ? "does" : ""; set(about, w.grows ? [wait.hidden && `${w.says}, ${time}`, w.note].filter(Boolean).join(": ") : w.note || "")
+    prodTakes(take, of, w); if (again) set(take, "Try again"); take.hidden = !can || (of.kind === "version" ? !!w.failed : !w.failed && busy); if (again) take.onclick = () => prodDraws({ op: "again", id: of.sketch.id, n: w.n })
     return c
   })
   if (can && of.list.every(w => w.failed || w.ready && !w.busy) && (of.kind === "sketch" || of.ask)) cards.push(old.more?.dataset.of === of.key ? old.more : prodOthers())
   if (cards.length !== box.children.length || cards.some((c, i) => c !== box.children[i])) box.replaceChildren(...cards)
-  box.dataset.size = prod.size; box.dataset.for = of.list.length + can
+  box.dataset.size = prod.size; box.dataset.for = of.list.length + can; box.dataset.row = of.kind === "version" ? of.list.length : 0
+}
+/** Its page, small. A newer one loads behind the one that is there, so nothing flashes. */
+function prodPeek(pane, v, path, title) {
+  const at = v.url + "#" + v.n, last = pane.querySelector("iframe:last-child"); if (last?.dataset.for === at) return
+  const f = el("iframe"); f.tabIndex = -1; f.inert = true; f.title = title; f.dataset.for = at; f.setAttribute("sandbox", $("prodframe").getAttribute("sandbox"))
+  if (!last) pane.replaceChildren(f); else { f.classList.add("next"); pane.append(f) }
+  f.addEventListener("load", () => setTimeout(() => { if (f.isConnected) { f.classList.remove("next"); while (pane.firstChild !== f) pane.firstChild.remove() } }, 300), { once: true }); prodLoad(f, v.url + path)
+}
+/** The button for the one you want. A version that isn't finished can be taken too, and then the others stop. So that asks once more. */
+function prodTakes(b, of, w) {
+  const early_ = !!w.grows, sure = b.dataset.sure === w.key && early_; set(b, of.kind === "sketch" ? "Build this one" : sure ? "Take it unfinished?" : "Take this one"); b.classList.toggle("go", !early_ || sure)
+  b.onclick = () => { if (!early_ || sure) return prodTake(of, w, [b]); b.dataset.sure = w.key; prodDraw(); setTimeout(() => { delete b.dataset.sure; prodDraw() }, 5000) }
 }
 /** The last card: none of them is right yet. */
 function prodOthers() {
-  const sketch = prodSet().kind === "sketch", text = el("textarea"), go = el("button", "btn", sketch ? "Sketch 3 more" : "Put them aside"), form = el("form", "option others", el("b", "", sketch ? "Not there yet?" : "None of these?"), text, go)
-  form.dataset.key = "more"; form.dataset.of = prodSet().key; text.rows = 3; text.maxLength = 4000; text.ariaLabel = text.placeholder = sketch ? "What should the next ones be like? (optional)" : "What would you like instead? (optional)"
+  const { kind, list } = prodSet(), sketch = kind === "sketch", new_ = kind === "version", text = el("textarea"), go = el("button", "btn", sketch ? "Sketch 3 more" : new_ ? `Build ${list.length} new ones` : "Put them aside"), form = el("form", "option others", el("b", "", sketch ? "Not there yet?" : "None of these?"), text, go)
+  form.dataset.key = "more"; form.dataset.of = prodSet().key; text.rows = 3; text.maxLength = 4000; text.ariaLabel = text.placeholder = new_ ? "What should the new ones be like?" : sketch ? "What should the next ones be like? (optional)" : "What would you like instead? (optional)"; text.required = new_
   text.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit() } }
   form.onsubmit = async e => { e.preventDefault(); const of = prodSet(), says = text.value.trim(); if (!of) return; go.disabled = true
-    const ok = sketch ? await prodDraws({ op: "more", id: of.sketch.id, text: says, many: 3 }) : await post("answer", JSON.stringify({ id: of.ask?.id, ok: false, text: says })); go.disabled = false; if (ok) { text.value = ""; if (!sketch) { prodSee(MAIN); prodDraw() } } }
+    const ok = sketch ? await prodDraws({ op: "more", id: of.sketch.id, text: says, many: 3 }) : await post("answer", JSON.stringify({ id: of.ask?.id, group: of.group, ok: false, text: says })); go.disabled = false; if (ok) { text.value = ""; if (new_) prod.wait = of.group; else if (!sketch) { prodSee(MAIN); prodDraw() } } }
   return form
 }
 /** As large as they get with all of them in sight. If they'd be too small for that, one scrolls. */
@@ -65,17 +86,23 @@ function prodGrid() {
   const box = $("prodmany"), phone = prod.size === "phone", [w, h] = phone ? [390, 844] : [1280, 800], n = Math.max(box.children.length, parseInt(box.dataset.for) || 1), W = box.clientWidth - 40, H = box.clientHeight - 40, least = Math.min(W, phone ? 190 : 320)
   let wide = 0, cols = 1
   for (let c = 1; c <= n; c++) { const rows = Math.ceil(n / c), fits = Math.min((W - 20 * (c - 1)) / c, ((H - 22 * (rows - 1)) / rows - 98) * w / h); if (fits > wide) { wide = fits; cols = c } }
-  if (wide < least) { cols = Math.max(1, Math.floor((W + 20) / (least + 20))); wide = (W - 20 * (cols - 1)) / cols }
+  const row = parseInt(box.dataset.row) || 0, each = (W - 20 * (row - 1)) / row  // versions are next to each other, if that's wide enough for them
+  if (row && each >= Math.min(least, 250)) { cols = row; wide = Math.max(Math.min(least, each), Math.min(each, (H - 98) * w / h)) }
+  else if (wide < least) { cols = Math.max(1, Math.floor((W + 20) / (least + 20))); wide = (W - 20 * (cols - 1)) / cols }
   wide = Math.floor(Math.min(wide, w)); box.style.gridTemplateColumns = `repeat(${cols}, ${wide}px)`; box.style.setProperty("--k", wide / w)
 }
 
 /** That's the one: it goes on from there. */
 async function prodTake(s, w, buttons) {
   for (const b of buttons) b.disabled = true
-  const ok = s.kind === "way" ? await post("answer", JSON.stringify({ id: s.ask?.id, ok: true, pick: w.id })) : await prodDraws({ op: "take", id: s.sketch.id, n: w.n })
+  const ok = s.kind !== "sketch" ? await post("answer", JSON.stringify({ id: s.ask?.id, group: s.group, ok: true, pick: w.id })) : await prodDraws({ op: "take", id: s.sketch.id, n: w.n })
   for (const b of buttons) b.disabled = false
-  if (ok) { prodSee(MAIN); prodDraw() }
+  if (ok) { s.kind === "version" && role === "host" ? prodFollow(w.key) : prodSee(MAIN); prodDraw() }
 }
+/** Stay with what is made there until it's in the product. */
+function prodFollow(key) { if (prod.see !== key) prodSee(key); prod.until = key; prod.merged = 0 }
+/** It's merged, but the product isn't up with it yet. Until then there is no need to look at a spinner. */
+const prodSoonIn = t => { const at = sha => (S.commits || []).findIndex(c => c.sha === sha), m = prod.d.main; prod.merged ||= Date.now(); return at(m?.sha) < at(t.sha) && Date.now() - prod.merged < (["ask", "broken"].includes(m?.state) ? 4000 : 180000) }
 /** Ask for something about sketches. */
 async function prodDraws(d) { try { prod.d.sketches = await api("/api/sketch", d); prodDraw(); return true } catch (e) { tell(capital(e.message)); return false } }
 
@@ -84,10 +111,32 @@ async function prodSketch(text, files = []) {
   prod.d.sketches = await api("/api/sketch", { op: "new", text, files, many: 3 }); prodGo("sketch:" + prod.d.sketches[0].id)
 }
 
+/* ---- a race: several models each build the whole first version, and the team goes on from the one you take ---- */
+let entry = null  // what the dialog is about: how many, on which models, and which sketch they start from
+const raceMay = () => !!lobby?.race?.on.length && may("approve")
+function raceOpen(sketch) { entry = { many: Math.min(3, lobby.race.many), on: lobby.race.on.slice(0, 3), sketch }; raceDraw(); $("racing").showModal() }
+function raceDraw() {
+  const n = entry.many, where_ = role === "host" ? "this computer" : `${host}'s computer`
+  $("racemany").replaceChildren(el("legend", "", "How many build it"), ...[1, 2, 3].map(i => { const r = el("input"); r.type = "radio"; r.name = "racemany"; r.value = i; r.checked = n === i; r.onchange = () => { entry.many = i; raceDraw(); $("racemany").querySelector(`[value="${i}"]`).focus() }; return el("label", "", r, el("span", "", i)) }))
+  set($("racesays"), n > 1 ? `Each of them builds the whole first version, ${entry.sketch ? "from the sketch and " : ""}in a way of its own. You watch them grow side by side, and take the one you like whenever you like. The team goes on from it, and brings over what the others did better.` : `It builds the whole first version in one go, ${entry.sketch ? "from the sketch and " : ""}without waiting for a plan. You watch it grow, and the team goes on from it.`)
+  $("raceon").replaceChildren(...entry.on.slice(0, n).map((on, i) => { const s = el("select"); s.replaceChildren(...Object.keys(lobby.models).map(m => new Option(label(m), m))); s.value = on; s.onchange = () => entry.on[i] = s.value; return el("label", "", el("span", "", n > 1 ? IDEAS[i] : "Runs on"), s) }))
+  set($("racenote"), (n > 1 ? `Until you take one, this uses about ${n === 2 ? "twice" : "three times"} as much of your plans as one builder. ` : "") + `What they build runs on ${where_} while you watch.`)
+}
+/** Off they go: with what is written there, or from the sketch. */
+async function raceStart(text, files = []) {
+  const { many, on, sketch } = entry, race = { many, on: on.slice(0, many).filter(Boolean) }; prod.wait = ""
+  try { if (sketch) prod.d.sketches = await api("/api/sketch", { op: "take", ...sketch, race }); else await api("/api/race", { text: JSON.stringify({ text, ...race }), files }) } catch (e) { prod.wait = null; throw e }
+}
+/** It was started from here, so it's what comes into view as soon as it's on. */
+function raceOn() {
+  const t = prod.wait != null && !lobby && !S.ended && S.tasks.findLast(t => t.race && !t.way?.picked && (active(t) || t.status === "pending")); if (!t || t.way && t.way.group === prod.wait) return
+  prod.wait = null; if (t.way) prodGo("ways:" + t.way.group); else if (role === "host") { prodFollow("task:" + t.id); prodGo(prod.see) }
+}
+
 /** The tasks worth showing one by one. Several ways to do the same thing are one until one of them is picked, and the others aren't anything afterwards. */
 const inLine = () => S.tasks.filter(t => { if (!t.way || t.way.picked) return true; const of = S.tasks.filter(x => x.way?.group === t.way.group), off = x => ["cancelled", "failed", "blocked"].includes(x.status); return !of.some(x => x.way.picked) && t === (of.find(x => !off(x)) || (of.every(x => x.status === "cancelled") ? null : of[0])) })
 function prodStop(t) {
-  const of = S.tasks.filter(x => x.way?.group === t.way.group && active(x)), ready = of.filter(x => x.way.ready).length, b = el("button", "stop work", el("b", "", t.title.replace(/, way \d+$/, "")), el("i", "", of.length ? ready === of.length ? "pick one" : `${of.length} ways, ${ready} ready` : doing(t) || t.status))
+  const of = S.tasks.filter(x => x.way?.group === t.way.group && active(x)), ready = of.filter(x => x.way.ready).length, b = el("button", "stop work", el("b", "", t.race ? "The whole product" : t.title.replace(/, way \d+$/, "")), el("i", "", of.length ? ready === of.length ? "pick one" : `${of.length} ${t.race ? "versions" : "ways"}, ${ready} ready` : doing(t) || t.status))
   b.onclick = () => of.length ? prodGo("ways:" + t.way.group) : openOne(t.owner, t.id); return b
 }
 /** Show this in the middle of the window. */
@@ -101,11 +150,13 @@ function prodBefore(box, a, t) {
 
 /** The question in the conversation: which of them it's going to be. */
 function prodQuestion(a) {
-  const s = prodSet("ways:" + a.group), go = el("button", "btn go", "Look at them"), ready = s?.list.filter(w => w.ready) || [], all = s?.list.length || 0
-  go.onclick = () => prodGo("ways:" + a.group)
-  return el("div", "pickone", el("b", "", "Pick the one you like"), el("p", "", `${s?.about ? `“${line(s.about, 90)}”: ` : ""}${ready.length} of ${all} ways to do it ${ready.length === 1 ? "is" : "are"} ready to be tried out.`),
-    ready.some(w => w.sha) && el("div", "looks", ...ready.filter(w => w.sha).map(w => { const b = el("button", "", prodShot(w.sha, "small", `Way ${w.n}`)); b.title = `Look at way ${w.n}`; b.onclick = () => prodGo(w.key); return b })), go)
+  const s = prodSet("ways:" + a.group), go = el("button", "btn go", "Look at them"), ready = s?.list.filter(w => w.ready) || [], all = s?.list.filter(w => !w.failed).length || 0, race = s?.kind === "version", left = el("div", "left", el("b"), el("span"), el("i"))
+  go.onclick = () => prodGo("ways:" + a.group); left.role = "timer"; left.hidden = !a.until
+  return el("div", "pickone", left, el("b", "", "Pick the one you like"), el("p", "", `${s?.about ? `“${line(s.about, 90)}”: ` : ""}${prodCount(ready.length, all, race ? " versions" : " ways to do it")} ${ready.length === 1 ? "is" : "are"} ready to be tried out.${race ? " The team goes on from the one you take." : ""}`),
+    ready.some(w => w.sha) && el("div", "looks", ...ready.filter(w => w.sha).map(w => { const b = el("button", "", prodShot(w.sha, "small", `${capital(s.kind)} ${w.n}`)); b.title = `Look at ${s.kind} ${w.n}`; b.onclick = () => prodGo(w.key); return b })), el("div", "acts", go, a.until && !a.turn && prodLonger(a)))
 }
+/** Somebody is still trying them out, so nobody else picks one. */
+function prodLonger(a) { const b = el("button", "btn", "I need longer"); b.onclick = () => once([b], "answer", JSON.stringify({ id: a.id, longer: true })); return b }
 
 /** A picture of a version, once it has come. `lost`: it got lost on the way, more than once. */
 function prodPicture(sha, size, img, lost) {
@@ -131,16 +182,17 @@ function prodDraw() {
   const can = !!prod.d && role !== "watch", v = prodView()
   for (const e of document.querySelectorAll(".views")) { e.hidden = !can; for (const b of e.children) b.setAttribute("aria-pressed", (b.dataset.v === "product") === prod.on) }
   $("product").hidden = !can || !prod.on; document.body.classList.toggle("producing", can && prod.on); if (!can) return
-  prodFirst(); const first = $("feed").querySelector(".news img"), newest = first && prodShown(); if (newest) prodPicture(newest.sha, "small", first)  // it grows there too
+  raceOn(); prodFirst(); const first = $("feed").querySelector(".news img"), newest = first && prodShown(); if (newest) prodPicture(newest.sha, "small", first)  // it grows there too
   if (!prod.on) return
-  if (!prodSet() && (/^(ways|sketch):/.test(prod.see) || prodTask()?.way)) prodSee(MAIN)  // it was decided, or is gone
+  const own = prodTask(), stays = prod.until === prod.see && own && !S.ended && (isIn(own) ? prodSoonIn(own) : active(own) || own.status === "pending"); if (prod.until && !stays) { if (prod.until === prod.see) prodSee(MAIN); prod.until = "" }
+  if (!prodSet() && (/^(ways|sketch):/.test(prod.see) || own?.way && !stays)) prodSee(MAIN)  // it was decided, or is gone
   prodChoice()
   const many = prodAll(), one = prodOne(), live_ = !many && prodLive(), p = one ? one.sha && { ...one, says: "" } : prodPic(), shows = !many && (live_ || role !== "host" && p && (prod.d.on || !!one)), room = $("prodroom"), of = prodSet()
   $("prodmany").hidden = !many; $("prodscreen").hidden = !shows; $("prodempty").hidden = shows || many; $("prodphone").hidden = false
   for (const id of ["prodagain", "prodpath", "prodtab"]) $(id).hidden = !live_ || id === "prodpath" && !!one
   $("prodpoint").hidden = !shows || !may("chat") || prod.see !== MAIN && !one?.key.startsWith("sketch:"); $("prodpoint").disabled = !(live && connected && (!S.ended || !!lobby)) || !shows || !!one?.busy
   if (prod.pointing && ($("prodpoint").hidden || $("prodpoint").disabled)) prodPoint(false)
-  $("prodways").hidden = !!one; $("prodpoint").classList.toggle("go", !one); const take = $("prodtake"); take.hidden = !one?.ready || one.busy || !prodMay(of); if (one) { set(take, of.kind === "way" ? "Take this one" : "Build this one"); take.onclick = () => prodTake(of, one, [take]) }
+  $("prodways").hidden = !!one; $("prodpoint").classList.toggle("go", !one); const take = $("prodtake"); take.hidden = !one || !prodOpens(one) || one.busy || !prodMay(of); if (one) prodTakes(take, of, one)
   room.dataset.size = prod.size
   if (many) prodMany(of); else if (live_) prodFrame(v); else if (shows) prodStill(p); else prodEmpty(v)
   prodFit(); if (of) prodSetSays(of, one, live_); else prodSays(v, p, live_); prodMarks()
@@ -148,14 +200,14 @@ function prodDraw() {
 
 /** Which version: what is merged, or what someone is in the middle of. */
 function prodChoice() {
-  const open_ = role === "host" ? S.tasks.filter(t => active(t) && t.from && !t.way) : [], list = [[MAIN, "What is merged"], ...prodOpenWays().map(g => { const s = prodSet("ways:" + g); return [s.key, `${s.list.length} ways: ${line(s.about || "something better", 40)}`] }), ...open_.map(t => ["task:" + t.id, `${name(t.owner)}: ${t.title}`]), ...prodSketches().map(s => ["sketch:" + s.id, `Sketches: ${line(s.text, 40)}`])], box = $("prodsee"), of = prodSet(), each = $("prodeach")
+  const open_ = role === "host" ? S.tasks.filter(t => aside(t) && (!t.way || t.way.picked)) : [], list = [[MAIN, "What is merged"], ...prodOpenWays().map(g => { const s = prodSet("ways:" + g); return [s.key, s.kind === "version" ? `${s.list.length} versions, side by side` : `${s.list.length} ways: ${line(s.about || "something better", 40)}`] }), ...open_.map(t => ["task:" + t.id, `${name(t.owner)}: ${t.title}`]), ...prodSketches().map(s => ["sketch:" + s.id, `Sketches: ${line(s.text, 40)}`])], box = $("prodsee"), of = prodSet(), each = $("prodeach")
   const was = prodWas(); if (prod.see.startsWith("at:")) was ? list.push([prod.see, `Earlier: ${line(was.title, 40)}`]) : prodSee(MAIN)
-  if (S.commits?.length > 1) list.push(["versions", "Earlier versions…"])
-  if (!of && prod.see !== MAIN && !list.some(([k]) => k === prod.see)) { const t = prodTask(); if (!prodView()?.sha || !t || t.status === "done") prodSee(MAIN); else list.push([prod.see, `${name(t.owner)}: ${t.title}`]) }
+  if (editions().length > 1) list.push(["versions", "Earlier versions…"])
+  if (!of && prod.see !== MAIN && !list.some(([k]) => k === prod.see)) { const t = prodTask(); if (!t || prod.until !== prod.see && (!prodView()?.sha || isIn(t))) prodSee(MAIN); else list.push([prod.see, `${name(t.owner)}: ${t.title}`]) }
   const key = JSON.stringify(list); if (box.dataset.for !== key) { box.dataset.for = key; box.replaceChildren(...list.map(([k, says]) => new Option(says, k))) }
   box.hidden = list.length < 2; if (document.activeElement !== box) box.value = of?.key || prod.see
   each.hidden = !of || prodAll(); if (each.hidden) return
-  const which = JSON.stringify(of.list.map(w => [w.key, w.ready])); if (each.dataset.for !== which) { each.dataset.for = which; each.replaceChildren(...[["All", of.key, true, `All ${of.kind}s`], ...of.list.map(w => [String(w.n), w.key, w.ready, `${capital(of.kind)} ${w.n}`])].map(([says, k, on, title]) => { const b = el("button", "", says); b.dataset.key = k; b.disabled = !on; b.title = title; b.ariaLabel = title; b.onclick = () => { prodSee(k); prodDraw() }; return b })) }
+  const which = JSON.stringify(of.list.map(w => [w.key, prodOpens(w)])); if (each.dataset.for !== which) { each.dataset.for = which; each.replaceChildren(...[["All", of.key, true, `All ${of.kind}s`], ...of.list.map(w => [String(w.n), w.key, prodOpens(w), `${capital(of.kind)} ${w.n}`])].map(([says, k, on, title]) => { const b = el("button", "", says); b.dataset.key = k; b.disabled = !on; b.title = title; b.ariaLabel = title; b.onclick = () => { prodSee(k); prodDraw() }; return b })) }
   for (const b of each.children) b.setAttribute("aria-pressed", b.dataset.key === prod.see)
 }
 /** Where somebody gets to see it first: what they pointed at may be on another page. */
@@ -217,12 +269,13 @@ const prodUnder = (x, y) => (prod.map || []).filter(w => x >= w.box[0] && y >= w
 
 /* ---- when there is nothing to see ---- */
 function prodEmpty(v) {
-  const box = $("prodempty"), key = JSON.stringify([v?.key, v?.state, v?.says, v?.log, v?.how, S.status, prod.d.on, role, S.id, prodSketches()[0]?.id, prodSketches()[0]?.taken]); if (box.dataset.for === key) return
+  const box = $("prodempty"), key = JSON.stringify([prod.see, prodTask()?.status, v?.key, v?.state, v?.says, v?.log, v?.how, S.status, prod.d.on, role, S.id, prodSketches()[0]?.id, prodSketches()[0]?.taken]); if (box.dataset.for === key) return
   box.dataset.for = key
   const acts = (...b) => el("div", "acts", ...b), btn = (says, go, op) => { const b = el("button", go ? "btn go" : "btn", says); b.onclick = op; return b }, p = t => el("p", "", t)
   const change = () => { box.dataset.for = ""; box.replaceChildren(...prodHow(v?.how, true)) }
   if (!prod.d.on) return box.replaceChildren(el("h2", "", "The live product is switched off"), p("When it's on, the newest version always runs here while the team works on it."), ...role === "host" ? [acts(btn("Switch it on", true, () => prodDo({ op: "on" })))] : [])
   if (role !== "host") return box.replaceChildren(el("h2", "", "Nothing to see yet"), p(prod.d.blind ? `${host}'s computer can't take pictures of it: ${prod.d.blind}.` : "As soon as there is something that opens in a browser, you see it here."))
+  const builds = prodTask(); if (builds?.race && !isIn(builds) && active(builds) && !builds.way?.ready && v?.state !== "on") return box.replaceChildren(el("h2", "", "It's being built"), p("As soon as something in it opens in a browser, you see it here, and it grows from there."), el("div", "spin"))
   if (v?.state === "ask") return box.replaceChildren(...prodHow(v.how))
   if (v?.state === "busy" || !v && prod.see !== MAIN) return box.replaceChildren(el("h2", "", "One moment"), p(capital(v?.says || "getting it ready") + "."), el("div", "spin"))
   if (v?.state === "broken") {
@@ -253,8 +306,8 @@ function prodSays(v, p, live_) {
   if (live_ || p) {
     if (v?.behind) { tone = "bad"; says.push(`The newest version doesn't come up: ${v.behind.says}. This is the one before it.`); more = [v.behind.log, more].filter(Boolean).join("\n\n"); ask = `The newest version of the product doesn't start. ${v.behind.says}.${v.behind.log ? `\n\nWhat it printed:\n${v.behind.log.slice(-1500)}` : ""}\n\nFind the cause and fix it.` }
     else if (busy) { tone = "work"; says.push(capital(v.says || "putting the newest version in place") + ".") }
-    else if (was) { const all = S.commits.filter(c => !c.undone), since = all.length - 1 - all.indexOf(was); tone = "check"; says.push(`How it was after “${line(was.title, 60)}”. ${was.undone ? "That was undone." : since ? `${since} version${since === 1 ? " has" : "s have"} been merged since.` : "That is the newest version."}`) }
-    else if (mine_) { tone = "work"; says.push(`As the ${name(t?.owner)} has it right now. Nobody has checked this yet.`) }
+    else if (was) { const all = editions().filter(c => !c.undone), since = all.length - 1 - all.findIndex(c => c.sha === was.sha); tone = "check"; says.push(`How it was after “${line(was.title, 60)}”. ${was.undone ? "That was undone." : since ? `${since} version${since === 1 ? " has" : "s have"} been merged since.` : "That is the newest version."}`) }
+    else if (mine_) { tone = "work"; says.push(t && isIn(t) ? "It's merged, and it's just being started as the product." : `As the ${name(t?.owner)} has it right now. Nobody has checked this yet.`) }
     else {
       const at_ = live_ ? prod.path.split(/[?#]/)[0] : "/", now_ = live_ && prod.stuck && `shows an error instead: ${prod.stuck}`, wrong = now_ || same && p.says; says.push(wrong ? `${now_ && at_ !== "/" ? "This page" : "The first page"} ${wrong}.` : errs.length ? `${errs.length} error${errs.length === 1 ? "" : "s"} on it.` : same ? p.wide > 2 || !p.fits ? "Opens without errors. On a phone it doesn't fit." : "Opens on computers and phones, without errors." : prod.d.blind ? "Running." : "Running. Having a look at it.")
       tone = wrong ? "bad" : errs.length || same && (p.wide > 2 || !p.fits) ? "work" : same || prod.d.blind ? "good" : ""
@@ -272,13 +325,17 @@ function prodSays(v, p, live_) {
 }
 /** Below ways or sketches: what they are, and what else there is to do with them. */
 function prodSetSays(s, one, live_) {
-  const bar = $("prodsays"), can = prodMay(s), ready = s.list.filter(w => w.ready && !w.busy).length, busy = s.list.filter(w => !w.failed && (!w.ready || w.busy)).length, errs = one ? [...new Set([...live_ ? prod.errors : [], ...one.errors || []])] : [], sketch = s.kind === "sketch"
-  const says = one ? [`${capital(s.kind)} ${one.n} of ${s.list.length}, ${one.as.toLowerCase()}, by ${one.on}.`, one.busy ? ` ${capital(one.says)}.` : "", one.error && !one.busy ? ` It stayed as it was: ${one.error}.` : one.note ? ` ${one.note}` : "", errs.length ? ` ${errs.length} error${errs.length === 1 ? "" : "s"} on it.` : ""].join("")
+  const bar = $("prodsays"), can = prodMay(s), ready = s.list.filter(w => w.ready && !w.busy).length, busy = s.list.filter(w => !w.failed && (!w.ready || w.busy)).length, errs = one ? [...new Set([...live_ ? prod.errors : [], ...one.errors || []])] : [], sketch = s.kind === "sketch", race = s.kind === "version"
+  const left = s.ask?.until ? Math.ceil(leftFor(s.ask) / 60) : 0, soon = !s.ask?.until ? "" : passed(s.ask) ? ` The ${called(passed(s.ask))} is picking one now. If you're quicker, that counts.` : ` Otherwise the ${called(chair())} takes one in ${left > 1 ? `${left} minutes` : "a minute"}.`
+  const says = one ? [`${capital(s.kind)} ${one.n} of ${s.list.length}, ${one.as.toLowerCase()}, by ${one.on}.`, one.grows ? ` It's still being built: ${one.says.toLowerCase()}.` : one.busy ? ` ${capital(one.says)}.` : "", one.error && !one.busy ? ` It stayed as it was: ${one.error}.` : one.note && !one.grows ? ` ${one.note}` : "", errs.length ? ` ${errs.length} error${errs.length === 1 ? "" : "s"} on it.` : ""].join("")
+    : race ? busy ? `${prodCount(busy, s.list.length)} ${busy === 1 ? "is" : "are"} still being built. Take one whenever you like it. What you write in the chat reaches all who build.` : `Open one to try it out. The team goes on from the one you take.${soon}`
     : sketch ? (busy ? `${busy} of ${s.list.length} ${busy === 1 ? "is" : "are"} being ${ready ? "worked on" : "made"}. This usually takes a few minutes.` : "Open one to click through it. You can point at anything in it to have that changed.") : busy ? `${busy} of ${s.list.length} ${busy === 1 ? "is" : "are"} still being made.` : "Open one to try it out. The one you take is tested, checked and merged, and the others are put aside."
   const key = JSON.stringify([s.key, one?.key, says, errs, can, busy > 0]); if (bar.dataset.for === key) return
   bar.dataset.for = key; const acts = [], btn = (text, op) => { const b = el("button", "btn", text); b.onclick = () => op(b); acts.push(b) }
   if (can && !one && sketch) { busy ? btn("Stop", () => prodDraws({ op: "stop", id: s.sketch.id })) : btn("Delete them", b => { if (b.dataset.sure) return prodDraws({ op: "drop", id: s.sketch.id }); b.dataset.sure = 1; set(b, "Really delete them?"); setTimeout(() => { delete b.dataset.sure; set(b, "Delete them") }, 4000) }) }
-  if (can && one && !sketch && s.ask && one.ready) btn("Take it, but change something", () => prodAsk("What should still change?", "Take it", async text => { const ok = await post("answer", JSON.stringify({ id: s.ask.id, ok: true, pick: one.id, text })); if (ok) prodSee(MAIN); return ok }))
+  if (can && one && !sketch && s.ask && one.ready) btn("Take it, but change something", () => prodAsk("What should still change?", "Take it", async text => { const ok = await post("answer", JSON.stringify({ id: s.ask.id, ok: true, pick: one.id, text })); if (ok) race && role === "host" ? prodFollow(one.key) : prodSee(MAIN); return ok }))
+  if (can && one && sketch && !one.busy && one.ready && raceMay()) btn("Race to build it", () => raceOpen({ id: s.sketch.id, n: one.n }))
+  if (can && soon && !passed(s.ask)) acts.push(prodLonger(s.ask))
   const d = errs.length ? el("details", "", el("summary", "", "Details"), el("pre", "", errs.join("\n"))) : null
   bar.hidden = false; bar.className = busy || one?.busy ? "work" : errs.length ? "work" : "good"; bar.replaceChildren(el("span", "", says), ...acts, ...d ? [d] : [])
 }

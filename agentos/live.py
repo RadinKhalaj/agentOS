@@ -12,6 +12,7 @@ import os
 import re
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from . import audit
@@ -32,6 +33,7 @@ PEEK = 45  # seconds after someone has last looked at another version until it's
 MANY = 6  # of those at once
 SPARE = 2  # folders of those that stay for a while, because someone may look at the same one again. With everything a project needs in it, each can be big
 ASK, BEAT = 5, 0.7  # seconds between two looks at the repository if nothing says that it has changed, and between two rounds
+CALM = 8  # seconds that a version stays as it is while someone is building it
 NOTICED = 1.5  # seconds until whatever serves the product by then has noticed that files have changed
 SOON = 2  # seconds until it's tried again if something of ours was in the way
 SHOWN = 60  # pictures of this many versions are offered
@@ -48,6 +50,8 @@ class View:
         self.sha = ""  # the one that can be seen
         self.good: tuple[str, dict] | None = None  # the last one that came up, and how
         self.how: dict = FILES
+        self.tried: dict | None = None  # how it was to be served when that was last tried
+        self.put = 0.0  # when that was
         self.since = time.time()
         self.behind: dict | None = None  # the newest one, if that doesn't come up and this is an older one
         self.fresh = False  # whether someone asked for it to be started again
@@ -216,6 +220,22 @@ class Live:
             return self.root / ".agentos" / "sketches" / what
         return None
 
+    def _task(self, key: str) -> dict:
+        kind, _, what = key.partition(":")
+        return next((t for t in self.state.get("tasks", ()) if t["id"] == what), {}) if kind == "task" else {}
+
+    def _growing(self, key: str) -> bool:
+        """Is it a whole version that someone is in the middle of building?"""
+        t = self._task(key)
+        return bool(t.get("race")) and t["status"] == "running" and not t.get("sha")
+
+    def _how(self, v: View) -> dict:
+        """What serves it. A whole first version is started in a way of its own until it's the product: as its builder says at the end, and before that as it looks. Whoever had it built has agreed to that."""
+        t, how = self._task(v.key), P.how(self.root, self.config().project, v.place.wt)
+        if not t.get("race") or t.get("sha"):
+            return how
+        return {**how, **(t.get("how") or {}), "ok": True}
+
     def _source(self, key: str) -> str:
         """The commit to show. Asking git takes a moment, so only if something may have changed."""
         now, seen = time.time(), self.dash.store.snapshot if self.dash else ""
@@ -254,10 +274,9 @@ class Live:
                     v.set("none")
             except (g.GitError, OSError, SandboxError, ValueError, KeyError) as e:
                 v.set("broken", str(e)[:600])
-            try:
-                await asyncio.wait_for(v.poke.wait(), BEAT if v.key == MAIN else BEAT * 2)
-            except asyncio.TimeoutError:
-                pass
+            with suppress(TimeoutError):
+                async with asyncio.timeout(BEAT if v.key == MAIN else BEAT * 2):
+                    await v.poke.wait()
             v.poke.clear()
 
     async def _waits(self, v: View) -> bool:
@@ -276,7 +295,7 @@ class Live:
         if v.key == MAIN and (said := P.known(self.root).get("t")) != self._said:  # someone has said how it starts. What runs in that way already goes on
             self._said = said
             for x in self.views.values():
-                if not x.key.startswith("sketch:") and (x.state != "on" or x.behind or x.how != P.how(self.root, self.config().project, x.place.wt)):
+                if not x.key.startswith("sketch:") and (x.state != "on" or x.behind or x.how != self._how(x)):
                     x.done, x.fresh = None, True
                     x.poke.set()
         sha = await asyncio.to_thread(self._source, v.key)
@@ -284,9 +303,15 @@ class Live:
             if v.key == MAIN:
                 v.set("none")
             return  # an agent's version can still be seen after its work is merged, for as long as someone looks at it
+        if sha != v.done and time.time() - v.put < CALM and self._growing(v.key):
+            return  # its files change all the time, and nobody can look at something that starts over every second
+        if sha == v.done and self._task(v.key).get("how") and v.tried != self._how(v):  # its builder is done, and has said how it's started
+            v.done, v.fresh = None, True
         if sha != v.done:
             v.done = sha
-            return await (self._sketch(v, sha) if v.key.startswith("sketch:") else self._put(v, sha))
+            await (self._sketch(v, sha) if v.key.startswith("sketch:") else self._put(v, sha))
+            v.put = time.time()
+            return
         run = v.place.run
         if run and run.over and v.state == "on":  # it stopped by itself
             log, lasted = run.said(), time.time() - v.since
@@ -324,7 +349,8 @@ class Live:
         v.front.hold("The newest version is being put in place.")
         await place.stop()  # before its files change
         await whole(place.put, sha, more)
-        v.how, v.behind = P.how(self.root, self.config().project, place.wt), None
+        v.how = v.tried = self._how(v)
+        v.behind = None
         if not v.how["ok"]:
             v.sha = ""
             v.front.nothing("It hasn't been started yet.")
@@ -340,7 +366,7 @@ class Live:
                     await asyncio.sleep(SOON)
                     v.done = None
                 return
-            if not v.good or v.good[0] == sha:
+            if not v.good or v.good[0] == sha and (v.good[1] == v.how or not self._task(v.key).get("race")):  # with a version of its own, what its builder says can be wrong, and how it looked right
                 v.sha = ""
                 v.front.nothing(why)
                 return v.set("broken" if v.how["start"] else "none", why, log)
@@ -350,7 +376,7 @@ class Live:
                 v.sha = ""
                 v.front.nothing(worse)
                 return v.set("broken", worse, place.log)
-            v.behind, v.how, sha = {"sha": sha, "says": why, "log": log}, v.good[1], v.good[0]
+            v.behind, v.how, sha = {"sha": sha, "says": why, "log": log} if sha != v.good[0] else None, v.good[1], v.good[0]
         v.sha, v.good, v.since = sha, (sha, v.how), time.time()
         v.set("on")
         self._look(v, again)

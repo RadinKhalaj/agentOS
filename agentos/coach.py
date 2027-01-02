@@ -20,6 +20,7 @@ from . import prompts as P
 from . import slides
 from .adapters import Turn
 from .config import LEADERS, Config
+from .mainline import there
 from .orchestrator import Orchestrator, RunFailed, Store, latest_run, listed, new_run_id, new_state
 
 PICTURES = "_screenshots"
@@ -39,7 +40,7 @@ def newest(root: Path) -> tuple[str, str]:
     if path := latest_run(root):
         try:
             s = Store.peek(path)
-            if not s["landed"] and any(t["status"] == "done" for t in s["tasks"]):
+            if not s["landed"] and any(map(there, s["tasks"])):
                 sha = g.git(root, "rev-parse", "-q", "--verify", f"refs/heads/{s['integ']}", check=False).stdout.strip()
                 if sha and sha != head and g.contains(root, sha, head):
                     return sha, "with what its team of agents has merged so far"

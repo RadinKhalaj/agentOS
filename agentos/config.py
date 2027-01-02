@@ -110,6 +110,8 @@ DEFAULTS = {
         "max_rounds": 2,
         "check_pushes": True,
         "spend": "balanced",
+        "merge": "early",
+        "pick_minutes": 10,
         "self_review": "auto",
         "second_review": "auto",
         "qa": "auto",
@@ -193,7 +195,10 @@ max_handovers = 4       # times it may then give the task a fresh start, with th
 max_rounds = 2          # follow-up rounds the orchestrator may add at the end
 check_pushes = true     # git pre-push hook: nothing leaves this machine without the orchestrator's approval
 spend = "balanced"      # which models get the work: "low" = the cheapest that can do it, "best" = the strongest there are
-self_review = "auto"    # an agent goes over its own work once more before it's tested: "auto" = unless the task is easy, "always", or "off"
+merge = "early"         # when finished work goes into the product: "early" = as soon as it passes its own check and opens in a browser. Its tests
+                        # and the review follow while others build on it. "checked" = after them. Your branch only gets what has passed all of it
+pick_minutes = 10       # when several versions or ways to do something are ready and you don't pick one: minutes until the orchestrator does. 0 = it waits
+self_review = "auto"    # an agent goes over its own work once more: "auto" = unless the task is easy, "always", or "off"
 second_review = "auto"  # another model also reads the work before the orchestrator decides. "auto" = for hard tasks,
                         # "always" = for every task, "off" = never
 qa = "auto"             # an agent uses the finished product like a person would. "auto" = if there is time, and more to it than
@@ -625,10 +630,10 @@ def load(root: Path | None) -> Config:
 
 
 CHOICES = {"orchestrator.effort": ("", *EFFORTS), "run.autonomy": ("guarded", "yolo"), "run.land": ("auto", "manual"),
-           "run.spend": ("low", "balanced", "best"), "run.self_review": ("auto", "always", "off"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
+           "run.spend": ("low", "balanced", "best"), "run.self_review": ("auto", "always", "off"), "run.second_review": ("auto", "always", "off"), "run.qa": ("auto", "always", "off"), "run.conflicts": ("ask", "auto"), "run.merge": ("early", "checked"), "run.approve": ("marked", "all"), "run.docs": ("auto", "always", "off"), "checks.outdated": ("report", "off"),
            "checks.browser": ("auto", "off"), "checks.vulnerabilities": ("fix", "report", "off"), "checks.lint": ("auto", "off"), "checks.coverage": ("auto", "off"),
            "sandbox.containers": ("auto", "always", "off")}
-LIMITS = {"orchestrator.count": (0, 5), "orchestrator.answer_minutes": (0, 1440), "run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
+LIMITS = {"orchestrator.count": (0, 5), "orchestrator.answer_minutes": (0, 1440), "run.pick_minutes": (0, 1440), "run.max_agents": (1, 100), "run.max_revisions": (0, 20), "run.max_handovers": (0, 50), "run.max_rounds": (0, 20),
           "run.task_timeout_min": (1, 1440), "run.max_cost_usd": (0, None), "run.port": (1, 65535), "maintenance.minutes": (5, 1440), "maintenance.max_cost_usd": (0, None), "checks.min_coverage": (0, 100), "agents.max_parallel": (1, 50)}
 _NAMES = {str: "text in quotes", int: "a whole number", float: "a number", bool: "true or false", list: "a list of texts", dict: "a [section]"}
 
@@ -676,7 +681,7 @@ def problems(over: dict) -> list[str]:
                 elif key not in DEFAULTS[section]:
                     found.append(f"{where}: {_known('setting', key, DEFAULTS[section])}")
                 else:
-                    want = float if where in ("orchestrator.answer_minutes", "maintenance.max_cost_usd", "maintenance.minutes", "run.max_cost_usd", "run.task_timeout_min", "checks.min_coverage") else type(DEFAULTS[section][key])
+                    want = float if where in ("orchestrator.answer_minutes", "run.pick_minutes", "maintenance.max_cost_usd", "maintenance.minutes", "run.max_cost_usd", "run.task_timeout_min", "checks.min_coverage") else type(DEFAULTS[section][key])
                     found.append(_type_problem(where, val, want) or _value_problem(where, where, val))
     return [f for f in found if f]
 

@@ -1,5 +1,8 @@
 """The project as it grows: one version after another, each a task's work on top of the last.
 
+A task's work goes in as soon as it passes its own check and opens in a browser, so that the others can build on it and the user can see it. The orchestrator's
+tests and its review follow while everyone goes on working, and bring what they change with them. Nothing leaves here for the user's branch before they are through.
+
 Tasks line up to be merged. Whoever is first gets everyone else's work, and its checks run again on exactly what is about
 to become the project. So every version is known to work as far as its checks can tell, and there is always one to go back to."""
 
@@ -9,18 +12,21 @@ import asyncio
 import contextlib
 import difflib
 import json
+import re
 import secrets
 import time
 from pathlib import Path
 
-from . import audit, system
+from . import audit, notices, system
 from . import gitops as g
 from . import prompts as P
+from .faults import RunFailed
 from .hiring import requests
 from .talks import OPEN
 
 UNDONE = "undone: the project went back to an earlier version"
 SHOWN = 12_000  # characters of a resolved conflict that you get to see
+OUT = "out"  # what a version is that takes a task's work out again
 ASK = "ways"  # the kind of question about several ways to do the same thing
 WANTED = ("the user wants the conflict resolved differently", "the user wants it changed")  # reasons that don't count as failing
 
@@ -31,6 +37,11 @@ def enter(t: dict, status: str) -> None:
     past = t.setdefault("phases", [])
     if not past or past[-1][0] != status:
         past.append([status, round(time.time(), 1)])
+
+
+def there(t: dict) -> bool:
+    """Is its work in the product? That can be before it's tested and approved, and others can build on it all the same."""
+    return t.get("status") == "done" or bool(t.get("sha"))
 
 
 class Mainline:
@@ -44,15 +55,16 @@ class Mainline:
         self.merging = ""
         self.answers: dict[str, asyncio.Future] = {}
         self.looking = asyncio.Lock()
+        self.leaving: set[str] = set()  # tasks whose work is being taken out again
         self.paused = False
 
     # ---- the merge queue -------------------------------------------------------------------------
 
     def move_up(self) -> None:
-        """If nobody is merging, let in whoever the most work is waiting for."""
+        """If nobody is merging, let in whoever the most work is waiting for. What only adds to work that is in already comes after that."""
         waiting = [i for i, f in self.line.items() if not f.done()]
         if not self.merging and waiting:
-            self.merging = max(waiting, key=lambda i: self.rest.get(i, 0))
+            self.merging = max(waiting, key=lambda i: (not there(self.task(i) or {}), self.rest.get(i, 0)))
             self.line[self.merging].set_result(None)
             waiting.remove(self.merging)
         self.s["queue"] = [*([self.merging] if self.merging else []), *waiting]
@@ -84,14 +96,32 @@ class Mainline:
             await asyncio.gather(job, return_exceptions=True)
             raise
 
+    def early(self, t: dict) -> bool:
+        """Does it go in before the orchestrator has tested and approved it? Not if the user wants to see it first, or how a conflict was resolved."""
+        return self.cfg.run["merge"] == "early" and not there(t) and not self.held(t) and not (t.get("clash") and self.asks_about(t))
+
+    def adds(self, t: dict, files: list[str]) -> str:
+        """What a commit is, of a task whose work is in already."""
+        return "tests" if {*files} <= {*(t["tests"] or {}).get("paths", ()), *t.get("mends", ())} else "corrections"
+
+    def message_for(self, t: dict, wt: Path, base: str) -> str:
+        """The commit message. What is added to a task later says so, in the way the first one was written."""
+        if not t.get("sha"):
+            return t["commit"]
+        what = self.adds(t, g.touched(wt, base))
+        if m := re.match(r"\w+(\([^()]*\))?!?: (.+)", t["commit"], re.S):
+            return f"{'test' if what == 'tests' else 'fix'}{m[1] or ''}: {m[2]}"
+        first, *rest = t["commit"].split("\n", 1)
+        return "\n".join([f"{first.rstrip(' .:')}: {what}", *rest])
+
     async def merge(self, t: dict, wt: Path, branch: str, base: str):
-        """Merge approved work, once its checks pass on top of everything merged before it.
+        """Merge work, once its checks pass on top of everything merged before it.
         None when merged, else (reason, detail, conflicted files)."""
         integ = self.s["integ"]
         self.set(t, "merging")
         async with self.turn(t):
             onto = g.out(self.root, "rev-parse", integ)
-            result, info = await self.to_the_end(g.stage, wt, branch, integ, t["commit"], self.s.get("authors", {}).get(t.get("by")))
+            result, info = await self.to_the_end(g.stage, wt, branch, integ, self.message_for(t, wt, base), self.s.get("authors", {}).get(t.get("by")))
             if result == "conflict":
                 self.clash(t, wt, info, base)
                 return ("it conflicts with work merged in the meantime",
@@ -107,7 +137,8 @@ class Mainline:
             except asyncio.CancelledError:
                 # Too late to stop it, so record what really happened.
                 self.merged(t, await job, onto)
-                self.finish(t)
+                if t.get("approved"):
+                    self.finish(t)
                 raise
             self.merged(t, sha, onto)
             return None
@@ -152,6 +183,9 @@ class Mainline:
 
     def merged(self, t: dict, sha: str, onto: str) -> None:
         """Write down the new version, and how it did."""
+        what = self.adds(t, g.touched(self.integ_wt, onto, sha)) if t.get("sha") else ""
+        if not what:
+            t["onto"] = onto
         t["sha"] = sha
         t["exact"] = bool(t["tests"] and t["tests"]["paths"]) and self.tested(t) == g.out(self.integ_wt, "rev-parse", f"{sha}^{{tree}}")
         self.s["clean"].update(t.pop("clean", {}))
@@ -161,19 +195,136 @@ class Mainline:
         works = t.pop("works", None)
         if sha != onto:  # else everything it did was there already
             tested = t["exact"] or not (t["tests"] and t["tests"]["paths"])
-            self.version(sha, onto, t["title"], t["id"], good=tested and works is not False, start=t.get("from", ""))
+            good = tested and works is not False
+            if good and (not t.get("approved") or any(there(o) and o["status"] != "done" for o in self.s["tasks"] if o is not t)):
+                good = None  # nobody knows yet, because something in it is still being tested
+            self.version(sha, onto, f"{t['title']}{what and ': '}{what}", t["id"], good, t.get("from", ""), what, good is None)
+        t["from"] = sha
 
-    def version(self, sha: str, onto: str, title: str, task: str, good: bool | None, start: str = "") -> None:
-        """`good` is None if nothing was run on this one by itself."""
+    def version(self, sha: str, onto: str, title: str, task: str, good: bool | None, start: str = "", what: str = "", open: bool = False) -> None:
+        """`good` is None if nothing was run on this one by itself, or if it's still `open`. `what` is for commits that only add something to work that is in already."""
+        self.same_look(onto, sha)
         self.s["commits"].append({"sha": sha, "parent": onto, "from": start or onto, "title": title, "task": task, "t": round(time.time(), 1),
-                                  "good": good, "whole": False, "undone": False})
+                                  "good": good, "whole": False, "undone": False, **({"what": what} if what else {}), **({"open": True} if open else {})})
+
+    @staticmethod
+    def inside(versions: list[dict]) -> set[str]:
+        """The tasks whose work is in the last of these versions."""
+        have: set[str] = set()
+        for c in versions:
+            (have.discard if c.get("what") == OUT else have.add)(c["task"])
+        return have
+
+    def weigh(self) -> None:
+        """A version is known to work once everything in it has been approved, unless something of that had to be corrected after it."""
+        have = self.versions()
+        for i, c in enumerate(have):
+            if c.get("open"):
+                inside, later = self.inside(have[:i + 1]), {x["task"] for x in have[i + 1:] if x.get("what") == "corrections"}
+                if all(t["status"] == "done" for t in self.s["tasks"] if t["id"] in inside):
+                    c.pop("open")
+                    c["good"] = not inside & later or None
+                    if inside & later:
+                        c["mended"] = True
+
+    # ---- out again ---------------------------------------------------------------------------------
+
+    def built_on(self, t: dict) -> bool:
+        """Has anyone who needs this work begun?"""
+        return any(t["id"] in {*o["depends_on"], *o.get("after", ())} and (there(o) or o["started"] and o["status"] in OPEN) for o in self.s["tasks"] if o is not t)
+
+    async def give_up(self, t: dict) -> None:
+        """Nobody goes on with this, and it was never approved. All of it stays on its branch. What is in the product already comes out again, unless others need it there.
+        Then it's for the last review to say what becomes of it."""
+        self.hands_off(t)
+        self.keep_partial(t)
+        if not t.get("sha"):
+            return
+        self.leaving.add(t["id"])
+        try:
+            async with self.turn(t):
+                why = "others have built on it" if self.built_on(t) else await self.take_out(t)
+        except (RunFailed, g.GitError, OSError) as e:
+            why = f"it couldn't be taken out: {e}"
+        finally:
+            self.leaving.discard(t["id"])
+        if why:
+            t["stays"] = why
+            self.log("warn", f"it was never approved, but it stays in the product, because {why}. The last review decides what becomes of it", t["id"])
+
+    async def take_out(self, t: dict) -> str:
+        """Returns why it has to stay, or nothing once it's out. This happens in a copy, so that nothing is lost if it's cut off."""
+        have, wt = self.versions(), self.home / "_out"
+        mine = [c for c in have if c["task"] == t["id"]]
+        mine = mine[max((i + 1 for i, c in enumerate(mine) if c.get("what") == OUT), default=0):]
+        if not mine:  # everything it did was there already
+            t.update(sha="", approved="", ours=False)
+            return ""
+        onto = g.out(self.root, "rev-parse", self.s["integ"])
+        try:
+            self.clear(wt)
+            await self.to_the_end(g.add_copy, self.root, wt, onto)
+            title = t["commit"].splitlines()[0]
+            sha = await self.to_the_end(g.take_out, wt, [c["sha"] for c in reversed(mine)], f'Revert "{title}"', self.s.get("authors", {}).get(t.get("by")))
+            if not sha:
+                return "what was merged after it changes the same places"
+            g.copy_files(self.root, wt, self.cfg.project["copy"])
+            await self.install(wt, t["id"])
+            if why := await self.misses(t, wt, onto, have[have.index(mine[0]) + 1:]):
+                return why
+            await self.without(t, wt, onto, sha, mine[0]["parent"])
+        finally:
+            self.clear(wt)
+        await self.drop_ahead()
+        return ""
+
+    async def misses(self, t: dict, wt: Path, onto: str, later: list[dict]) -> str:
+        """Why the project can't do without it, as far as commands and a browser can tell: something that came after it doesn't work any more."""
+        check = self.s["plan"]["verify"]
+        if check and self.s["clean"].get("verify"):
+            ok, _ = await self.sh(check, wt, "check", t["id"])
+            g.scrub(wt)
+            if not ok:
+                return f"the project's own check fails without it: {check}"
+        for o in [o for o in self.s["tasks"] if o is not t and there(o) and o["id"] in {c["task"] for c in later} and o["tests"] and o["tests"]["paths"] and o["tests"]["passed"]]:
+            self.place_tests(o, wt)
+            ok, _ = await self.sh(o["tests"]["command"], wt, "check", t["id"])
+            g.scrub(wt)
+            if not ok:
+                return f'the tests of "{o["title"]}" fail without it'
+        return "" if await self.opens_still(wt, onto) else "the product doesn't open in a browser without it"
+
+    async def without(self, t: dict, wt: Path, onto: str, sha: str, before: str) -> None:
+        """The project without it is the newest version now. Once that has begun, it's written down, too."""
+        async def move() -> None:
+            s, branch = self.s, self.branch(t)
+            await asyncio.to_thread(g.advance, self.integ_wt, sha)
+            clean = s["clean"].get("verify")
+            s.update(clean={"verify": True} if clean else {}, approved_sha="")
+            if not any(c["task"] == "integration" for c in self.versions()):  # those tests were for everything together
+                s["integration"] = None
+            self.version(sha, onto, f"{t['title']}: taken out again", t["id"], None, what=OUT, open=clean is not False)
+            self.same_look(before, sha)
+            self.weigh()
+            t.update(sha="", approved="", ours=False, kept_branch=branch)
+            tests = self.all_tests(t)  # those for other work that were corrected along with it are as they were, too
+            self.rewrite([{"path": p, "content": system.read(self.integ_wt / p)} for p in g.touched(self.integ_wt, onto) if p in tests and tests[p] is not t and (self.integ_wt / p).is_file()], t)
+            fits = await asyncio.to_thread(g.keep_whole, wt, branch)
+            self.log("step", f"out of the product again: {t['title']}. It was never approved. Its work is kept on {branch}" + ("" if fits else f", and the last changes to it, which don't fit any more, on {branch}-rest"),
+                     t["id"], lead=True, sha=sha, tell=(notices.INFO, f"{t['title']} is out of the product again"))
+        job = asyncio.create_task(move())
+        try:
+            await asyncio.shield(job)
+        except asyncio.CancelledError:
+            await asyncio.gather(job, return_exceptions=True)
+            raise
 
     # ---- what was clean stays clean ----------------------------------------------------------------
 
-    async def install(self, wt: Path, task: str = "") -> None:
-        """Setup again, because what the project depends on has changed."""
-        if self.s["plan"]["setup"]:
-            ok, tail = await self.sh(self.s["plan"]["setup"], wt, "setup")
+    async def install(self, wt: Path, task: str = "", setup: str | None = None) -> None:
+        """Setup again, because what the project depends on has changed. `setup` if it isn't done as in the plan."""
+        if setup := self.s["plan"]["setup"] if setup is None else setup:
+            ok, tail = await self.sh(setup, wt, "setup")
             g.scrub(wt)
             if not ok:
                 self.log("warn", f"setup command failed, carrying on: {tail[-300:]}", task)
@@ -305,7 +456,11 @@ class Mainline:
 
     def held(self, t: dict) -> bool:
         """Does the user want to see this one before it's merged?"""
-        return t.get("hold", self.s["hold"])
+        return not there(t) and t.get("hold", self.s["hold"])
+
+    def asks_about(self, t: dict) -> bool:
+        """Does the user want to see how a conflict was resolved before that goes in? About something they have pointed at, they have said what they want."""
+        return self.cfg.run["conflicts"] != "auto" and not self.auto_approve and not t.get("pin")
 
     def hold(self, text: str, by: str = "") -> None:
         """{"task", "on"} from the window. Without a task it is about all of them."""
@@ -314,7 +469,7 @@ class Mainline:
             on, t = d["on"] is True, self.task(str(d["task"])) if d.get("task") else None
         except (ValueError, KeyError, TypeError, AttributeError):
             return
-        if d.get("task") and (not t or t["status"] not in OPEN):
+        if d.get("task") and (not t or t["status"] not in OPEN or there(t)):
             return
         if t:
             t["hold"] = on
@@ -332,8 +487,8 @@ class Mainline:
         if not clash:
             return await self.permit(t, wt, base) if self.held(t) else None
         files = [*clash["files"]]
-        if self.cfg.run["conflicts"] == "auto" or self.auto_approve or t.get("pin"):  # what they want there, they have said
-            self.log("review", f"conflict in {', '.join(files)} resolved, and it passes its tests and the review", tid, lead=True)
+        if not self.asks_about(t):
+            self.log("review", f"conflict in {', '.join(files)} resolved" + (", and it passes its tests and the review" if t.get("approved") else ""), tid, lead=True)
             t.pop("clash")
             return await self.permit(t, wt, base) if self.held(t) else None
         changes = "".join("".join(line if line.endswith("\n") else line + "\n" for line in difflib.unified_diff(
@@ -392,8 +547,10 @@ class Mainline:
             d = json.loads(text)
             if a := next((a for a in requests(self.s) if a["id"] == d.get("id")), None):
                 return self.answer_request(a, d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by, str(d.get("model") or ""), effort=d.get("effort"))
-            if a := next((a for a in self.s["asks"] if a.get("kind") == ASK and a["id"] == d.get("id")), None):
+            if a := next((a for a in self.s["asks"] if a.get("kind") == ASK and (a["id"] == d.get("id") or a["group"] == d.get("group"))), None):
                 return self.choose_way(a, d, by)
+            if d.get("group") and not d.get("id"):  # they pick one of several versions before any of them is finished
+                return self.choose_way({"group": str(d["group"]), "turn": ""}, d, by)
             asked = self.answers.get(str(d.get("id")))
             if asked and not asked.done():  # else someone was quicker
                 asked.set_result((d.get("ok") is True, str(d.get("text") or "").strip()[:4000], by))
@@ -409,32 +566,43 @@ class Mainline:
     def last_good(self) -> dict | None:
         return next((c for c in reversed(self.versions()) if c["good"]), None)
 
+    def earlier(self) -> list[dict]:
+        """Those before the one you have. Tests that were added since don't make another product of it."""
+        have = self.versions()
+        while have and have.pop().get("what") == "tests":
+            pass
+        return have
+
     def find_version(self, name: str) -> dict:
         """By the start of its commit, or the last good one before the current. Raises ValueError."""
         have = self.versions()
         if not name:
-            found = [c for c in have[:-1] if c["good"]][-1:]
+            found = [c for c in self.earlier() if c["good"]][-1:]
             if not found:
                 raise ValueError("there is no earlier version whose checks passed")
         else:
             found = [c for c in have if len(name) >= 4 and c["sha"].startswith(name.lower())]
             if len(found) != 1:
                 raise ValueError(f"no version called {name}. There is: {', '.join(c['sha'][:7] for c in have) or 'none yet'}")
-        if found[0] is have[-1]:
+        if found[0] not in self.earlier():
             raise ValueError("that is the version you have")
         return found[0]
 
     def go_back(self, to: dict) -> list[dict]:
         """Take the project back to an earlier version. Nothing may be running. Returns the undone tasks."""
-        s = self.s
-        after = self.versions()[self.versions().index(to) + 1:]
+        s, have = self.s, self.versions()
+        stays, after = have[:have.index(to) + 1], have[have.index(to) + 1:]
+        inside = self.inside(stays)
+        undone = [t for t in s["tasks"] if t["id"] in self.inside(have) - inside and there(t)]
         n = 1 + sum(1 for b in g.out(self.root, "for-each-ref", "--format=x", f"refs/heads/agentos/{s['id']}/undone-*").splitlines())
         keep = f"agentos/{s['id']}/undone-{n}"
         g.git(self.root, "branch", keep, s["integ"])
+        for t in undone:  # what was still being changed about it isn't in there
+            self.keep_partial(t)
         moved = []
         for t in s["tasks"]:  # unfinished work built on what goes away has to come along
             wt = self.home / t["id"]
-            if t["status"] in OPEN and (wt / ".git").exists():
+            if t["status"] in OPEN and t not in undone and (wt / ".git").exists():
                 base = g.collapse(wt, self.branch(t), s["integ"])
                 if not g.contains(self.root, to["sha"], base):
                     moved.append((t, wt, base))
@@ -454,15 +622,21 @@ class Mainline:
                 t["told"] += " These files have conflict markers to resolve:\n" + "\n".join(files)
         for c in after:
             c["undone"] = True
-        gone = {c["task"] for c in after}
-        undone = [t for t in s["tasks"] if t["id"] in gone and t["status"] == "done"]
         for t in undone:
             enter(t, "cancelled")
-            t.update(error=UNDONE, kept_branch=keep, sha="", session=None, started=False, fix="", revisions=0, conflicts=0, handovers=0, tried=[])
+            t.update(error=UNDONE, kept_branch=t["kept_branch"] or keep, sha="", approved="", ours=False, session=None, started=False, fix="", revisions=0, conflicts=0, handovers=0, tried=[])
         s.update(approved_sha="", integration=None, qa=None, clean={}, result="" if s["ended"] else s["result"])
+        for t in [t for t in s["tasks"] if t["id"] in inside]:
+            t["sha"] = next(c["sha"] for c in reversed(stays) if c["task"] == t["id"])
+            if t["status"] == "done" and any(c["task"] == t["id"] and c.get("what") == "corrections" for c in after):  # it was only approved with these
+                enter(t, "pending")
+                t.update(approved="", ours=True, revisions=0, conflicts=0, handovers=0, tried=[])
+        # Tests come after the work they are for, so those of work that stays can be gone with the rest.
+        if lost := [f for t in s["tasks"] if t["status"] == "done" for f in self.test_files(t) if not (self.integ_wt / f["path"]).exists()]:
+            self.keep_tests(lost, "Add tests", "Tests of what was kept")
         if s["status"] == "done":
             s["status"] = "partial"
-        self.log("rollback", f"back to {to['title']} ({to['sha'][:7]}). Undone: {', '.join(c['title'] for c in after)}. That work is kept on {keep}", lead=True)
+        self.log("rollback", f"back to {to['title']} ({to['sha'][:7]}). Undone: {', '.join(c['title'] for c in after if c.get('what') != 'tests')}. That work is kept on {keep}", lead=True)
         self.store.save()
         return undone
 
@@ -474,7 +648,7 @@ class Mainline:
             except ValueError as e:
                 self.log("warn", f"nothing was undone: {e}")
                 return
-            self.paused = True
+            self.paused, going = True, [t for t in self.s["tasks"] if t["id"] in self.leaving & self.jobs.keys()]
             try:
                 for t in [t for t in self.s["tasks"] if t["id"] in self.jobs]:
                     await self.interrupt(t, "the project goes back to an earlier version")
@@ -484,6 +658,8 @@ class Mainline:
                 return
             finally:
                 self.paused = False
+                for t in [t for t in going if t.get("sha")]:
+                    self.see_off(t)
             if undone:
                 await self._steer(dict.fromkeys(map(self.boss, undone), f"I took the project back to the version \"{to['title']}\", which undid: {', '.join(t['title'] for t in undone)}. The status of these tasks says so, "
                                   "and what depends on them is blocked. Add new tasks for whatever the goal still needs, in a way that avoids what went wrong. "
@@ -504,6 +680,26 @@ class Mainline:
             g.delete_branch(self.root, name)
         if gone:
             self.log("step", f"cleaned up {len(gone)} branch{'es' * (len(gone) != 1)} of earlier runs, whose work is already in yours")
+
+
+def editions(commits: list[dict]) -> list[dict]:
+    """The versions as people get to see them, oldest first. Tests that came in after the work they are for don't make another product of it, so what they say about it counts for
+    the version before."""
+    out: list[dict] = []
+    onto: dict[str, str] = {}
+    for c in commits:
+        parent = onto.get(c["parent"], c["parent"])
+        if c.get("what") != "tests":
+            out.append(dict(c))
+            continue
+        onto[c["sha"]] = parent
+        last = next((x for x in out if x["sha"] == parent), None)
+        if last and not c["undone"]:
+            last["whole"] = last["whole"] or c["whole"]
+            if c["good"] and last["good"] is None:
+                last["good"] = True
+                last.pop("open", None)
+    return out
 
 
 def listing(versions: list[dict]) -> str:
