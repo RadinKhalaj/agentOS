@@ -168,7 +168,8 @@ def _copy(src: Path, to: Path, hands: int = 4 if system.WINDOWS else 1) -> None:
             pass
     for a, b in folders:
         shutil.copystat(a, b)
-    shutil.copystat(src / COMPLETE, _long(to))
+    done = os.stat(src / COMPLETE)
+    os.utime(_long(to), ns=(done.st_atime_ns, done.st_mtime_ns))  # without what came in after npm was done
 
 
 # ---- a checkout for it ---------------------------------------------------------------------------
