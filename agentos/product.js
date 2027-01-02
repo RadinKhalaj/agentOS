@@ -116,9 +116,10 @@ let entry = null  // what the dialog is about: how many, on which models, and wh
 const raceMay = () => !!lobby?.race?.on.length && may("approve")
 function raceOpen(sketch) { entry = { many: Math.min(3, lobby.race.many), on: lobby.race.on.slice(0, 3), sketch }; raceDraw(); $("racing").showModal() }
 function raceDraw() {
-  const n = entry.many, where_ = role === "host" ? "this computer" : `${host}'s computer`
+  const n = entry.many, where_ = role === "host" ? "this computer" : `${host}'s computer`, next = lobby.built ? "next" : "first"
+  set($("racehead"), `Race for the ${next} version`)
   $("racemany").replaceChildren(el("legend", "", "How many build it"), ...[1, 2, 3].map(i => { const r = el("input"); r.type = "radio"; r.name = "racemany"; r.value = i; r.checked = n === i; r.onchange = () => { entry.many = i; raceDraw(); $("racemany").querySelector(`[value="${i}"]`).focus() }; return el("label", "", r, el("span", "", i)) }))
-  set($("racesays"), n > 1 ? `Each of them builds the whole first version, ${entry.sketch ? "from the sketch and " : ""}in a way of its own. You watch them grow side by side, and take the one you like whenever you like. The team goes on from it, and brings over what the others did better.` : `It builds the whole first version in one go, ${entry.sketch ? "from the sketch and " : ""}without waiting for a plan. You watch it grow, and the team goes on from it.`)
+  set($("racesays"), n > 1 ? `Each of them builds the whole ${next} version, ${entry.sketch ? "from the sketch and " : ""}in a way of its own. You watch them grow side by side, and take the one you like whenever you like. The team goes on from it, and brings over what the others did better.` : `It builds the whole ${next} version in one go, ${entry.sketch ? "from the sketch and " : ""}without waiting for a plan. You watch it grow, and the team goes on from it.`)
   $("raceon").replaceChildren(...entry.on.slice(0, n).map((on, i) => { const s = el("select"); s.replaceChildren(...Object.keys(lobby.models).map(m => new Option(label(m), m))); s.value = on; s.onchange = () => entry.on[i] = s.value; return el("label", "", el("span", "", n > 1 ? IDEAS[i] : "Runs on"), s) }))
   set($("racenote"), (n > 1 ? `Until you take one, this uses about ${n === 2 ? "twice" : "three times"} as much of your plans as one builder. ` : "") + `What they build runs on ${where_} while you watch.`)
 }
@@ -136,7 +137,7 @@ function raceOn() {
 /** The tasks worth showing one by one. Several ways to do the same thing are one until one of them is picked, and the others aren't anything afterwards. */
 const inLine = () => S.tasks.filter(t => { if (!t.way || t.way.picked) return true; const of = S.tasks.filter(x => x.way?.group === t.way.group), off = x => ["cancelled", "failed", "blocked"].includes(x.status); return !of.some(x => x.way.picked) && t === (of.find(x => !off(x)) || (of.every(x => x.status === "cancelled") ? null : of[0])) })
 function prodStop(t) {
-  const of = S.tasks.filter(x => x.way?.group === t.way.group && active(x)), ready = of.filter(x => x.way.ready).length, b = el("button", "stop work", el("b", "", t.race ? "The whole product" : t.title.replace(/, way \d+$/, "")), el("i", "", of.length ? ready === of.length ? "pick one" : `${of.length} ${t.race ? "versions" : "ways"}, ${ready} ready` : doing(t) || t.status))
+  const of = S.tasks.filter(x => x.way?.group === t.way.group && active(x)), ready = of.filter(x => x.way.ready).length, b = el("button", "stop " + (of.length ? "work" : shade(t)), el("b", "", t.race ? "The whole product" : t.title.replace(/, way \d+$/, "")), el("i", "", of.length ? ready === of.length ? "pick one" : `${of.length} ${t.race ? "versions" : "ways"}, ${ready} ready` : t.status !== "pending" ? t.status : S.ended ? "stopped" : "waiting"))
   b.onclick = () => of.length ? prodGo("ways:" + t.way.group) : openOne(t.owner, t.id); return b
 }
 /** Show this in the middle of the window. */

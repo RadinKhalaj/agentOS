@@ -79,6 +79,8 @@ class Race:
         late, n = built(self.root, s["integ"]), len(on)
         if again and (wish := f"\n\nLater request from the user, who has seen {len(self.entries())} versions and liked none of them: {self.signed(again, by)}") not in s["goal"]:
             s["goal"] += wish
+        if not s["orchestrator"]:  # nobody has asked it anything yet, but who leads is to be seen from the start
+            s["orchestrator"] = next(filter(self.usable, self.may_lead()), "")
         names = []
         for i, name in enumerate(on):
             m = self.builder(i, name)

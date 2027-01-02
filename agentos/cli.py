@@ -309,7 +309,7 @@ async def window(root: Path, cfg: config.Config, args, before: Store | None = No
             on_stop(loop, lambda _: me.cancel())
             dash.config = lambda: copy.deepcopy(cfg)
             crew["lead"] = cfg.orchestrator
-            lobby = dash.lobby = {**choices(cfg), "crew": crew, "repo": root.name, "team": [], "size": args.agents, "templates": templates(), "simulated": args.simulated}
+            lobby = dash.lobby = {**choices(cfg), "crew": crew, "repo": root.name, "team": [], "size": args.agents, "templates": templates(), "simulated": args.simulated, "built": booth.built(root, "HEAD")}
             if args.team:
                 start_with(args.team, cfg, lobby)
                 args.team = ""
@@ -789,7 +789,6 @@ def live_info(root: Path) -> dict | None:
 def cmd_run(args) -> int:
     goal = " ".join(args.goal).strip()
     others = []
-    args.entry = ""
     for name in args.file or []:
         try:
             goal = (goal + "\n\n" + Path(name).read_text(encoding="utf-8-sig")).strip()
@@ -804,10 +803,7 @@ def cmd_run(args) -> int:
     goal = attached(root, goal, others, "Build what the attached files describe.")
     args.quit = False
     cfg = load_config(root, args)
-    race, words = racers(cfg, getattr(args, "race", None))
-    goal = f"{words}\n\n{goal}".strip()
-    if race and not goal:
-        raise Fail('say what to build, e.g. agentos run "a map of free study rooms" --race. Or open the window without a goal, and press Race there')
+    goal = entry(cfg, args, goal)
     print(f"Commits will be by {paint(g.identity(root), 'bold')}")
     if not g.branch_name(root):
         raise Fail("HEAD is detached. Check out a branch first, so there is somewhere to land the work.")
@@ -827,14 +823,22 @@ def cmd_run(args) -> int:
         print(paint("The last run here was cut off. To go on with it, stop this one and use `agentos` without a goal.", "yellow"))
     if not cfg.staff():
         raise Fail(nobody(cfg))
-    if race:
-        args.entry = json.dumps({"text": goal, **race})
     if stays(args):
         return asyncio.run(window(root, cfg, args, goal=goal))
     state = fresh(root, goal, args, before_run(cfg, args))
     if args.entry:
         start_race(root, state, args.entry, cfg)
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
+
+
+def entry(cfg: config.Config, args, goal: str) -> str:
+    """What --race asks for is in `args.entry` from now on. Returns the goal, together with what followed --race but belongs to it."""
+    race, words = racers(cfg, getattr(args, "race", None))
+    goal = f"{words}\n\n{goal}".strip()
+    if race and not goal:
+        raise Fail(f'say what to build, e.g. agentos {args.cmd} "a map of free study rooms" --race. Or open the window without a goal, and press Race there')
+    args.entry = json.dumps({"text": goal, **race}) if race else ""
+    return goal
 
 
 def racers(cfg: config.Config, said: str | None) -> tuple[dict | None, str]:
@@ -1600,11 +1604,13 @@ def cmd_simulate(args) -> int:
     args.quit, args.on = False, []
     cfg = load_config(root, args)
     print(f"This is a simulation: the agents are pretend and cost nothing. Their project is in {root}")
-    goal = " ".join(args.goal).strip()
+    goal = entry(cfg, args, " ".join(args.goal).strip())
     if not goal or stays(args):
         return asyncio.run(window(root, cfg, args, goal=goal))
     state = begin(root, goal, args.time, before_run(cfg, args))
     state["simulated"] = True
+    if args.entry:
+        start_race(root, state, args.entry, cfg)
     return asyncio.run(drive(root, cfg, Store(runs_dir(root) / state["id"], state), args))
 
 

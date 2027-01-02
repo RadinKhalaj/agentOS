@@ -16,6 +16,7 @@ import secrets
 import shutil
 import socket
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -81,31 +82,50 @@ def noted(said: str) -> dict[str, str]:
     return out
 
 
+def bolder(style: str, look: int) -> str:
+    """Versions that start from the same page each show its headline in a way of their own."""
+    return pretend.restyled(style, "h1", pretend.wish("", "heading", "text 54px", look % 3)[0], "")
+
+
+def placed(said: str, look: int) -> dict[str, str]:
+    """What is new in the next version is in another place in each of them: below the headline, across the top, or above the list."""
+    before, css = (("  </section>", "font-size: 20px; font-weight: 600; color: var(--mark)"), ("<header>", "margin: 0; padding: 14px 24px; font-size: 22px; font-weight: 800; background: var(--ink); color: var(--back)"),
+                   ('  <ul id="list">', "margin: 22px 0 0; color: var(--soft)"))[look % 3]
+    page = re.sub(r'<p class="new">.*</p>\n', "", system.read(Path("index.html")))
+    return {"index.html": page.replace(before, f'<p class="new">New: {html.escape(" ".join(said.split())[:120], quote=False)}</p>\n{before}', 1),
+            "style.css": pretend.restyled(bolder(system.read(Path("style.css")), look), ".new", [css], "")}
+
+
 def whole(prompt: str, look: int, step, write) -> str:
     """A pretend builder makes a whole version, one piece after the other, so that one can watch it grow. Returns its note. What a real one would still know, it has written down."""
-    memo = Path(g.out(Path(), "rev-parse", "--git-path", "pretend-version"))
+    memo, page = Path(g.out(Path(), "rev-parse", "--git-path", "pretend-version")), Path("index.html")
     memo.parent.mkdir(parents=True, exist_ok=True)
-    done, goal = json.loads(system.read(memo)) if memo.is_file() else (0, "a small project")
+    done, goal, late = json.loads(system.read(memo)) if memo.is_file() else (0, "a small project", page.is_file() and 'class="brand"' in system.read(page) and Path("style.css").is_file())
     goal = between(prompt, "# What the user wants\n") or goal
     picked = next((Path(p) for p in re.findall(rf"^- ({re.escape(files.PLACE)}/sketch[\w-]*\.html)$", goal, re.M) if Path(p).is_file()), None)
-    made = (pretend.apart(system.read(picked)) if picked else {}) or pretend.parts(goal, look)
-    if picked and look in (1, 2):  # all of them start from the sketch, each in its own way
-        made["style.css"] = pretend.restyled(made["style.css"], "h1", pretend.wish("", "heading", way=look)[0], "")
-    full, size = made["style.css"], made["style.css"].find(pretend.BASE) + len(pretend.BASE)
-    first = [("Get something on the screen", {"index.html": made["index.html"], **LATER}), ("Pick colours and letters that fit", {"style.css": full[:size]}), ("Put everything in its place", {"style.css": full})]
-    steps = [*first, ("Make the main path work, with examples one can believe", {"data.js": made["data.js"], "app.js": made["app.js"]}),
-             ("Try it on a phone, and with odd input", {"README.md": f"# {pretend.name_of(goal)}\n\nOpen index.html. What is on the board comes from data.js, app.js does what one can click, and style.css is the look.\n",
-                                                        "tests/page.sh": "set -e\nfor f in index.html style.css data.js app.js; do test -s $f; done\n"})]
+    late = late and not picked
+    if late:  # what is there stays as it is, and what they want now comes on top
+        steps = [("Read what is there", dict), ("Build in what you asked for", lambda: noted(goal)), ("Give it a place in the page", lambda: placed(goal, look)), ("Try it on a phone, and with odd input", dict)]
+    else:
+        made = (pretend.apart(system.read(picked)) if picked else {}) or pretend.parts(goal, look)
+        if picked and look in (1, 2):  # all of them start from the sketch
+            made["style.css"] = bolder(made["style.css"], look)
+        full, size = made["style.css"], made["style.css"].find(pretend.BASE) + len(pretend.BASE)
+        steps = [("Get something on the screen", lambda: {"index.html": made["index.html"], **LATER}), ("Pick colours and letters that fit", lambda: {"style.css": full[:size]}), ("Put everything in its place", lambda: {"style.css": full}),
+                 ("Make the main path work, with examples one can believe", lambda: {"data.js": made["data.js"], "app.js": made["app.js"]}),
+                 ("Try it on a phone, and with odd input", lambda: {"README.md": f"# {pretend.name_of(goal)}\n\nOpen index.html. What is on the board comes from data.js, app.js does what one can click, and style.css is the look.\n",
+                                                                    "tests/page.sh": "set -e\nfor f in index.html style.css data.js app.js; do test -s $f; done\n"})]
     for i, (says, out) in enumerate(steps[done:], done + 1):
         step(says, 1 if i == 1 else (7, 9, 6, 7)[look])
-        write(out)
-        system.write(memo, json.dumps([i, goal]))
+        write(out())
+        system.write(memo, json.dumps([i, goal, late]))
     missed = between(prompt, "They liked none of them: ", "\n")
     told = re.search(r"matters for your version:\n\n(.*?)\n\nDo that now|picked your version out of several, and says: (.*?)(?=\n\n|\Z)", prompt, re.S)
     if said := missed or told and (told[1] or told[2]) or "":
         step("Do what you've just said", 2)
         write(noted(said))
-    return f"{SHOWS[look]} What people add is only kept until the page is loaded again, so that still has to become real. (This is a simulation.)\n\nSetup: none\nStart: none\nCheck: sh tests/page.sh"
+    shows = "What you asked for is in it, and everything else is as it was." if late else f"{SHOWS[look]} What people add is only kept until the page is loaded again, so that still has to become real."
+    return f"{shows} (This is a simulation.)\n\nSetup: none\nStart: none\nCheck: {'sh tests/page.sh' if Path('tests/page.sh').is_file() else 'none'}"
 
 
 def touch_up(pointed: re.Match | None, prompt: str) -> tuple[dict[str, str], str]:
@@ -680,8 +700,8 @@ def project() -> Path:
         if live_info(old / "simulated-project"):
             continue
         shutil.rmtree(old, ignore_errors=True)
-    root = home / time.strftime("%Y%m%d-%H%M%S") / "simulated-project"
-    root.mkdir(parents=True)
+    root = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=home)) / "simulated-project"  # two can start in the same second
+    root.mkdir()
     g.git(root, "init", "-q", "-b", "main")
     for key, fallback in (("user.name", "You"), ("user.email", "you@example.com")):
         if not g.git(root, "config", key, check=False).stdout.strip():

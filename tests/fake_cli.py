@@ -3,13 +3,15 @@
 
 As a worker it runs each "SH: ..." line of its prompt. As the orchestrator it answers from
 $FAKE/<plan|tests|review|final|steer>.json, a list of replies used in order (the last one repeats). If such a reply has
-"SH", it runs that first. In $FAKE/work.json are commands for a worker whose prompt has none.
+"SH", it runs that first. One with "FOR" is only about the task with this title, whichever call comes first. In $FAKE/work.json
+are commands for a worker whose prompt has none.
 """
 import json
 import os
 import re
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -54,7 +56,11 @@ def next_reply(kind):
     if me and (fake / f"{kind}-{me[1]}.json").exists():
         kind = f"{kind}-{me[1]}"
     replies = json.loads((fake / f"{kind}.json").read_text(encoding="utf-8"))
-    return replies[min(claim(kind), len(replies) - 1)]
+    about = re.search(r"^# (?:Under test|Task): (.*?)(?: \(by [^()]*\))?$", prompt, re.M)
+    meant = [(r.pop("FOR", "") if isinstance(r, dict) else "", r) for r in replies]
+    title = about[1] if about and about[1] in [x for x, _ in meant] else ""
+    replies = [r for x, r in meant if x == title]
+    return replies[min(claim(f"{kind}-{zlib.crc32(title.encode())}" if title else kind), len(replies) - 1)]
 
 
 (fake / f"call.{claim('call')}").write_text(

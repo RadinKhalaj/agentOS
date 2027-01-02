@@ -1754,8 +1754,11 @@ class Orchestrator(Leads, Hiring, Mainline, Sight, Pins, Race):
                     if not listed and (command := d["command"].strip()):  # there is something to run, so they only weren't named
                         listed = [(n, "") for n in dict.fromkeys([*(n for n in mine if (wt / n).is_file()), *(n for n in g.unsaved(wt) if re.search("test|spec", n, re.I) or Path(n).name in command)])]
                     files = g.written(wt, listed, mine)
-                    if both := [f["path"] for f in files if f["path"] in taken]:
-                        raise ValueError(f"{both[0]} is already used by another task's tests")
+                    new = [f["path"] for f in files if f["path"] not in mine]  # what came in while these were written counts too
+                    if both := next((p for p in new if self.all_tests(t).get(p, t)["id"] != t["id"]), ""):
+                        raise ValueError(f"{both} is already used by another task's tests. Take another name")
+                    if both := next(iter({*new} & {*g.git(self.root, "ls-tree", "-r", "--name-only", "-z", self.s["integ"]).stdout.split("\0")}), ""):
+                        raise ValueError(f"somebody else has made {both} by now, and it's in the product. Take another name")
                     if files and not d["command"].strip():
                         raise ValueError("there is no command to run the tests")
                     if files and not d["cases"]:
